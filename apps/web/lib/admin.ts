@@ -27,7 +27,7 @@ export type TipoDocumento =
   | "CERTIFICADO_CONFORMIDAD" | "INFORME_INCUMPLIMIENTO" | "COTIZACION" | "OT_DISPOSICION"
   | "SOLICITUD_ADQUISICION" | "OFICIO" | "OFICIO_COTIZACION" | "CERTIFICADO_RESISTENCIA_BALISTICA" | "INFORME_RECHAZO"
   | "CERTIFICADO_ARMA" | "INFORME_INCUMPLIMIENTO_ARMA" | "CERTIFICADO_EVIDENCIA" | "INFORME_PERICIAL" | "NOTA_NO_CONFORMIDAD";
-export type AccionFirma = "REVISA" | "APRUEBA" | "FIRMA" | "OFICIALIZA" | "VB";
+export type AccionFirma = "ELABORA" | "REVISA" | "APRUEBA" | "FIRMA" | "OFICIALIZA" | "VB";
 export type NivelUnidad = "MISMA" | "SECCION" | "DEPARTAMENTO" | "DIRECCION" | "CALIDAD" | "COMERCIAL";
 
 export interface Unidad {
@@ -384,6 +384,7 @@ export const TIPOS_DOCUMENTO: { value: TipoDocumento; label: string; corto: stri
 export const TIPO_DOCUMENTO = Object.fromEntries(TIPOS_DOCUMENTO.map((t) => [t.value, t])) as Record<TipoDocumento, (typeof TIPOS_DOCUMENTO)[number]>;
 
 export const ACCIONES_FIRMA: { value: AccionFirma; label: string; verbo: string; icono: string; color: string }[] = [
+  { value: "ELABORA", label: "Elabora", verbo: "lo elabora", icono: "✎", color: "#5b6b73" },
   { value: "REVISA", label: "Revisa", verbo: "lo revisa", icono: "🔍", color: "#2b65d9" },
   { value: "APRUEBA", label: "Aprueba", verbo: "lo aprueba", icono: "✔", color: "#1f8a5b" },
   { value: "FIRMA", label: "Firma", verbo: "lo firma", icono: "✍", color: "#12343f" },

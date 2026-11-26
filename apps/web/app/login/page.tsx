@@ -108,7 +108,7 @@ export default function LoginPage() {
             </p>
 
             <div className="alert info" style={{ fontSize: 11.5 }}>
-              🔐 <b>Autenticación</b> · cuentas locales y, en producción, LDAP/Active Directory · <span className="codigo">ad.ejercito.cl</span>
+              🔐 <b>Autenticación</b> · cuentas locales del LIMS, administradas por el IDIC
             </div>
 
             {paso === "credenciales" ? (
