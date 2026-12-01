@@ -92,10 +92,21 @@ export class FormulariosDatos {
     return this.alcanceResultado.alcanceEnOt(req, { id: ot.id, codigo: ot.codigo, unidadPrincipal: ot.unidadPrincipal }, permiso);
   }
 
+  /**
+   * ¿Qué laboratorios de la OT ve o trabaja el usuario? Con alcance sobre el responsable,
+   * los ensayos derivados por orden interna siguen siendo del destino: su formulario no
+   * se abre ni se edita desde el laboratorio de origen.
+   */
+  async labsVisibles(req: any, ot: OtFormulario, permiso: string): Promise<(unidadId: string | null) => boolean> {
+    const v = await this.vista(req, ot, permiso);
+    if (!v.todo) return (u) => !!u && v.labs.has(u);
+    const ve = await this.alcanceResultado.veUnidad(req, permiso);
+    return (u) => !u || u === ot.unidadPrincipal || ve(u);
+  }
+
   /** 403 si el usuario no trabaja el laboratorio indicado en esta OT con el permiso. */
   async exigirLab(req: any, ot: OtFormulario, permiso: string, unidadId: string | null, que: string) {
-    const v = await this.vista(req, ot, permiso);
-    if (v.todo || (unidadId && v.labs.has(unidadId))) return v;
+    if ((await this.labsVisibles(req, ot, permiso))(unidadId)) return;
     throw new ForbiddenException(`Fuera de su alcance: ${que} es de un laboratorio que usted no tiene asignado.`);
   }
 

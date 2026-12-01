@@ -103,4 +103,27 @@ describe("QC de una OT recibida por orden interna (F070)", () => {
     expect(r.estado).toEqual({ aprobado: true, faltantes: [] });
     expect(recortarEstadoQc(e, null)).toBe(e);
   });
+  it("el laboratorio de origen no ve el QC de un método que solo tiene ensayos derivados", () => {
+    const { metodosQcAjenos } = require("./reglas-qc") as typeof import("./reglas-qc");
+    const deOt = [
+      { metodoId: "m-lqc", unidadId: "LQC", derivado: false },
+      { metodoId: "m-lmb", unidadId: "LMB", derivado: true },
+      { metodoId: "m-ambos", unidadId: "LMB", derivado: true },
+      { metodoId: "m-ambos", unidadId: "LQC", derivado: false },
+    ];
+    const todo = { todo: true, labs: new Set<string>() };
+    const ajenos = metodosQcAjenos(todo, deOt, (u) => u === "LQC");
+    expect([...ajenos]).toEqual(["m-lmb"]);
+    expect(metodosQcAjenos(todo, deOt, () => true).size).toBe(0);
+    expect(metodosQcAjenos({ todo: false, labs: new Set(["LMB"]) }, deOt, (u) => u === "LMB").size).toBe(0);
+    const e = {
+      metodos: [{ id: "m-lqc", codigo: "1", nombre: "a", aprobado: true }, { id: "m-lmb", codigo: "2", nombre: "b", aprobado: false }],
+      controles: [{ catMetodoId: "m-lqc" }, { catMetodoId: "m-lmb" }, { catMetodoId: null }],
+      estado: { aprobado: false, faltantes: [{ id: "m-lmb", codigo: "2", nombre: "b" }] },
+    };
+    const r = recortarEstadoQc(e, null, ajenos);
+    expect(r.metodos.map((m) => m.id)).toEqual(["m-lqc"]);
+    expect(r.controles).toEqual([{ catMetodoId: "m-lqc" }, { catMetodoId: null }]);
+    expect(r.estado.aprobado).toBe(true);
+  });
 });

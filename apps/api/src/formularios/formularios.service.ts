@@ -63,9 +63,12 @@ export class FormulariosService implements OnModuleInit {
   async resumen(otId: string, req: any) {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
-    await this.d.vista(req, ot, "resultado.ver");
-    const ensayos = await this.d.ensayosOt(otId);
-    const detalle = await this.reglas.ensayos(ensayos.map((e) => e.id));
+    const visible = await this.d.labsVisibles(req, ot, "resultado.ver");
+    const todos = await this.d.ensayosOt(otId);
+    const detalle = await this.reglas.ensayos(todos.map((e) => e.id));
+    // Los derivados a otro laboratorio se registran en el destino: aquí no se ofrece su formulario.
+    const labDe = new Map(detalle.map((e) => [e.id, e.laboratorioId]));
+    const ensayos = todos.filter((e) => visible(labDe.get(e.id) ?? null));
     const variantes = await this.reglas.variantes(tenantId, detalle);
     const regs = await this.d.prisma.$queryRawUnsafe<{ variante: string; estado: string; veredicto: string | null; n: number }[]>(
       `SELECT variante, estado, veredicto, count(*)::int AS n FROM registro_especializado WHERE ot_id = $1::uuid GROUP BY 1, 2, 3`,
@@ -107,10 +110,20 @@ export class FormulariosService implements OnModuleInit {
     return ensayos.filter((e) => v.get(e.id) === variante);
   }
 
+  /** Alcance sobre el formulario de la OT: 403 si todos sus ensayos son de laboratorios que el usuario no tiene. */
+  private async vistaDe(req: any, ot: OtFormulario, permiso: string, variante: Variante) {
+    const visible = await this.d.labsVisibles(req, ot, permiso);
+    const ensayos = await this.ensayosDe(ot.id, ot.tenantId, variante);
+    if (!ensayos.length) return;
+    const detalle = await this.reglas.ensayos(ensayos.map((e) => e.id));
+    if (!detalle.some((e) => visible(e.laboratorioId)))
+      throw new ForbiddenException("Fuera de su alcance: los ensayos de este formulario son de un laboratorio que usted no tiene asignado.");
+  }
+
   /** ¿Puede capturar en la OT? (resultado.crear con alcance; para la pantalla). */
-  private async puedeCapturar(req: any, ot: OtFormulario) {
+  private async puedeCapturar(req: any, ot: OtFormulario, variante: Variante) {
     try {
-      await this.d.vista(req, ot, "resultado.crear");
+      await this.vistaDe(req, ot, "resultado.crear", variante);
       return !["cerrada", "anulada"].includes(ot.estado);
     } catch {
       return false;
@@ -155,7 +168,7 @@ export class FormulariosService implements OnModuleInit {
   async lrbVer(otId: string, req: any) {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
-    await this.d.vista(req, ot, "resultado.ver");
+    await this.vistaDe(req, ot, "resultado.ver", "lrb_disparos");
     const [reg, cfg, muestras, ensayos] = await Promise.all([
       this.d.registro(otId, "lrb_disparos", "lote"),
       this.configLrb(tenantId),
@@ -173,7 +186,7 @@ export class FormulariosService implements OnModuleInit {
       muestras,
       ensayos,
       eventos: reg ? await this.d.eventos(reg.id) : [],
-      puedeEditar: await this.puedeCapturar(req, ot),
+      puedeEditar: await this.puedeCapturar(req, ot, "lrb_disparos"),
       bloqueo: await this.reglas.motivoTrabajo(tenantId, ot.id, ot.laboratorio),
       faltantesCrb: faltantesDocumentoLrb("CERTIFICADO_RESISTENCIA_BALISTICA", evaluacion, datos, reg?.estado === CERRADO),
       faltantesRechazo: faltantesDocumentoLrb("INFORME_RECHAZO", evaluacion, datos, reg?.estado === CERRADO),
@@ -185,7 +198,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "lrb_disparos");
     const t = await this.reglas.motivoTrabajo(tenantId, ot.id, ot.laboratorio);
     if (t) throw new ConflictException(t);
     const reg = await this.d.registro(otId, "lrb_disparos", "lote");
@@ -255,7 +268,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "lrb_disparos");
     const reg = await this.d.registro(otId, "lrb_disparos", "lote");
     if (!reg) throw new BadRequestException("Registre primero el lote y las unidades muestreadas.");
     if (reg.estado === CERRADO) throw new ConflictException("El registro de disparos está concluido: reábralo con motivo para corregir un disparo.");
@@ -301,7 +314,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "lrb_disparos");
     const reg = await this.d.registro(otId, "lrb_disparos", "lote");
     if (!reg || reg.estado === CERRADO) throw new ConflictException("No hay un registro de disparos abierto.");
     const datos = this.datosLrb(reg);
@@ -323,7 +336,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "lrb_disparos");
     const reg = await this.d.registro(otId, "lrb_disparos", "lote");
     if (!reg) throw new BadRequestException("No hay registro de disparos.");
     if (reg.estado === CERRADO) throw new ConflictException("El registro ya está concluido.");
@@ -353,7 +366,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "lrb_disparos");
     const reg = await this.d.registro(otId, "lrb_disparos", "lote");
     if (!reg || reg.estado !== CERRADO) throw new ConflictException("El registro de disparos no está concluido.");
     const motivo = exigirMotivo(body?.motivo, "reabrir el registro de disparos");
@@ -424,7 +437,7 @@ export class FormulariosService implements OnModuleInit {
   async hcpVer(otId: string, req: any) {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
-    await this.d.vista(req, ot, "resultado.ver");
+    await this.vistaDe(req, ot, "resultado.ver", "svm_hcp");
     const [lote, regs, plantillas, cfg, muestras, ensayos] = await Promise.all([
       this.d.registro(otId, "svm_lote", "lote"),
       this.d.registros(otId, "svm_hcp"),
@@ -480,7 +493,7 @@ export class FormulariosService implements OnModuleInit {
       evaluacionLote: evLote,
       novedades: novedades(evaluados, lote?.datos?.acciones ?? {}),
       eventos: lote ? await this.d.eventos(lote.id) : [],
-      puedeEditar: await this.puedeCapturar(req, ot),
+      puedeEditar: await this.puedeCapturar(req, ot, "svm_hcp"),
       bloqueo: await this.reglas.motivoTrabajo(tenantId, ot.id, ot.laboratorio),
     };
   }
@@ -490,7 +503,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "svm_hcp");
     const t = await this.reglas.motivoTrabajo(tenantId, ot.id, ot.laboratorio);
     if (t) throw new ConflictException(t);
     const plantillas = await this.plantillasHcp(tenantId);
@@ -518,7 +531,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "svm_hcp");
     const muestra = (await this.d.muestras(otId)).find((m) => m.id === muestraId);
     if (!muestra) throw new NotFoundException("El vehículo (muestra) no es de esta OT.");
     await this.exigirEjecutable(tenantId, ot, [muestra]);
@@ -589,7 +602,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "svm_hcp");
     const lote = await this.d.registro(otId, "svm_lote", "lote");
     if (!lote) throw new BadRequestException("Registre primero los datos del lote.");
     if (lote.estado === "acta_emitida") throw new ConflictException("El acta ya se emitió.");
@@ -604,7 +617,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "svm_hcp");
     const v = await this.hcpVer(otId, req);
     if (!v.lote || !v.plantilla || !v.evaluacionLote) throw new BadRequestException("Complete los datos del lote y la HCP.");
     if (v.lote.estado === "acta_emitida") throw new ConflictException("El acta ya se emitió.");
@@ -627,7 +640,7 @@ export class FormulariosService implements OnModuleInit {
   async hcpActaHtml(otId: string, req: any): Promise<string> {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
-    await this.d.vista(req, ot, "resultado.ver");
+    await this.vistaDe(req, ot, "resultado.ver", "svm_hcp");
     const lote = await this.d.registro(otId, "svm_lote", "lote");
     if (!lote?.datos?.acta?.html) throw new NotFoundException("El acta de novedades aún no se ha emitido.");
     return (
@@ -646,7 +659,7 @@ export class FormulariosService implements OnModuleInit {
   async aqlVer(otId: string, req: any) {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
-    await this.d.vista(req, ot, "resultado.ver");
+    await this.vistaDe(req, ot, "resultado.ver", "aql");
     const [reg, cfg, ensayos] = await Promise.all([this.d.registro(otId, "aql", "lote"), this.configAql(tenantId), this.ensayosDe(otId, tenantId, "aql")]);
     const guardadas: FilaInspeccionAql[] = Array.isArray(reg?.datos?.filas) ? reg!.datos.filas : [];
     // Una fila por ensayo de inspección por atributos que aún no la tenga (con el AQL y nivel por defecto).
@@ -667,7 +680,7 @@ export class FormulariosService implements OnModuleInit {
       config: cfg,
       ensayos,
       eventos: reg ? await this.d.eventos(reg.id) : [],
-      puedeEditar: await this.puedeCapturar(req, ot),
+      puedeEditar: await this.puedeCapturar(req, ot, "aql"),
     };
   }
 
@@ -676,7 +689,7 @@ export class FormulariosService implements OnModuleInit {
     const tenantId = tenantDe(req);
     const ot = await this.d.ot(otId, tenantId);
     editableOt(ot);
-    await this.d.vista(req, ot, "resultado.crear");
+    await this.vistaDe(req, ot, "resultado.crear", "aql");
     const ensayos = await this.ensayosDe(otId, tenantId, "aql");
     const tamano = Number(body?.tamanoLote);
     const entrada: any[] = Array.isArray(body?.filas) ? body.filas.slice(0, 40) : [];

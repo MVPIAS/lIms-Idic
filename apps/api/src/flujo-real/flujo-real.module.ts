@@ -1559,7 +1559,9 @@ export class PuenteAnalisisService {
           explicacionFactor: explicacionFactor(factorDe(r.factorValor, r.factorOperacion, r.factorDescripcion), r.factorOrigen ?? null),
           avisosAceptacion: avisosDe.get(r.id) ?? null,
           // Por qué no se puede capturar ni aprobar este ensayo todavía (QC del método pendiente); null = nada.
-          qcBloqueo: r.catMetodoId && qcBloqueos.has(r.catMetodoId)
+          // De un derivado solo lo ve quien lo trabaja: el laboratorio de origen no registra ese QC.
+          qcBloqueo: r.catMetodoId && qcBloqueos.has(r.catMetodoId) &&
+            (!dueno?.derivado || puede(veCapturar, "capturar") || puede(veRevisar, "revisar") || puede(veAprobar, "aprobar"))
             ? (({ codigo, nombre, faltan, mensaje }) => ({ codigo, nombre, faltan, mensaje }))(qcBloqueos.get(r.catMetodoId)!)
             : null,
           ...calidadDe.fila(r.id, r.catMetodoId ?? null),

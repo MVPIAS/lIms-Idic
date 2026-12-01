@@ -28,7 +28,7 @@ import { RequierePermiso } from "../auth/permisos.decorator";
 import { AlcanceService } from "../rbac/alcance.service";
 import { leerModoBloqueoQc } from "./qc-ejecucion";
 import { conVersionMetodo } from "../catalogo/metodo-version";
-import { motivoNoRevisable, resultadoAlRegistrar, CRITERIO_DEFECTO, TIPOS_QC, criterioAplicable, erroresConfigQc, tiposQcFaltantes, evaluarCualitativo, faltantesMicrobiologico, metodosQcDelAlcance, recortarEstadoQc } from "./reglas-qc";
+import { motivoNoRevisable, resultadoAlRegistrar, CRITERIO_DEFECTO, TIPOS_QC, criterioAplicable, erroresConfigQc, tiposQcFaltantes, evaluarCualitativo, faltantesMicrobiologico, metodosQcAjenos, metodosQcDelAlcance, recortarEstadoQc } from "./reglas-qc";
 import { AlcanceResultadoService } from "../rbac/alcance-resultado.service";
 
 /**
@@ -481,8 +481,9 @@ export class QcService {
     const extra = controles.length
       ? await this.prisma.$queryRawUnsafe<any[]>(
           `SELECT q.id, q.mrc_referencia AS "mrcReferencia", q.resultado_cualitativo AS "resultadoCualitativo", q.lote_medio AS "loteMedio",
-                  q.cepa_id AS "cepaId", c.codigo AS "cepaCodigo", c.organismo AS "cepaOrganismo"
-             FROM qc_control q LEFT JOIN qc_cepa_referencia c ON c.id = q.cepa_id WHERE q.id = ANY($1::uuid[])`,
+                  q.cepa_id AS "cepaId", c.codigo AS "cepaCodigo", c.organismo AS "cepaOrganismo",
+                  COALESCE(u.nombre_completo, q.aprobado_por) AS "aprobadoPor"
+             FROM qc_control q LEFT JOIN qc_cepa_referencia c ON c.id = q.cepa_id LEFT JOIN usuario u ON u.id = q.aprobado_por_id WHERE q.id = ANY($1::uuid[])`,
           controles.map((c) => c.id),
         ).catch(() => [])
       : [];
@@ -514,6 +515,12 @@ export class QcService {
   }
 }
 
+/** Métodos de la OT cuyo QC trabaja el usuario (null = todos) y los que son solo de otro laboratorio. */
+interface AlcanceQcOt {
+  permitidos: Set<string> | null;
+  ajenos: Set<string>;
+}
+
 @ApiTags("qc")
 @ApiBearerAuth()
 @UseGuards(AuthGuard("jwt"), PermisoGuard)
@@ -531,28 +538,34 @@ export class QcController {
    * captura, el laboratorio DESTINO de una orden interna recibida también entra,
    * pero solo para los métodos de los ensayos derivados a sus laboratorios
    * (F070: el LMB registra el QC de los derivados de una OT del LQA).
-   * Devuelve los métodos permitidos (null = todos).
+   * Al revés, el laboratorio de ORIGEN no ve ni registra el QC de los métodos que
+   * solo tienen ensayos derivados a otro laboratorio.
+   * Devuelve los métodos permitidos (null = todos) y los ajenos.
    */
-  private async exigirOt(otId: string, req: any, permiso: string): Promise<Set<string> | null> {
+  private async exigirOt(otId: string, req: any, permiso: string): Promise<AlcanceQcOt> {
     const ot = await this.prisma.ordenTrabajo.findFirst({
       where: { id: otId, tenantId: tenantDe(req) },
       select: { id: true, codigo: true, unidadPrincipal: true },
     });
     if (!ot) throw new NotFoundException(`Orden de trabajo ${otId} no encontrada`);
     const vista = await this.alcanceResultado.alcanceEnOt(req, ot, permiso);
-    if (vista.todo) return null;
-    const ensayos = await this.prisma.$queryRawUnsafe<{ metodoId: string | null; unidadId: string | null }[]>(
-      `SELECT r.cat_metodo_id AS "metodoId", l.unidad_id AS "unidadId"
+    const ensayos = await this.prisma.$queryRawUnsafe<{ metodoId: string | null; unidadId: string | null; derivado: boolean }[]>(
+      `SELECT r.cat_metodo_id AS "metodoId", l.unidad_id AS "unidadId", COALESCE(l.derivado, FALSE) AS derivado
          FROM resultado r
          JOIN muestra m ON m.id = r.muestra_id
          JOIN LATERAL lims_lab_de_resultado(r.id) l ON TRUE
         WHERE COALESCE(r.ot_id, m.ot_id) = $1::uuid AND r.deleted_at IS NULL AND m.deleted_at IS NULL`,
       otId,
     );
-    return metodosQcDelAlcance(vista, ensayos);
+    return {
+      permitidos: metodosQcDelAlcance(vista, ensayos),
+      ajenos: metodosQcAjenos(vista, ensayos, await this.alcanceResultado.veUnidad(req, permiso)),
+    };
   }
 
-  private exigirMetodo(permitidos: Set<string> | null, metodoId: string | null) {
+  private exigirMetodo({ permitidos, ajenos }: AlcanceQcOt, metodoId: string | null) {
+    if (metodoId && ajenos.has(metodoId))
+      throw new ForbiddenException("Fuera de su alcance: los ensayos de este método se derivaron a otro laboratorio, que registra su control de calidad.");
     if (permitidos && !(metodoId && permitidos.has(metodoId)))
       throw new ForbiddenException("Fuera de su alcance: el método no corresponde a los ensayos derivados a su laboratorio.");
   }
@@ -561,17 +574,17 @@ export class QcController {
   @RequierePermiso(PERM.ver)
   @ApiOperation({ summary: "Controles de QC de la OT + estado global {aprobado, faltantes}" })
   async estado(@Param("otId", ParseUUIDPipe) otId: string, @Req() req: any) {
-    const permitidos = await this.exigirOt(otId, req, PERM.ver);
-    return recortarEstadoQc(await this.svc.estadoOt(otId, tenantDe(req)), permitidos);
+    const { permitidos, ajenos } = await this.exigirOt(otId, req, PERM.ver);
+    return recortarEstadoQc(await this.svc.estadoOt(otId, tenantDe(req)), permitidos, ajenos);
   }
 
   @Post("ot/:otId/control")
   @RequierePermiso(PERM.gestionar)
   @ApiOperation({ summary: "Registra un control con evaluación automática (si cumple, queda pendiente de aprobación por otra persona)" })
   async registrar(@Param("otId", ParseUUIDPipe) otId: string, @Body() body: unknown, @Req() req: any) {
-    const permitidos = await this.exigirOt(otId, req, PERM.gestionar);
+    const alcance = await this.exigirOt(otId, req, PERM.gestionar);
     const datos = RegistrarControlSchema.parse(body);
-    this.exigirMetodo(permitidos, datos.catMetodoId);
+    this.exigirMetodo(alcance, datos.catMetodoId);
     return this.svc.registrar(otId, datos, tenantDe(req), req?.user?.sub);
   }
 

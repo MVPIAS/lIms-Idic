@@ -157,6 +157,22 @@ export function metodosQcDelAlcance(
   return s;
 }
 
+/**
+ * Métodos que, aun con alcance sobre el laboratorio responsable, son SOLO de ensayos
+ * derivados por orden interna a laboratorios que el usuario no tiene: su QC lo registra
+ * el destino.
+ */
+export function metodosQcAjenos(
+  vista: VistaQcOt,
+  ensayos: { metodoId: string | null; unidadId: string | null; derivado?: boolean }[],
+  ve: (unidadId: string | null) => boolean,
+): Set<string> {
+  if (!vista.todo) return new Set();
+  const propio = (e: { unidadId: string | null; derivado?: boolean }) => !e.derivado || ve(e.unidadId);
+  const propios = new Set(ensayos.filter(propio).map((e) => e.metodoId));
+  return new Set(ensayos.filter((e) => e.metodoId && !propios.has(e.metodoId)).map((e) => e.metodoId!));
+}
+
 /** Recorta el estado del QC de la OT a los métodos visibles y recalcula lo pendiente. */
 export function recortarEstadoQc<
   E extends {
@@ -164,14 +180,14 @@ export function recortarEstadoQc<
     controles: { catMetodoId: string | null }[];
     estado: { aprobado: boolean; faltantes: { id: string; codigo: string; nombre: string }[] };
   },
->(e: E, permitidos: Set<string> | null): E {
-  if (!permitidos) return e;
-  const metodos = e.metodos.filter((m) => permitidos.has(m.id));
+>(e: E, permitidos: Set<string> | null, ajenos: Set<string> = new Set()): E {
+  if (!permitidos && !ajenos.size) return e;
+  const metodos = e.metodos.filter((m) => (!permitidos || permitidos.has(m.id)) && !ajenos.has(m.id));
   const faltantes = metodos.filter((m) => !m.aprobado).map(({ id, codigo, nombre }) => ({ id, codigo, nombre }));
   return {
     ...e,
     metodos,
-    controles: e.controles.filter((c) => !!c.catMetodoId && permitidos.has(c.catMetodoId)),
+    controles: e.controles.filter((c) => (permitidos ? !!c.catMetodoId && permitidos.has(c.catMetodoId) : !c.catMetodoId || !ajenos.has(c.catMetodoId))),
     estado: { aprobado: faltantes.length === 0, faltantes },
   };
 }

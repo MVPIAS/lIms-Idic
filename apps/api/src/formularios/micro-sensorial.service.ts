@@ -28,8 +28,7 @@ export class MicroSensorialService {
     const [e] = await this.reglas.ensayos([resultadoId]);
     if (!e?.otId) throw new NotFoundException(`Resultado ${resultadoId} no encontrado`);
     const ot = await this.d.ot(e.otId, tenantId);
-    if (permiso === "resultado.ver") await this.d.vista(req, ot, permiso);
-    else await this.d.exigirLab(req, ot, permiso, e.laboratorioId, "el ensayo");
+    await this.d.exigirLab(req, ot, permiso, e.laboratorioId, "el ensayo");
     const v = (await this.reglas.variantes(tenantId, [e])).get(e.id);
     if (v !== variante) throw new ConflictException("Este ensayo no se captura en este formulario (revise la activación en Parámetros de la operación).");
     const r = (await this.d.prisma.$queryRawUnsafe<any[]>(
