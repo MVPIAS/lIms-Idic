@@ -4,6 +4,7 @@ import {
 import { AuthGuard } from "@nestjs/passport";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
 import { z } from "zod";
+import { admiteNulo, separarVaciados } from "../common/vaciados";
 
 import { ClienteService } from "./cliente.service";
 import { validaRut } from "../common/rut.validator";
@@ -131,7 +132,9 @@ export class ClienteController {
   @Patch(":id")
   @RequierePermiso("cliente.editar")
   async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
-    const data = ActualizarClienteSchema.parse(body);
+    // Los datos vaciados en la ficha llegan como null y se guardan vacíos.
+    const { cuerpo, vaciados } = separarVaciados(ActualizarClienteSchema, (c) => admiteNulo("cliente", c), body);
+    const data = { ...ActualizarClienteSchema.parse(cuerpo), ...vaciados };
     return this.svc.actualizar(id, data, req?.user?.tenantId);
   }
 

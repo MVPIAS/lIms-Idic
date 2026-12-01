@@ -1,6 +1,7 @@
 import { Body, Delete, Get, Param, Patch, Post, Query, Req, ParseUUIDPipe } from "@nestjs/common";
 import { ZodTypeAny } from "zod";
 import { BaseCrudService } from "./base-crud.service";
+import { separarVaciados } from "./vaciados";
 
 /** Extrae el tenant del usuario autenticado (lo inyecta JwtStrategy en req.user). */
 function tenantDe(req: any): string | undefined {
@@ -43,7 +44,10 @@ export abstract class BaseCrudController {
 
   @Patch(":id")
   actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
-    return this.svc.actualizar(id, this.updateSchema ? this.updateSchema.parse(body) : body, tenantDe(req));
+    // Un campo vaciado en la pantalla llega como null: se guarda vacío si la base lo admite.
+    const { cuerpo, vaciados } = separarVaciados(this.updateSchema, (c) => this.svc.admiteNulo(c), body);
+    const datos = this.updateSchema ? this.updateSchema.parse(cuerpo) : cuerpo;
+    return this.svc.actualizar(id, { ...(datos as any), ...vaciados }, tenantDe(req));
   }
 
   @Delete(":id")

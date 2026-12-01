@@ -1,5 +1,6 @@
 import { NotFoundException } from "@nestjs/common";
 import { PrismaService } from "./prisma.service";
+import { admiteNulo } from "./vaciados";
 
 /** Tenant por defecto en desarrollo; en producción sale del JWT (req.user.tenantId). */
 export const DEV_TENANT = "00000000-0000-0000-0000-000000000000";
@@ -7,7 +8,7 @@ export const DEV_TENANT = "00000000-0000-0000-0000-000000000000";
 export interface CrudOpts {
   /** Nombre del modelo Prisma en camelCase (p. ej. "proveedor"). */
   model: string;
-  /** Campos de texto sobre los que aplica el buscador ?search=. */
+  /** Campos de texto sobre los que aplica el buscador ?search=; admite relaciones («analito.nombre»). */
   search?: string[];
   /** include por defecto en listar/detalle. */
   include?: any;
@@ -25,6 +26,11 @@ export interface CrudOpts {
   tenant?: boolean;
 }
 
+/** Condición «contiene» de un campo, también por una relación: «analito.nombre» → {analito: {nombre: …}}. */
+export function contiene(campo: string, texto: string): any {
+  return campo.split(".").reduceRight<any>((acc, parte) => ({ [parte]: acc }), { contains: texto, mode: "insensitive" });
+}
+
 /**
  * Servicio CRUD reutilizable sobre cualquier modelo Prisma.
  * Cada entidad extiende esta clase y pasa su configuración.
@@ -34,6 +40,11 @@ export abstract class BaseCrudService {
 
   protected get d(): any {
     return (this.prisma as any)[this.o.model];
+  }
+
+  /** ¿La columna del modelo admite quedar vacía? (campos vaciados en una edición). */
+  admiteNulo(campo: string): boolean {
+    return admiteNulo(this.o.model, campo);
   }
 
   /** ¿Este modelo se aísla por tenant? (tiene columna tenant_id). */
@@ -60,7 +71,7 @@ export abstract class BaseCrudService {
     const where: any = { ...(q.where ?? {}), ...this.tenantWhere(tenantId) };
     if (this.o.softDelete === true) where.deletedAt = null;
     if (q.search && this.o.search?.length) {
-      where.OR = this.o.search.map((f) => ({ [f]: { contains: q.search, mode: "insensitive" } }));
+      where.OR = this.o.search.map((f) => contiene(f, q.search!));
     }
     const [data, total] = await Promise.all([
       this.d.findMany({
