@@ -188,11 +188,11 @@ export const LISTAS_BANDEJA: Record<string, { sql: string; extra: "yo" | "estado
     extra: "ninguno",
   },
   nc_abiertas: {
-    sql: `SELECT nc.id::text AS id, COALESCE(nc.codigo, 'NC') AS texto, nc.estado AS detalle, '/no-conformidades' AS ruta, nc.created_at::date::text AS fecha
+    sql: `SELECT nc.id::text AS id, COALESCE(nc.codigo, 'NC') AS texto, nc.estado AS detalle, '/no-conformidades' AS ruta, (nc.detectado_at AT TIME ZONE ${SQL_ZONA})::date::text AS fecha
             FROM no_conformidad nc
            WHERE nc.tenant_id = COALESCE($1::uuid, nc.tenant_id) AND nc.estado IN ('abierta','en_proceso','verificacion','reabierta')
              AND ($2::uuid[] IS NULL OR nc.unidad_id IS NULL OR nc.unidad_id = ANY($2::uuid[]))
-           ORDER BY nc.created_at`,
+           ORDER BY nc.detectado_at`,
     extra: "ninguno",
   },
 };
