@@ -278,7 +278,7 @@ export default function CustodiaPage() {
       <h1 className="page">Cadena de custodia</h1>
       <p className="subtitle">
         Trazabilidad de quién, cuándo y dónde sobre cada muestra (RF-C02, NCh-ISO/IEC 17025). El registro es{" "}
-        <strong>append-only y encadenado por hash</strong>: no se edita ni se borra. Para corregir un traspaso, registra
+        <strong>inalterable</strong>: cada traspaso queda enlazado con el anterior y no se edita ni se borra. Para corregir un traspaso, registra
         un traspaso compensatorio.
       </p>
       {error && <div className="alert warn">{error}</div>}

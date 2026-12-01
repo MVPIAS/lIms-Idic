@@ -1038,7 +1038,7 @@ export default function CapturaOtPage() {
                                   <button className="btn outline sm" disabled={busy} title="Pedir que se repita la determinación (re-análisis): no se revisa ni se aprueba hasta repetirla"
                                     onClick={() => pedirReanalisis(f)}>Re-análisis</button>
                                 )}
-                                {puede(f, "aprobar") && f.estado !== "aprobado" && (
+                                {puede(f, "aprobar") && !["aprobado", "no_ejecutado"].includes(f.estado) && (
                                   <button className="btn ghost-danger sm" disabled={busy} title="Quitar un ensayo que no aplica a esta muestra (con motivo)"
                                     onClick={() => { setQuitando(quitando === f.id ? null : f.id); setMotivoQuitar(""); }}>Quitar</button>
                                 )}
