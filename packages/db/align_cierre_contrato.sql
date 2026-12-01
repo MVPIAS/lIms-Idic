@@ -241,7 +241,7 @@ CREATE TRIGGER trg_resultado_pasos_version BEFORE INSERT OR UPDATE OF lecturas O
   FOR EACH ROW WHEN (NEW.pasos_version IS NULL AND NEW.lecturas IS NOT NULL AND NEW.cat_metodo_id IS NOT NULL)
   EXECUTE FUNCTION fn_resultado_pasos_version();
 
--- Ensayos ya capturados y documentos en circuito al activar las versiones.
+-- Ensayos ya capturados al activar las versiones: quedan con la vigente.
 UPDATE resultado r
    SET pasos_version = v.numero
   FROM (SELECT tenant_id, clave, max(numero) AS numero FROM circuito_version WHERE tipo = 'PASOS_METODO' GROUP BY 1, 2) v
