@@ -241,8 +241,19 @@ const valorUnidad = (v: number | string): number | null => {
   return Number.isFinite(n) ? n : null;
 };
 
-/** Veredicto del plan de 2 o 3 clases sobre las n unidades. */
-export function evaluarPlan(plan: PlanRsa, unidades: (number | string)[]): { veredicto: Veredicto; texto: string; errores: string[] } {
+/** Cota de un «< LD» («< 1.000» → 1000); null si la unidad no está censurada. */
+const cotaCensurada = (v: number | string): number | null => {
+  if (typeof v === "number" || !/^\s*</.test(v)) return null;
+  const n = Number(v.replace(/[<\s.]/g, "").replace(",", "."));
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * Veredicto del plan de 2 o 3 clases sobre las n unidades. Un «< LD» con LD
+ * mayor que m no se puede clasificar: si el resto no decide, queda pendiente
+ * (`porDecidir`) y lo resuelve una persona.
+ */
+export function evaluarPlan(plan: PlanRsa, unidades: (number | string)[]): { veredicto: Veredicto; texto: string; errores: string[]; porDecidir?: boolean } {
   const vals = unidades.map(valorUnidad);
   if (vals.some((v) => v === null)) return { veredicto: "pendiente", texto: "", errores: ["Los resultados de las unidades deben ser números (o «< LD»)."] };
   if (vals.length < plan.n) return { veredicto: "pendiente", texto: `Faltan unidades: ${vals.length} de n = ${plan.n}.`, errores: [] };
@@ -250,7 +261,18 @@ export function evaluarPlan(plan: PlanRsa, unidades: (number | string)[]): { ver
   const sobreM = plan.M != null ? v.filter((x) => x > plan.M!).length : 0;
   const entre = v.filter((x) => x > plan.m && (plan.M == null || x <= plan.M)).length;
   const no = sobreM > 0 || entre > plan.c;
+  const cotas = unidades.slice(0, plan.n).map((u) => cotaCensurada(u) ?? 0);
+  const dudosas = cotas.filter((x) => x > plan.m).length;
+  // Aun contándolas entre m y M, ¿el plan cumple? Entonces no hay nada que decidir.
+  const seguras = entre + dudosas <= plan.c && (plan.M == null || cotas.every((x) => x <= plan.M!));
   const clases = plan.M != null ? `3 clases (n=${plan.n}, c=${plan.c}, m=${plan.m}, M=${plan.M})` : `2 clases (n=${plan.n}, c=${plan.c}, m=${plan.m})`;
+  if (dudosas && !no && !seguras)
+    return {
+      veredicto: "pendiente",
+      texto: `Plan ${clases}${plan.articulo ? ` · ${plan.articulo}` : ""}: ${dudosas} unidad(es) bajo un límite de detección mayor que m; no se pueden clasificar.`,
+      errores: [],
+      porDecidir: true,
+    };
   return {
     veredicto: no ? "no_cumple" : "cumple",
     texto: `Plan ${clases}${plan.articulo ? ` · ${plan.articulo}` : ""}: ${entre} unidad(es) entre m y M${plan.M != null ? `, ${sobreM} sobre M` : ""}.`,

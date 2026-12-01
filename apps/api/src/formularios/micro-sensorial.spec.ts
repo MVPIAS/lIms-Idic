@@ -1,5 +1,6 @@
 import { calcularMicro, dosCifras, evaluarPlan, leerHoras, leerPlanes, lecturasProgramadas, planDe, recuento, resultadoFinal, tieneConfirmado, veredictoSimple } from "./micro";
 import { MicroSensorialService } from "./micro-sensorial.service";
+import { FormulariosDatos } from "./formularios.datos";
 import { codigosAleatorios, colaBinomial, erroresCartillas, estadisticaEscala, minimoCorrectas, ordenPorJuez, triangular, veredictoRango } from "./sensorial";
 
 describe("LMB · lecturas programadas", () => {
@@ -84,6 +85,25 @@ describe("LMB · plan n, c, m, M del RSA", () => {
     expect(evaluarPlan(p, [500, 2000, 3000, 1500, 800]).veredicto).toBe("no_cumple");
     expect(evaluarPlan(p, [500, 20000, 300, 100, 800]).veredicto).toBe("no_cumple");
     expect(evaluarPlan(p, [500, "< 10"]).veredicto).toBe("pendiente");
+  });
+  it("«< LD» con LD mayor que m: no se adivina, queda por decidir", () => {
+    const p = { metodo: "X", producto: null, n: 2, c: 0, m: 10, M: null, articulo: null };
+    expect(evaluarPlan(p, ["< 100", "< 10"])).toMatchObject({ veredicto: "pendiente", porDecidir: true });
+    expect(evaluarPlan(p, ["< 10", "< 10"])).toMatchObject({ veredicto: "cumple" });
+    expect(evaluarPlan(p, ["< 100", 50])).toMatchObject({ veredicto: "no_cumple" });
+    // 3 clases con c = 1: aunque la unidad dudosa cayera entre m y M, cumple.
+    expect(evaluarPlan({ ...p, c: 1, M: 1000 }, ["< 100", "< 10"]).veredicto).toBe("cumple");
+    expect(evaluarPlan(p, ["< 10"]).porDecidir).toBeUndefined();
+    expect(veredictoSimple({ valor: null, texto: "< 100", formula: null, errores: [] }, "recuento", 10, null)).toBe("pendiente");
+  });
+  it("el valor por decidir llega al ensayo como Pendiente; sin esa marca no se lleva", async () => {
+    const capturarValor = jest.fn().mockResolvedValue({});
+    const datos = new FormulariosDatos({} as any, {} as any, { capturarValor } as any);
+    const reg = { valorTexto: "< 100", valorNumerico: null, veredicto: "pendiente" as const, observacion: null };
+    expect((await datos.llevar({}, "t", { id: "r", estado: "pendiente" }, "lmb_micro", reg, null)).ok).toBe(false);
+    expect(capturarValor).not.toHaveBeenCalled();
+    expect((await datos.llevar({}, "t", { id: "r", estado: "pendiente" }, "lmb_micro", reg, null, { porDecidir: true })).ok).toBe(true);
+    expect(capturarValor.mock.calls[0][4]).toEqual({ variante: "lmb_micro", registro: reg });
   });
   it("sin plan: un solo máximo o presencia/ausencia", () => {
     expect(veredictoSimple({ valor: 900, texto: "900", formula: null, errores: [] }, "recuento", 1000, null)).toBe("cumple");

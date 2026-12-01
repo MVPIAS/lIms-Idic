@@ -303,7 +303,9 @@ export class FormulariosDatos {
   /**
    * Lleva el valor decidido por el formulario al resultado estándar (que sigue
    * el camino normal: revisión, aprobación, informe). Lo revisado o aprobado no
-   * se toca: se informa como pendiente de reabrir.
+   * se toca: se informa como pendiente de reabrir. Con `porDecidir`, un valor
+   * completo que el formulario no puede decidir (p. ej. «< 100» frente a Máx 10)
+   * pasa al ensayo como «Pendiente» para «Decidir…» en la captura por OT.
    */
   async llevar(
     req: any,
@@ -312,8 +314,9 @@ export class FormulariosDatos {
     variante: Variante,
     registro: OpcionesCapturaVariante["registro"],
     motivo: string | null,
+    opciones?: { porDecidir?: boolean },
   ): Promise<{ id: string; ok: boolean; motivo?: string }> {
-    if (registro.veredicto === "pendiente") return { id: destino.id, ok: false, motivo: "El formulario aún no tiene veredicto para este ensayo." };
+    if (registro.veredicto === "pendiente" && !opciones?.porDecidir) return { id: destino.id, ok: false, motivo: "El formulario aún no tiene veredicto para este ensayo." };
     try {
       await this.puente.capturarValor(
         destino.id,

@@ -80,7 +80,7 @@ export class MicroSensorialService {
     return {
       ot: { id: ot.id, codigo: ot.codigo, estado: ot.estado },
       ensayo: { id: resultadoId, nombre: r.ensayo, metodo: r.metodo, metodoCodigo: e.metodoCodigo, muestra: r.muestraCodigo, producto: r.producto, maximo: r.limiteSup, requisito: r.requisito, estado: r.estado },
-      registro: reg ? { id: reg.id, estado: reg.estado, version: reg.version, actualizadoPorNombre: reg.actualizadoPorNombre, updatedAt: reg.updatedAt } : null,
+      registro: reg ? { id: reg.id, estado: reg.estado, version: reg.version, veredicto: reg.veredicto, actualizadoPorNombre: reg.actualizadoPorNombre, updatedAt: reg.updatedAt } : null,
       datos,
       horas,
       programadas: lecturasProgramadas(datos.incubacion?.inicio ?? null, horas, datos.lecturas ?? [], new Date()),
@@ -144,6 +144,7 @@ export class MicroSensorialService {
     if (corrige && !motivo) throw new BadRequestException("La determinación ya se confirmó: indique el motivo de la corrección (mínimo 5 caracteres).");
     let veredicto: "cumple" | "no_cumple" | "pendiente" = "pendiente";
     let textoPlan = "";
+    let porDecidir = false;
     if (confirmar) {
       if (calc.errores.length) throw new BadRequestException(calc.errores.join(" "));
       const plan = planDe(leerPlanes(await this.d.param(tenantId, "rsa_criterios", "tabla", "[]")), e.metodoCodigo, r.producto);
@@ -153,7 +154,11 @@ export class MicroSensorialService {
         if (p.errores.length) throw new BadRequestException(p.errores.join(" "));
         veredicto = p.veredicto;
         textoPlan = p.texto;
-      } else veredicto = veredictoSimple(calc, tipo, num(r.limiteSup), r.requisito);
+        porDecidir = p.porDecidir === true;
+      } else {
+        veredicto = veredictoSimple(calc, tipo, num(r.limiteSup), r.requisito);
+        porDecidir = veredicto === "pendiente" && !!calc.texto;
+      }
     }
     const estado = confirmar ? "confirmada" : confirmacion?.fecha ? "en_confirmacion" : lecturas.some((l) => l.realizada) ? "leida" : datos.incubacion.inicio ? "en_incubacion" : datos.siembra.fecha ? "sembrada" : "borrador";
     await this.d.guardar(
@@ -169,6 +174,7 @@ export class MicroSensorialService {
         "lmb_micro",
         { valorTexto: calc.texto, valorNumerico: calc.valor, veredicto, observacion: [calc.formula, textoPlan, confirmacion?.observacion ? `Confirmación: ${confirmacion.observacion}` : null].filter(Boolean).join(" · ") || null },
         motivo ?? (r.valorTexto ? "Determinación microbiológica confirmada de nuevo" : null),
+        { porDecidir },
       );
     return { ...(await this.microVer(resultadoId, req)), llevado };
   }

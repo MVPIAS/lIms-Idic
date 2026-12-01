@@ -75,7 +75,7 @@ function Contenido() {
     try {
       const r = await llamar<any>("PUT", `/formularios/resultado/${id}/micro`, { ...d, confirmar, motivo: motivo || undefined });
       if (confirmar) {
-        if (r.llevado?.ok) toast.ok(`Resultado ${r.calculo.texto} llevado al ensayo.`);
+        if (r.llevado?.ok) toast.ok(`Resultado ${r.calculo.texto} llevado al ensayo${r.registro?.veredicto === "pendiente" ? ": queda Pendiente hasta que el revisor o la jefatura lo resuelva con «Decidir…»" : ""}.`);
         else toast.error(r.llevado?.motivo ?? "No se pudo llevar el resultado al ensayo.");
       } else toast.ok("Determinación guardada.");
       setMotivo("");
