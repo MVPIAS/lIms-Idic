@@ -22,6 +22,26 @@ describe("mensajería · prioridad y adjuntos (§4.5.5)", () => {
     expect(validarAdjuntos(Array.from({ length: 11 }, () => ({ originalname: "a.txt", buffer: Buffer.from("x") }))).errores[0]).toMatch(/hasta 10/);
     expect(validarAdjuntos(null)).toEqual({ adjuntos: [], errores: [] });
   });
+  it("correos .eml y .msg: por su contenido, y hasta 15 MB", () => {
+    const ole = Buffer.concat([Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]), Buffer.alloc(64)]);
+    const r = validarAdjuntos([
+      { originalname: "PRUEBA.eml", buffer: Buffer.from("From: a@ejemplo.cl\r\nSubject: PRUEBA\r\n\r\nHola") },
+      { originalname: "PRUEBA.msg", buffer: ole },
+      { originalname: "falso.msg", buffer: Buffer.from("MZ programa") },
+      { originalname: "falso.eml", buffer: Buffer.from("cualquier texto") },
+    ]);
+    expect(r.adjuntos.map((a) => a.mime)).toEqual(["message/rfc822", "application/vnd.ms-outlook"]);
+    expect(r.errores).toHaveLength(2);
+    const pdf = (mb: number) => Buffer.concat([Buffer.from("%PDF-1.4"), Buffer.alloc(mb * 1024 * 1024)]);
+    expect(validarAdjuntos([{ originalname: "a.pdf", buffer: pdf(14) }]).errores).toEqual([]);
+    expect(validarAdjuntos([{ originalname: "a.pdf", buffer: pdf(15) }]).errores[0]).toMatch(/15 MB/);
+    expect(validarAdjuntos([{ originalname: "a.pdf", buffer: pdf(14) }, { originalname: "b.pdf", buffer: pdf(14) }]).errores[0]).toMatch(/25 MB/);
+    expect(validarAdjuntos([{ originalname: "x.exe", buffer: Buffer.from("MZ") }]).errores[0]).toMatch(/msg, eml/);
+  });
+  it("busca por la muestra vinculada donde hay columna", () => {
+    expect(condicionesBusqueda({ muestra: "M-12" }, { ...COL, muestra: "m" }, 1)).toEqual({ sql: ["m ILIKE $1"], args: ["%M-12%"] });
+    expect(condicionesBusqueda({ muestra: "M-12" }, COL, 1).sql).toEqual([]);
+  });
   it("textos auxiliares", () => {
     expect(tamanoLegible(1536)).toBe("2 KB");
     expect(tamanoLegible(2 * 1024 * 1024)).toBe("2,0 MB");

@@ -156,6 +156,8 @@ const EnviarLibreSchema = z.object({
   /** Alternativa a otId: el código de la OT (OT-2026-0012). */
   otCodigo: z.preprocess(vacioANull, z.string().trim().max(40).nullable().optional()),
   muestraId: z.preprocess(vacioANull, z.string().uuid().nullable().optional()),
+  /** Alternativa a muestraId: el código de la muestra. */
+  muestraCodigo: z.preprocess(vacioANull, z.string().trim().max(60).nullable().optional()),
   cotizacionId: z.preprocess(vacioANull, z.string().uuid().nullable().optional()),
   clienteId: z.preprocess(vacioANull, z.string().uuid().nullable().optional()),
 });
@@ -164,6 +166,7 @@ export interface Vinculos {
   otId?: string | null;
   otCodigo?: string | null;
   muestraId?: string | null;
+  muestraCodigo?: string | null;
   cotizacionId?: string | null;
   clienteId?: string | null;
 }
@@ -471,16 +474,28 @@ export class MensajeriaService {
    * usuario, la muestra de esa OT (o la OT de la muestra), la cotización en su
    * alcance y el cliente del tenant. Sin cliente explícito, el de la OT o cotización.
    */
-  async vinculos(req: any, tenantId: string, d: Vinculos): Promise<Required<Omit<Vinculos, "otCodigo">>> {
+  async vinculos(req: any, tenantId: string, d: Vinculos): Promise<Required<Omit<Vinculos, "otCodigo" | "muestraCodigo">>> {
     let otId = d.otId ?? null;
     let clienteId = d.clienteId ?? null;
+    let muestraId = d.muestraId ?? null;
     if (!otId && d.otCodigo) {
       const ot = await this.prisma.ordenTrabajo.findFirst({ where: { codigo: d.otCodigo.trim().toUpperCase(), tenantId }, select: { id: true } });
       if (!ot) throw new NotFoundException(`No existe la OT ${d.otCodigo}.`);
       otId = ot.id;
     }
-    if (d.muestraId) {
-      const m = await this.prisma.muestra.findFirst({ where: { id: d.muestraId, tenantId, deletedAt: null }, select: { otId: true } });
+    if (!muestraId && d.muestraCodigo?.trim()) {
+      const codigo = d.muestraCodigo.trim();
+      const ms = await this.prisma.muestra.findMany({
+        where: { codigo: { equals: codigo, mode: "insensitive" }, tenantId, deletedAt: null, ...(otId ? { otId } : {}) },
+        select: { id: true },
+        take: 2,
+      });
+      if (!ms.length) throw new NotFoundException(otId ? `La OT no tiene la muestra ${codigo}.` : `No existe la muestra ${codigo}.`);
+      if (ms.length > 1) throw new BadRequestException(`Hay varias muestras con el código ${codigo}: indique también la OT.`);
+      muestraId = ms[0].id;
+    }
+    if (muestraId) {
+      const m = await this.prisma.muestra.findFirst({ where: { id: muestraId, tenantId, deletedAt: null }, select: { otId: true } });
       if (!m) throw new NotFoundException("Muestra no encontrada.");
       if (otId && m.otId && m.otId !== otId) throw new BadRequestException("La muestra no es de esa OT.");
       otId = otId ?? m.otId ?? null;
@@ -500,7 +515,7 @@ export class MensajeriaService {
       const c = await this.prisma.cliente.findFirst({ where: { id: clienteId, tenantId }, select: { id: true } });
       if (!c) throw new NotFoundException("Cliente no encontrado.");
     }
-    return { otId, muestraId: d.muestraId ?? null, cotizacionId: d.cotizacionId ?? null, clienteId };
+    return { otId, muestraId, cotizacionId: d.cotizacionId ?? null, clienteId };
   }
 
   /* --- 4. Envío automático por etapa (§4.5.4) ----------------------------- */
@@ -656,6 +671,7 @@ export class MensajeriaService {
         cuerpo: "(COALESCE(ce.cuerpo_resumen, '') || ' ' || ce.destinatarios)",
         prioridad: "ce.prioridad",
         nAdjuntos: "ce.n_adjuntos",
+        muestra: "(SELECT x.codigo FROM muestra x WHERE x.id = ce.muestra_id)",
         fecha: "ce.created_at",
       },
       args.length + 1,
@@ -739,7 +755,7 @@ export class MensajeriaController {
 
   /**
    * Historial de correos con búsqueda (§4.5.6): tipo, estado, remitente,
-   * destinatario, asunto, prioridad, adjuntos (si/no), q (palabras clave),
+   * destinatario, asunto, prioridad, adjuntos (si/no), muestra, q (palabras clave),
    * desde/hasta (AAAA-MM-DD), otId, clienteId. Se abre con correo.enviar o
    * cotizacion.ver (lo comprueba el servicio: el guard exige TODOS los
    * permisos declarados) y cada fila según alcance-correo.ts.

@@ -56,6 +56,7 @@ export const NuevoMensajeBody = z.object({
   otId: uuidOpcional,
   otCodigo: z.preprocess(vacioANull, z.string().trim().max(40).nullable().optional()),
   muestraId: uuidOpcional,
+  muestraCodigo: z.preprocess(vacioANull, z.string().trim().max(60).nullable().optional()),
   cotizacionId: uuidOpcional,
   clienteId: uuidOpcional,
   respuestaA: uuidOpcional,
@@ -114,7 +115,7 @@ export class MensajesService {
 
   /**
    * Bandeja (recibidos, enviados o archivados) con la búsqueda del §4.5.6:
-   * remitente, destinatario, asunto, prioridad, adjuntos (si/no), palabras
+   * remitente, destinatario, asunto, prioridad, adjuntos (si/no), muestra vinculada, palabras
    * clave (asunto y cuerpo) y rango de fechas; `noLeidos=true` en recibidos.
    */
   async listar(req: any, f: Record<string, string | undefined>) {
@@ -138,6 +139,7 @@ export class MensajesService {
         cuerpo: "m.cuerpo",
         prioridad: "m.prioridad",
         nAdjuntos: "m.n_adjuntos",
+        muestra: "mu.codigo",
         fecha: "m.created_at",
       },
       args.length + 1,

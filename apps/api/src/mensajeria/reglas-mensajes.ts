@@ -3,7 +3,8 @@
  * §4.5.6), probadas en reglas-mensajes.spec.ts: prioridad, límites de los
  * adjuntos y filtros de búsqueda del historial.
  */
-import { nombreSeguro, tipoArchivo } from "../documentos/gestor";
+import { EXTENSIONES_ADMITIDAS, nombreSeguro, tipoArchivo } from "../documentos/gestor";
+import { mimeAmpliadoPorFirma } from "../common/adjuntos";
 import { sqlDia } from "../common/fecha-chile";
 import { decodeEntities } from "../plantilla-render/html.util";
 
@@ -27,8 +28,8 @@ export function asuntoConPrioridad(asunto: string, prioridad: Prioridad): string
 /* --------------------------------------------------------------- adjuntos --- */
 
 export const MAX_ADJUNTOS = 10;
-export const MAX_ADJUNTO_BYTES = 10 * 1024 * 1024;
-export const MAX_TOTAL_ADJUNTOS = 20 * 1024 * 1024;
+export const MAX_ADJUNTO_BYTES = 15 * 1024 * 1024;
+export const MAX_TOTAL_ADJUNTOS = 25 * 1024 * 1024;
 
 export interface ArchivoSubido {
   originalname?: string;
@@ -45,7 +46,8 @@ export interface AdjuntoValido {
 /**
  * Valida los adjuntos libres: cantidad, tamaño de cada uno y total, y tipo por
  * extensión Y contenido (los mismos tipos del gestor documental: PDF, imágenes,
- * Office, texto y CSV). Devuelve los adjuntos o la lista de errores.
+ * Office, texto y CSV; además correos .msg y .eml, con la misma comprobación de
+ * los adjuntos de la cotización). Devuelve los adjuntos o la lista de errores.
  */
 export function validarAdjuntos(archivos: ArchivoSubido[] | undefined | null): { adjuntos: AdjuntoValido[]; errores: string[] } {
   const lista = archivos ?? [];
@@ -57,18 +59,24 @@ export function validarAdjuntos(archivos: ArchivoSubido[] | undefined | null): {
     const nombre = nombreSeguro(a.originalname);
     const datos = a.buffer ?? Buffer.alloc(0);
     if (datos.length > MAX_ADJUNTO_BYTES) {
-      errores.push(`«${nombre}» supera 10 MB.`);
+      errores.push(`«${nombre}» supera 15 MB.`);
       continue;
     }
-    const t = tipoArchivo(nombre, datos);
+    const correo = /\.(msg|eml)$/i.test(nombre);
+    const mimeCorreo = correo ? mimeAmpliadoPorFirma(datos, nombre) : null;
+    const t = !correo
+      ? tipoArchivo(nombre, datos)
+      : mimeCorreo === "application/vnd.ms-outlook" || mimeCorreo === "message/rfc822"
+        ? { mime: mimeCorreo }
+        : { error: datos.length ? "El contenido del archivo no corresponde a un correo." : "El archivo está vacío." };
     if ("error" in t) {
-      errores.push(`«${nombre}»: ${t.error}`);
+      errores.push(`«${nombre}»: ${t.error.replace(EXTENSIONES_ADMITIDAS.join(", "), [...EXTENSIONES_ADMITIDAS, "msg", "eml"].join(", "))}`);
       continue;
     }
     total += datos.length;
     adjuntos.push({ nombre, mime: t.mime, bytes: datos.length, datos });
   }
-  if (total > MAX_TOTAL_ADJUNTOS) errores.push("Los adjuntos juntos no pueden superar 20 MB.");
+  if (total > MAX_TOTAL_ADJUNTOS) errores.push("Los adjuntos juntos no pueden superar 25 MB.");
   return { adjuntos, errores };
 }
 
@@ -88,6 +96,8 @@ export interface FiltroBusqueda {
   prioridad?: string | null;
   /** «si» = con adjuntos, «no» = sin adjuntos; otro valor = indiferente. */
   adjuntos?: string | null;
+  /** Código (o parte) de la muestra vinculada. */
+  muestra?: string | null;
   /** Palabras clave: TODAS deben aparecer en el asunto o el cuerpo. */
   q?: string | null;
   desde?: string | null;
@@ -101,6 +111,7 @@ export interface ColumnasBusqueda {
   cuerpo: string;
   prioridad: string;
   nAdjuntos: string;
+  muestra?: string;
   fecha: string;
 }
 
@@ -125,6 +136,7 @@ export function condicionesBusqueda(f: FiltroBusqueda, col: ColumnasBusqueda, de
   if ((PRIORIDADES as readonly string[]).includes(texto(f.prioridad))) sql.push(`${col.prioridad} = ${p(texto(f.prioridad))}`);
   if (f.adjuntos === "si") sql.push(`${col.nAdjuntos} > 0`);
   if (f.adjuntos === "no") sql.push(`${col.nAdjuntos} = 0`);
+  if (col.muestra && texto(f.muestra)) sql.push(`${col.muestra} ILIKE ${p(`%${texto(f.muestra)}%`)}`);
   const palabras = texto(f.q).split(/\s+/).filter((w) => w.length >= 2).slice(0, 8);
   for (const w of palabras) {
     const marca = p(`%${w}%`);

@@ -87,7 +87,7 @@ interface Correo {
   created_at: string;
 }
 
-const FILTROS_VACIOS = { remitente: "", destinatario: "", asunto: "", prioridad: "", adjuntos: "", q: "", desde: "", hasta: "" };
+const FILTROS_VACIOS = { remitente: "", destinatario: "", asunto: "", prioridad: "", adjuntos: "", muestra: "", q: "", desde: "", hasta: "" };
 
 /** Cotización u OT encontrada por su código (GET /mensajeria/vinculos, solo las de su alcance). */
 interface Vinculo {
@@ -225,6 +225,7 @@ function Mensajeria() {
   const [envAsunto, setEnvAsunto] = useState("");
   const [envCuerpo, setEnvCuerpo] = useState("");
   const [envOt, setEnvOt] = useState("");
+  const [envMuestra, setEnvMuestra] = useState("");
   const [envPrioridad, setEnvPrioridad] = useState("normal");
   const [envArchivos, setEnvArchivos] = useState<File[]>([]);
   const [errDest, setErrDest] = useState("");
@@ -298,6 +299,7 @@ function Mensajeria() {
         fd.append("cuerpo", envCuerpo);
         fd.append("prioridad", envPrioridad);
         if (envOt.trim()) fd.append("otCodigo", envOt.trim());
+        if (envMuestra.trim()) fd.append("muestraCodigo", envMuestra.trim());
         envArchivos.forEach((a) => fd.append("adjuntos", a, a.name));
         data = await subirFormulario("/mensajeria/correo", fd);
       } else {
@@ -399,7 +401,7 @@ function Mensajeria() {
       <h1 className="page">Mensajería · Correo</h1>
       <p className="subtitle">
         Correos con el cliente: cotizaciones con su PDF, resultados, avisos automáticos por etapa y correos libres con
-        adjuntos vinculados a una OT. Todo queda en el historial, que se busca por remitente, destinatario, asunto,
+        adjuntos vinculados a una OT o a una muestra. Todo queda en el historial, que se busca por remitente, destinatario, asunto,
         urgencia, adjuntos o palabras clave. Para escribir a otra persona del instituto use la{" "}
         <Link href="/mensajeria/bandeja">bandeja de mensajes internos</Link>; los textos se editan en{" "}
         <Link href="/mensajeria/plantillas">Plantillas de correo</Link>.
@@ -442,6 +444,7 @@ function Mensajeria() {
         {avanzada && (
           <div className="form-grid" style={{ width: "100%", marginTop: 6 }}>
             <div className="field"><label htmlFor="f-rem">Remitente</label><input id="f-rem" value={f.remitente} onChange={set("remitente")} placeholder="Nombre o correo" /></div>
+            <div className="field"><label htmlFor="f-muestra">Muestra</label><input id="f-muestra" value={f.muestra} onChange={set("muestra")} placeholder="Código o parte" /></div>
             <div className="field"><label htmlFor="f-dest">Destinatario</label><input id="f-dest" value={f.destinatario} onChange={set("destinatario")} placeholder="correo@cliente.cl" /></div>
             <div className="field"><label htmlFor="f-asunto">Asunto</label><input id="f-asunto" value={f.asunto} onChange={set("asunto")} /></div>
             <div className="field">
@@ -498,6 +501,12 @@ function Mensajeria() {
                 <input id="e-ot" placeholder="OT-2026-0012 (opcional)" value={envOt} onChange={(e) => setEnvOt(e.target.value)} />
               </div>
             )}
+            {envTipo === "libre" && (
+              <div className="field">
+                <label htmlFor="e-muestra">Muestra vinculada</label>
+                <input id="e-muestra" placeholder="Código de la muestra (opcional)" maxLength={60} value={envMuestra} onChange={(e) => setEnvMuestra(e.target.value)} />
+              </div>
+            )}
             <div className="field">
               <label htmlFor="e-prio">Urgencia</label>
               <select id="e-prio" value={envPrioridad} onChange={(e) => setEnvPrioridad(e.target.value)}>
@@ -535,7 +544,7 @@ function Mensajeria() {
                   <textarea id="e-cuerpo" required rows={6} value={envCuerpo} onChange={(e) => setEnvCuerpo(e.target.value)} />
                 </div>
                 <div className="field" style={{ gridColumn: "1 / -1" }}>
-                  <label htmlFor="e-adj">Adjuntos (hasta 10; 10 MB cada uno · PDF, imágenes, Office, texto, CSV)</label>
+                  <label htmlFor="e-adj">Adjuntos (hasta 10; 15 MB cada uno y 25 MB en total · PDF, imágenes, Office, texto, CSV y correos .msg o .eml)</label>
                   <input id="e-adj" type="file" multiple onChange={(e) => setEnvArchivos(Array.from(e.target.files ?? []))} />
                   {envArchivos.length > 0 && <small style={{ color: "var(--muted)" }}>{envArchivos.map((a) => a.name).join(", ")}</small>}
                 </div>
