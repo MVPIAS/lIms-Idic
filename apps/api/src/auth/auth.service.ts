@@ -1,7 +1,8 @@
 import { hayVariosPerfiles, opcionesPerfil } from "../rbac/perfil-activo";
 import { esVigente } from "../rbac/alcance";
 import { LOCK_MS, MAX_INTENTOS_FALLIDOS } from "./bloqueo";
-import { Injectable, UnauthorizedException, BadRequestException, Inject } from "@nestjs/common";
+import { Injectable, Logger, UnauthorizedException, BadRequestException, Inject } from "@nestjs/common";
+import { TopeFallidos, filaIngreso, ipAdmisible, type EventoIngreso, type OrigenIngreso } from "./registro-ingresos";
 import { JwtService } from "@nestjs/jwt";
 import { PrismaClient } from "@prisma/client";
 import { minutosInactividad } from "./sesion";
@@ -86,7 +87,62 @@ export class AuthService {
     private readonly alcance: AlcanceService,
   ) {}
 
-  async login(username: string, password: string, totp?: string) {
+  private readonly logger = new Logger(AuthService.name);
+  private readonly topeFallidos = new TopeFallidos();
+
+  /** Escribe el evento en la bitácora. Nunca impide ni demora el ingreso. */
+  private async registrarIngreso(
+    evento: EventoIngreso,
+    username: string,
+    usuario: { id: string; tenantId: string } | null,
+    motivo: string | null,
+    origen?: OrigenIngreso,
+  ): Promise<void> {
+    try {
+      if (evento === "ingreso-fallido" && !this.topeFallidos.permite(ipAdmisible(origen?.ip))) return;
+      const tenantId = usuario?.tenantId ?? (await this.prisma.tenant.findFirst({ select: { id: true } }))?.id;
+      if (!tenantId) return;
+      await this.prisma.auditLog.create({ data: { tenantId, ...filaIngreso({ evento, username, usuarioId: usuario?.id, motivo, origen }) } });
+    } catch (e) {
+      this.logger.error(`No se pudo registrar «${evento}» en la bitácora: ${e instanceof Error ? e.message : e}`);
+    }
+  }
+
+  /** Suma un intento fallido; si con él la cuenta queda bloqueada, lo deja en la bitácora. */
+  private async sumarFallo(usuario: { id: string; tenantId: string; username: string }, origen?: OrigenIngreso) {
+    const { intentosFallidos } = await this.prisma.usuario.update({
+      where: { id: usuario.id },
+      // `updatedAt` marca el instante del último fallo: sobre él se calcula
+      // la ventana de bloqueo temporal en el siguiente intento.
+      data: { intentosFallidos: { increment: 1 }, updatedAt: new Date() },
+      select: { intentosFallidos: true },
+    });
+    if (intentosFallidos >= MAX_INTENTOS_FALLIDOS)
+      void this.registrarIngreso("bloqueo-intentos", usuario.username, usuario, `Cuenta bloqueada por ${intentosFallidos} intentos fallidos`, origen);
+  }
+
+  /** Ingreso con su registro en la bitácora (correcto o fallido, con la IP). */
+  async login(username: string, password: string, totp?: string, origen?: OrigenIngreso) {
+    const traza: { usuario: { id: string; tenantId: string } | null; motivo: string | null } = { usuario: null, motivo: null };
+    try {
+      const sesion = await this.autenticar(username, password, totp, traza, origen);
+      void this.registrarIngreso("ingreso", username, traza.usuario, null, origen);
+      return sesion;
+    } catch (e) {
+      // Contraseña correcta a la espera del código 2FA: aún no es un fallo.
+      if (traza.motivo) void this.registrarIngreso("ingreso-fallido", username, traza.usuario, traza.motivo, origen);
+      throw e;
+    }
+  }
+
+  private async autenticar(
+    username: string,
+    password: string,
+    totp: string | undefined,
+    traza: { usuario: { id: string; tenantId: string } | null; motivo: string | null },
+    origen?: OrigenIngreso,
+  ) {
+    traza.motivo = "Usuario inexistente o inactivo";
     const usuario = await this.prisma.usuario.findFirst({
       where: {
         username,
@@ -104,6 +160,9 @@ export class AuthService {
       throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
     }
 
+    traza.usuario = { id: usuario.id, tenantId: usuario.tenantId };
+    traza.motivo = "Contraseña incorrecta";
+
     // Bloqueo temporal por fuerza bruta: si se superó el umbral de intentos
     // fallidos y aún estamos dentro de la ventana de bloqueo, se rechaza sin
     // evaluar la contraseña. Pasada la ventana, se permite reintentar.
@@ -114,6 +173,7 @@ export class AuthService {
         // propio de «cuenta bloqueada» confirmaba a un atacante que el usuario
         // existe (hallazgo S8 de las pruebas de seguridad del 24-11-2026).
         await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
+        traza.motivo = "Cuenta bloqueada por intentos fallidos";
         throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
       }
     }
@@ -129,21 +189,13 @@ export class AuthService {
       // Usuario de prueba: sin contraseña propia, entra con la clave compartida
       // del servidor. Fuera de un entorno con ACCESOS_DEMO esta rama no existe.
       if (!mismaClave(password, demo.clave)) {
-        await this.prisma.usuario.update({
-          where: { id: usuario.id },
-          data: { intentosFallidos: { increment: 1 }, updatedAt: new Date() },
-        });
+        await this.sumarFallo(usuario, origen);
         throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
       }
     } else if (usuario.passwordHash) {
       const valid = await argon2.verify(usuario.passwordHash, password);
       if (!valid) {
-        await this.prisma.usuario.update({
-          where: { id: usuario.id },
-          // `updatedAt` marca el instante del último fallo: sobre él se calcula
-          // la ventana de bloqueo temporal en el siguiente intento.
-          data: { intentosFallidos: { increment: 1 }, updatedAt: new Date() },
-        });
+        await this.sumarFallo(usuario, origen);
         throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
       }
     } else if (ldapEnabled) {
@@ -164,6 +216,7 @@ export class AuthService {
       if (!totp || !authenticator.verify({ token: String(totp), secret: usuario.totpSecret })) {
         // Contraseña correcta pero falta/ falla el segundo factor: el cliente
         // debe reintentar el login incluyendo el campo `totp`.
+        traza.motivo = totp ? "Código de verificación (2FA) incorrecto" : null;
         throw new UnauthorizedException({
           statusCode: 401,
           requiere2fa: true,
@@ -270,14 +323,11 @@ export class AuthService {
         throw new BadRequestException("Los usuarios de prueba comparten una contraseña fija y no pueden cambiarla.");
       }
       throw new BadRequestException(
-        "Su cuenta no tiene contraseña local (ingresa con la cuenta institucional): cámbiela en el directorio del Ejército.",
+        "Su cuenta no tiene contraseña en el LIMS: pida al administrador que le asigne una.",
       );
     }
     if (!(await argon2.verify(usuario.passwordHash, actual))) {
-      await this.prisma.usuario.update({
-        where: { id: usuario.id },
-        data: { intentosFallidos: { increment: 1 }, updatedAt: new Date() },
-      });
+      await this.sumarFallo(usuario);
       throw new BadRequestException("La contraseña actual no es correcta.");
     }
     const errores = erroresNuevaClave(nueva, { actual, username: usuario.username });

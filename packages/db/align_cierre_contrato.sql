@@ -7,6 +7,7 @@
 --
 --   1. §4.5.2 · Feriados y plazos de la OT en días hábiles.
 --   2. §4.5.2 · Versiones de los circuitos en uso (matriz de firmas y pasos por método).
+--   3. §4.7.1 · Bitácora de solo añadir y particiones hasta 2030.
 -- =============================================================================
 
 -- ---------------------------------------------------------------------------
@@ -245,3 +246,39 @@ UPDATE resultado r
    SET pasos_version = v.numero
   FROM (SELECT tenant_id, clave, max(numero) AS numero FROM circuito_version WHERE tipo = 'PASOS_METODO' GROUP BY 1, 2) v
  WHERE r.pasos_version IS NULL AND r.lecturas IS NOT NULL AND v.tenant_id = r.tenant_id AND v.clave = r.cat_metodo_id::text;
+
+-- ---------------------------------------------------------------------------
+-- 3. §4.7.1 · Bitácora general y versiones de circuitos: solo se añade. El
+--    disparador rechaza UPDATE y DELETE fila a fila (como saec_auditoria). La
+--    retención, si el IDIC la define, se hace por partición (DETACH), no borrando.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION fn_solo_anadir() RETURNS trigger AS $$
+BEGIN
+  RAISE EXCEPTION 'La tabla % es de solo añadir: % no permitido', TG_TABLE_NAME, TG_OP;
+END $$ LANGUAGE plpgsql;
+DROP TRIGGER IF EXISTS trg_audit_log_solo_anadir ON audit_log;
+CREATE TRIGGER trg_audit_log_solo_anadir BEFORE UPDATE OR DELETE ON audit_log
+  FOR EACH ROW EXECUTE FUNCTION fn_solo_anadir();
+DROP TRIGGER IF EXISTS trg_circuito_version_solo_anadir ON circuito_version;
+CREATE TRIGGER trg_circuito_version_solo_anadir BEFORE UPDATE OR DELETE ON circuito_version
+  FOR EACH ROW EXECUTE FUNCTION fn_solo_anadir();
+
+-- Particiones mensuales de la bitácora hasta 2030: las de la instalación llegan a
+-- febrero de 2027 y sin partición la escritura falla.
+DO $$
+DECLARE
+  d DATE := DATE '2027-03-01';
+BEGIN
+  IF (SELECT relkind FROM pg_class WHERE oid = 'audit_log'::regclass) <> 'p' THEN RETURN; END IF;
+  WHILE d < DATE '2031-01-01' LOOP
+    IF to_regclass('audit_log_' || to_char(d, 'YYYY_MM')) IS NULL THEN
+      BEGIN
+        EXECUTE format('CREATE TABLE %I PARTITION OF audit_log FOR VALUES FROM (%L) TO (%L)',
+                       'audit_log_' || to_char(d, 'YYYY_MM'), d, (d + interval '1 month')::date);
+      EXCEPTION WHEN invalid_object_definition THEN
+        RAISE NOTICE 'La bitácora ya cubre %: no se crea su partición', to_char(d, 'YYYY-MM');
+      END;
+    END IF;
+    d := (d + interval '1 month')::date;
+  END LOOP;
+END $$;

@@ -8,7 +8,7 @@
  * solicitudes-laboratorio…). Aquí cada código se traduce a un texto en español
  * y se agrupa en pocas familias, que son las que ofrece el filtro «Acción».
  */
-export type GrupoAccion = "crear" | "modificar" | "eliminar" | "vencer" | "flujo" | "consulta";
+export type GrupoAccion = "crear" | "modificar" | "eliminar" | "vencer" | "flujo" | "consulta" | "acceso";
 
 export const GRUPOS_ACCION: { valor: GrupoAccion; etiqueta: string }[] = [
   { valor: "crear", etiqueta: "Creación" },
@@ -16,6 +16,7 @@ export const GRUPOS_ACCION: { valor: GrupoAccion; etiqueta: string }[] = [
   { valor: "eliminar", etiqueta: "Eliminación / anulación" },
   { valor: "vencer", etiqueta: "Vencimiento automático" },
   { valor: "flujo", etiqueta: "Paso del flujo (firma, aprobación, envío…)" },
+  { valor: "acceso", etiqueta: "Ingresos, intentos fallidos y salidas" },
   { valor: "consulta", etiqueta: "Consulta por API (token de integración)" },
 ];
 
@@ -25,6 +26,11 @@ const ACCIONES: Record<string, [string, GrupoAccion]> = {
   modificar: ["Modificación", "modificar"],
   eliminar: ["Eliminación / anulación", "eliminar"],
   vencer: ["Vencimiento automático", "vencer"],
+  // Ingresos al sistema (contrato §4.7.1, auth/registro-ingresos.ts).
+  ingreso: ["Ingreso al sistema", "acceso"],
+  "ingreso-fallido": ["Intento de ingreso fallido", "acceso"],
+  "bloqueo-intentos": ["Bloqueo por intentos fallidos", "acceso"],
+  logout: ["Cierre de sesión", "acceso"],
   // Consultas (GET) hechas con un token de integración (contrato §4.7.4).
   consulta_api: ["Consulta por API", "consulta"],
   revocar: ["Revocación", "eliminar"],

@@ -19,7 +19,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { usePathname } from "next/navigation";
-import { api } from "@/lib/api";
+import { api, avisarSalida } from "@/lib/api";
 
 /** Minutos de inactividad hasta el cierre (default 20; configurable por env). */
 const IDLE_MINUTES = (() => {
@@ -49,6 +49,7 @@ export interface EstadoIdle {
 
 function cerrarSesion() {
   if (typeof window === "undefined") return;
+  avisarSalida("inactividad");
   localStorage.removeItem("lims_token");
   localStorage.removeItem("lims_user");
   window.location.href = "/login";

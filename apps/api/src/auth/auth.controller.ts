@@ -49,12 +49,12 @@ export class AuthController {
   // cambia de perfil muchas veces seguidas.
   @Throttle({ default: { ttl: 60_000, limit: process.env.ACCESOS_DEMO === "true" ? 30 : 5 } })
   @ApiBody({ schema: { example: { username: "c.vargas", password: "demo", totp: "123456" } } })
-  async login(@Body() body: unknown) {
+  async login(@Body() body: unknown, @Req() req: any) {
     const { username, password, totp } = LoginSchema.parse(body);
     // Login en dos pasos NO disruptivo: si el usuario tiene 2FA activo y no
     // envía (o falla) `totp`, el service responde 401 con { requiere2fa: true }
     // y el cliente reintenta el mismo POST añadiendo el código.
-    return this.auth.login(username, password, totp);
+    return this.auth.login(username, password, totp, { ip: req?.ip ?? req?.socket?.remoteAddress, userAgent: req?.headers?.["user-agent"] });
   }
 
   /**

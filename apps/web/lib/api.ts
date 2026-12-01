@@ -62,6 +62,18 @@ async function request<T = any>(path: string, init: RequestInit = {}): Promise<T
   return res.status === 204 ? (undefined as T) : res.json();
 }
 
+/** Avisa al servidor del cierre de sesión (queda en la bitácora); no espera la respuesta. */
+export function avisarSalida(motivo?: "inactividad") {
+  const t = token();
+  if (!t) return;
+  fetch(`${API}/auth/logout`, {
+    method: "POST",
+    keepalive: true,
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${t}` },
+    body: JSON.stringify(motivo ? { motivo } : {}),
+  }).catch(() => { /* la salida local no depende del servidor */ });
+}
+
 export interface Paginado<T> {
   data: T[];
   meta: { page: number; limit: number; total: number; totalPages: number };
@@ -116,6 +128,7 @@ export const api = {
   },
   logout: () => {
     if (typeof window !== "undefined") {
+      avisarSalida();
       localStorage.removeItem("lims_token");
       localStorage.removeItem("lims_user");
       localStorage.removeItem(CLAVE_PERFIL_PREGUNTADO);
