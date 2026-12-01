@@ -3,6 +3,7 @@ import {
 } from "@nestjs/common";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
+import { CuerpoZod } from "../integracion/cuerpo-zod";
 import { z } from "zod";
 
 import { ClienteService } from "./cliente.service";
@@ -122,6 +123,7 @@ export class ClienteController {
   }
 
   @Post()
+  @CuerpoZod(CrearClienteSchema)
   @RequierePermiso("cliente.crear")
   async crear(@Body() body: unknown, @Req() req: any) {
     const data = CrearClienteSchema.parse(body);
@@ -129,6 +131,7 @@ export class ClienteController {
   }
 
   @Patch(":id")
+  @CuerpoZod(ActualizarClienteSchema)
   @RequierePermiso("cliente.editar")
   async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const data = ActualizarClienteSchema.parse(body);
@@ -142,6 +145,7 @@ export class ClienteController {
    * acceso al resto de la ficha. El nuevo tipo debe estar vigente.
    */
   @Patch(":id/tipo")
+  @CuerpoZod(TipoSchema)
   @RequierePermiso("cotizacion.crear")
   async cambiarTipo(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const { tipo } = TipoSchema.parse(body ?? {});
@@ -200,12 +204,14 @@ export class ClienteController {
   }
 
   @Post(":id/plantas")
+  @CuerpoZod(PlantaSchema)
   @RequierePermiso("cliente.editar")
   async crearPlanta(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     return this.svc.crearPlanta(id, PlantaSchema.parse(body ?? {}), req?.user?.tenantId);
   }
 
   @Patch(":id/plantas/:plantaId")
+  @CuerpoZod(PlantaActualizarSchema)
   @RequierePermiso("cliente.editar")
   async actualizarPlanta(
     @Param("id", ParseUUIDPipe) id: string,

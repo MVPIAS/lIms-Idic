@@ -18,6 +18,7 @@ import { ensayosConLaboratorio, ensayosDeOtrosLaboratorios, esDelResponsable } f
 import { emitirEvento } from "../common/eventos";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiTags, ApiBearerAuth, ApiOperation } from "@nestjs/swagger";
+import { CuerpoZod } from "../integracion/cuerpo-zod";
 import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { NIVELES_TECNOLOGICOS, TIPOS_TRABAJO } from "./encargo/reglas-encargo";
@@ -554,6 +555,7 @@ export class OtController {
   }
 
   @Post()
+  @CuerpoZod(OtCreate)
   @RequierePermiso("ot.crear")
   async crear(@Body() body: unknown, @Req() req: any) {
     const dto = OtCreate.parse(body);
@@ -811,6 +813,7 @@ export class OtController {
    * personal ya no ve la OT.
    */
   @Patch(":id/laboratorio")
+  @CuerpoZod(OtCambiarLaboratorio)
   @RequierePermiso("ot.cambiar_laboratorio")
   async cambiarLaboratorio(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const dto = OtCambiarLaboratorio.parse(body ?? {});
@@ -924,6 +927,7 @@ export class OtController {
    * ensayos que tenía asignados en esta OT.
    */
   @Put(":id/analistas")
+  @CuerpoZod(OtAnalistas)
   @RequierePermiso("ot.asignar")
   async fijarAnalistas(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const dto = OtAnalistas.parse(body ?? {});
@@ -973,6 +977,7 @@ export class OtController {
    * vea en «Mis OT». Los ensayos ya aprobados no se reasignan.
    */
   @Post(":id/asignar-ensayos")
+  @CuerpoZod(OtAsignarEnsayos)
   @RequierePermiso("ot.asignar")
   async asignarEnsayos(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const dto = OtAsignarEnsayos.parse(body ?? {});
@@ -1104,6 +1109,7 @@ export class OtController {
    * El laboratorio responsable NO se cambia aquí: PATCH /ot/:id/laboratorio.
    */
   @Patch(":id")
+  @CuerpoZod(OtUpdate)
   @RequierePermiso("ot.crear")
   async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const dto = OtUpdate.parse(body);

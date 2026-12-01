@@ -28,6 +28,7 @@ import { otEsBpch } from "../bpch/cabecera/cabecera-ot";
 import { variablesDeCaptura } from "./captura-estandar";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { CuerpoZod } from "../integracion/cuerpo-zod";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
 import { BaseCrudService, DEV_TENANT } from "../common/base-crud.service";
@@ -1173,6 +1174,7 @@ export class ResultadoController extends BaseCrudController {
    * del alcance del usuario.
    */
   @Post()
+  @CuerpoZod(ResultadoCreate)
   @RequierePermiso("resultado.crear")
   async crear(@Body() body: unknown, @Req() req: any) {
     const dto = ResultadoCreate.parse(body);
@@ -1257,6 +1259,7 @@ export class ResultadoController extends BaseCrudController {
    * tenía y el motivo. Lo aprobado se reabre antes (no se quita un resultado firmado).
    */
   @Post(":id/quitar")
+  @CuerpoZod(QuitarEnsayoDto)
   @RequierePermiso("resultado.aprobar")
   @ApiOperation({ summary: "Quita un ensayo que no aplica, con motivo (queda en Ensayos eliminados y en el historial)" })
   async quitar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
@@ -1303,6 +1306,7 @@ export class ResultadoController extends BaseCrudController {
   }
 
   @Post(":id/recapturar")
+  @CuerpoZod(ResultadoRecaptura)
   @RequierePermiso("resultado.crear")
   @ApiOperation({ summary: "Corrige un resultado por réplicas (devuelto/capturado): recalcula y vuelve a capturado" })
   async recapturar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
@@ -1333,6 +1337,7 @@ export class ResultadoController extends BaseCrudController {
    * puedan devolver (JEFE_LAB y DIRECTOR ya lo tienen sembrado).
    */
   @Post(":id/devolver")
+  @CuerpoZod(DevolverDto)
   @RequierePermiso("resultado.revisar")
   @ApiOperation({ summary: "Devuelve el resultado al analista con un motivo → devuelto" })
   async devolver(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
@@ -1346,6 +1351,7 @@ export class ResultadoController extends BaseCrudController {
    * documentos en firma u oficiales de la OT, que se reemiten tras aprobar de nuevo.
    */
   @Post(":id/reabrir")
+  @CuerpoZod(ReabrirDto)
   @RequierePermiso("resultado.reabrir")
   @ApiOperation({ summary: "Reabre un resultado aprobado → devuelto (anula los documentos vigentes de la OT)" })
   async reabrir(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
@@ -1355,6 +1361,7 @@ export class ResultadoController extends BaseCrudController {
   }
 
   @Post(":id/veredicto")
+  @CuerpoZod(VeredictoDto)
   @RequierePermiso("resultado.revisar")
   @ApiOperation({ summary: "Veredicto manual de un resultado capturado que el sistema no pudo decidir" })
   async veredicto(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {

@@ -22,6 +22,7 @@ import {
 } from "@nestjs/common";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
+import { CuerpoZod } from "../integracion/cuerpo-zod";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
 import { BaseCrudService, DEV_TENANT } from "../common/base-crud.service";
@@ -1628,6 +1629,7 @@ export class PuenteResultadoController {
    * (resultado.aprobar, se comprueba en el servicio).
    */
   @Patch(":id/especificacion")
+  @CuerpoZod(EspecificacionBody)
   @RequierePermiso("resultado.crear")
   @ApiOperation({ summary: "Especificación de la orden (Mín/Nom/Máx, unidad, requisito, tipo, fórmula) de un ensayo" })
   especificacion(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
@@ -1639,6 +1641,7 @@ export class PuenteResultadoController {
    * jefatura (resultado.factor); el IDIC puede dar el permiso al analista.
    */
   @Patch(":id/factor")
+  @CuerpoZod(FactorBody)
   @RequierePermiso("resultado.factor")
   @ApiOperation({ summary: "Ajusta el factor (multiplicar/dividir) de la fórmula de un ensayo en la OT, con motivo" })
   factor(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
@@ -1646,6 +1649,7 @@ export class PuenteResultadoController {
   }
 
   @Post(":id/valor")
+  @CuerpoZod(CapturarValorBody)
   @RequierePermiso("resultado.crear")
   @ApiOperation({ summary: "Captura el valor de un resultado del puente y calcula su veredicto" })
   capturarValor(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {

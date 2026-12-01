@@ -7,6 +7,7 @@ import { leerConfigCircuito } from "../cotizacion/circuito-config";
 import { reglaDeTipoCliente } from "../cotizacion/validez";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
+import { CuerpoZod } from "../integracion/cuerpo-zod";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
 import { BaseCrudService, DEV_TENANT } from "../common/base-crud.service";
@@ -492,6 +493,7 @@ export class FacturaController extends BaseCrudController {
   }
 
   @Patch(":id")
+  @CuerpoZod(FacturaUpdate)
   @RequierePermiso("factura.cobrar")
   async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const dto = FacturaUpdate.parse(body);
@@ -515,6 +517,7 @@ export class FacturaController extends BaseCrudController {
   }
 
   @Post()
+  @CuerpoZod(FacturaCreate)
   @RequierePermiso("factura.emitir")
   crear(@Body() body: unknown, @Req() req: any) {
     return this.svc.crearConLineas(FacturaCreate.parse(body), req?.user?.tenantId);
@@ -534,6 +537,7 @@ export class FacturaController extends BaseCrudController {
 
   /** Finanzas emite el borrador «Pendiente de facturar» con el folio real. */
   @Post(":id/emitir")
+  @CuerpoZod(FacturaEmitir)
   @RequierePermiso("factura.emitir")
   emitir(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     return this.svc.emitir(id, FacturaEmitir.parse(body ?? {}), req?.user?.tenantId, req?.user?.sub ?? null);
@@ -541,6 +545,7 @@ export class FacturaController extends BaseCrudController {
 
   /** Corrige las líneas de un borrador antes de emitirlo. */
   @Put(":id/lineas")
+  @CuerpoZod(FacturaLineas)
   @RequierePermiso("factura.emitir")
   lineas(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     return this.svc.reemplazarLineas(id, FacturaLineas.parse(body ?? {}), req?.user?.tenantId);
@@ -636,6 +641,7 @@ export class PagoController extends BaseCrudController {
   constructor(protected svc: PagoService) { super(); }
 
   @Post()
+  @CuerpoZod(PagoCreate)
   @RequierePermiso("factura.cobrar")
   crear(@Body() body: unknown, @Req() req: any) {
     return this.svc.registrar(PagoCreate.parse(body), req?.user?.tenantId);

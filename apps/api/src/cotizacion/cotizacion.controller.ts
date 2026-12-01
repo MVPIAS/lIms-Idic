@@ -4,6 +4,7 @@ import type { Response } from "express";
 import { MAX_BYTES_ADJUNTO_AMPLIADO, cabecerasAdjunto, type ArchivoAdjunto } from "../common/adjuntos";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiTags, ApiBearerAuth, ApiOperation } from "@nestjs/swagger";
+import { CuerpoZod } from "../integracion/cuerpo-zod";
 import { z } from "zod";
 import { zMoneda } from "../common/moneda";
 import { zMedioEnvio } from "../common/medios-envio";
@@ -250,6 +251,7 @@ export class CotizacionController {
    * rol de solo lectura no tiene por qué ejecutar el costeo.
    */
   @Post("costeo")
+  @CuerpoZod(CosteoSchema)
   @RequierePermiso("cotizacion.crear")
   async calcularCosteo(@Body() body: unknown, @Req() req: any) {
     const { lineas, ...params } = CosteoSchema.parse(body);
@@ -367,6 +369,7 @@ export class CotizacionController {
   }
 
   @Post()
+  @CuerpoZod(CrearCotSchema)
   @RequierePermiso("cotizacion.crear")
   crear(@Body() body: unknown, @Req() req: any) {
     const data = CrearCotSchema.parse(body);
@@ -379,6 +382,7 @@ export class CotizacionController {
    * pendiente con traza) o Reabierta (COM-02).
    */
   @Patch(":id")
+  @CuerpoZod(ActualizarCotSchema)
   @RequierePermiso("cotizacion.crear")
   async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     await this.exigirCotizacion(req, id);
@@ -403,6 +407,7 @@ export class CotizacionController {
    * (el cliente desiste, error de emisión…) → `cotizacion.anular`.
    */
   @Post(":id/anular")
+  @CuerpoZod(AnularSchema)
   @RequierePermiso(PERMISO_ANULAR)
   async anular(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     await this.exigirCotizacion(req, id);
@@ -428,6 +433,7 @@ export class CotizacionController {
    * DISPOSICION_DIRECTOR y conCobro=true la OT queda con OPI pendiente (SVT7).
    */
   @Post(":id/aceptar")
+  @CuerpoZod(AceptarSchema)
   @RequierePermiso(PERMISO_ACEPTAR)
   async aceptar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     await this.exigirCotizacion(req, id);

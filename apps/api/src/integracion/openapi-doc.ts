@@ -13,6 +13,7 @@ import { ModulesContainer } from "@nestjs/core";
 import { DocumentBuilder, OpenAPIObject, SwaggerModule } from "@nestjs/swagger";
 import { PERMISOS_CRUD_KEY, PERMISOS_KEY } from "../auth/permisos.decorator";
 import { PUBLIC_KEY } from "../auth/public.decorator";
+import { CUERPO_ZOD_KEY, esquemaJson, type EsquemaJson } from "./cuerpo-zod";
 import { enriquecerDocumento, permisosDeRuta } from "./openapi";
 
 const DESCRIPCION = [
@@ -88,6 +89,32 @@ export function permisosPorOperacion(app: INestApplication): Record<string, { pu
   return salida;
 }
 
+/**
+ * Cuerpo de cada escritura, por operationId: el de @CuerpoZod o, en los
+ * controladores CRUD, su createSchema / updateSchema.
+ */
+export function cuerposPorOperacion(app: INestApplication): Record<string, EsquemaJson> {
+  const salida: Record<string, EsquemaJson> = {};
+  for (const mod of app.get(ModulesContainer).values()) {
+    for (const wrapper of mod.controllers.values()) {
+      const clase = wrapper.metatype as any;
+      if (typeof clase !== "function") continue;
+      const crud: any = wrapper.instance;
+      const anotar = (nombre: string, schema: any) => {
+        if (schema?._def) salida[`${clase.name}_${nombre}`] ??= esquemaJson(schema);
+      };
+      for (let proto = clase.prototype; proto && proto !== Object.prototype; proto = Object.getPrototypeOf(proto))
+        for (const nombre of Object.getOwnPropertyNames(proto)) {
+          const fn = Object.getOwnPropertyDescriptor(proto, nombre)?.value;
+          if (typeof fn === "function") anotar(nombre, Reflect.getMetadata(CUERPO_ZOD_KEY, fn));
+        }
+      anotar("crear", crud?.createSchema);
+      anotar("actualizar", crud?.updateSchema);
+    }
+  }
+  return salida;
+}
+
 /** Especificación OpenAPI completa y enriquecida (módulos en español, permisos). */
 export function construirDocumentoApi(app: INestApplication, version = "1.0"): OpenAPIObject {
   const config = new DocumentBuilder()
@@ -97,5 +124,5 @@ export function construirDocumentoApi(app: INestApplication, version = "1.0"): O
     .addBearerAuth({ type: "http", scheme: "bearer", bearerFormat: "JWT", description: "Token de sesión o de integración." })
     .build();
   const base = SwaggerModule.createDocument(app, config);
-  return enriquecerDocumento(base, { permisos: permisosPorOperacion(app) });
+  return enriquecerDocumento(base, { permisos: permisosPorOperacion(app), cuerpos: cuerposPorOperacion(app) });
 }

@@ -9,6 +9,7 @@
  *   · da un resumen en español a las operaciones que no lo tienen;
  *   · anota el PERMISO que exige cada operación (lo que lee PermisoGuard), en la
  *     descripción y en la extensión `x-permisos`;
+ *   · describe el CUERPO de las escrituras con los esquemas Zod de la API (cuerpo-zod.ts);
  *   · declara la autenticación Bearer (sesión o token de integración).
  */
 
@@ -194,6 +195,8 @@ export function resumenAutomatico(verbo: string, ruta: string): string {
 const VERBOS = ["get", "post", "put", "patch", "delete"] as const;
 
 export interface OpcionesDocumento {
+  /** Cuerpo (esquema JSON) de cada operación de escritura, por operationId. */
+  cuerpos?: Record<string, Record<string, any>>;
   /** Permisos por operationId (`Controlador_metodo`). */
   permisos?: Record<string, { publica: boolean; permisos: string[] }>;
 }
@@ -230,6 +233,8 @@ export function enriquecerDocumento<T extends { paths?: Record<string, any>; tag
         op.description = op.description ? `${op.description}\n\n${linea}` : linea;
         if (p.publica) op.security = [];
       }
+      const cuerpo = opId && verbo !== "get" ? (opciones.cuerpos?.[opId] ?? opciones.cuerpos?.[opId.replace(/_(post|put|patch|delete)$/, "")]) : undefined;
+      if (cuerpo && !op.requestBody) op.requestBody = { required: true, content: { "application/json": { schema: cuerpo } } };
     }
   }
   // Etiquetas: primero los módulos principales en su orden, luego el resto alfabético.
