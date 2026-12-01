@@ -167,7 +167,7 @@ export function erroresLote(
 }
 
 /** Para registrar el lote como muestra de la OT hacen falta su identificación y sus tamaños. */
-export function erroresLoteParaMuestra(d: { identificacionLote?: string | null; tamanoLote?: number | null; tamanoMuestra?: number | null }, n = "Lote"): string[] {
+export function erroresLoteParaMuestra(d: { identificacionLote?: string | null; tamanoLote?: number | null; tamanoMuestra?: number | null; unidadLote?: string | null; unidadMuestra?: string | null }, n = "Lote"): string[] {
   const e: string[] = [];
   if (!d.identificacionLote?.trim()) e.push(`${n}: indique la identificación del lote.`);
   if (d.tamanoLote == null) e.push(`${n}: indique el tamaño del lote.`);

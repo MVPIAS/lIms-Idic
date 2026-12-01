@@ -2,6 +2,7 @@ import {
   caminoEstadosOt,
   diaDe,
   faltantesParaCerrar,
+  fechaCompromisoCotizacion,
   fechaCompromisoDesdePlazo,
   hoyCl,
   semaforoPlazo,
@@ -59,6 +60,10 @@ describe("plazos · semáforo de la fecha de compromiso", () => {
     expect(fechaCompromisoDesdePlazo("2026-10-01", 30)).toBe("2026-10-31");
     expect(fechaCompromisoDesdePlazo("2026-10-01", null)).toBeNull();
     expect(fechaCompromisoDesdePlazo("2026-10-01", 0)).toBeNull();
+    // El plazo de la cotización corre en días hábiles (lunes a viernes).
+    expect(fechaCompromisoCotizacion(new Date("2026-11-25T14:00:00Z"), 10)).toBe("2026-12-09");
+    expect(fechaCompromisoCotizacion("2026-11-28", 1)).toBe("2026-11-30");
+    expect(fechaCompromisoCotizacion("2026-11-25", null)).toBeNull();
     expect(sumarDias("2026-12-30", 3)).toBe("2027-01-02");
     expect(diaDe(new Date("2026-10-20T00:00:00Z"))).toBe("2026-10-20");
   });

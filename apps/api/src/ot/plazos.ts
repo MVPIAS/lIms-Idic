@@ -16,6 +16,7 @@
  */
 import { estadosValidos, validarTransicion } from "../common/estados";
 import { ZONA_CHILE, hoyChile, diaChile } from "../common/fecha-chile";
+import { sumarDiasHabiles } from "../common/dias-habiles";
 
 /** Valor por defecto de avisos.dias_por_vencer (COM-23: 3 días). */
 export const UMBRAL_POR_VENCER_DIAS = 3;
@@ -89,7 +90,11 @@ export function semaforoPlazo(
   return { semaforo: "en_plazo", diasRestantes: dias };
 }
 
-/** Fecha de compromiso desde el plazo de la cotización: recepción + días corridos. */
+/**
+ * Fecha de compromiso desde un plazo en días corridos: recepción + plazo (plazos por
+ * defecto de la OT, parámetros ot_plazo). El plazo de la cotización va en días hábiles:
+ * fechaCompromisoCotizacion.
+ */
 export function fechaCompromisoDesdePlazo(
   fechaRecepcion: Date | string | null | undefined,
   plazoDias: number | null | undefined,
@@ -99,6 +104,20 @@ export function fechaCompromisoDesdePlazo(
   // Frente f8: la recepción (timestamptz) cuenta desde su día en Chile, venga como Date o como ISO.
   const base = (fechaRecepcion ? diaChile(fechaRecepcion) : null) ?? hoyCl(ahora);
   return sumarDias(base, plazoDias);
+}
+
+/**
+ * Fecha de compromiso desde el plazo de la cotización, que se pide e imprime en días
+ * HÁBILES (IDIC-PG03 Rev18): lunes a viernes, sin feriados. Misma cuenta que el
+ * disparador fn_ot_fecha_compromiso (align_fallos_v5.sql).
+ */
+export function fechaCompromisoCotizacion(
+  fechaRecepcion: Date | string | null | undefined,
+  plazoDias: number | null | undefined,
+  ahora: Date = new Date(),
+): string | null {
+  if (!plazoDias || plazoDias <= 0) return null;
+  return sumarDiasHabiles((fechaRecepcion ? diaChile(fechaRecepcion) : null) ?? hoyCl(ahora), plazoDias);
 }
 
 /** Valida una fecha de compromiso fijada a mano. Devuelve el error o null. */

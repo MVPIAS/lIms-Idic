@@ -542,7 +542,7 @@ export class ReinspeccionService {
     const dto = LoteBody.parse(body ?? {});
     this.exigirOtAbierta(r, await this.comun.estadoOt(r.ot_id));
     if (r.muestra_id) throw new ConflictException("El lote ya está registrado como muestra de la OT.");
-    const errores = erroresLoteParaMuestra({ identificacionLote: r.identificacion_lote, tamanoLote: r.tamano_lote, tamanoMuestra: r.tamano_muestra });
+    const errores = erroresLoteParaMuestra({ identificacionLote: r.identificacion_lote, tamanoLote: r.tamano_lote, tamanoMuestra: r.tamano_muestra, unidadLote: r.unidad_lote, unidadMuestra: r.unidad_muestra });
     if (errores.length) throw new BadRequestException(errores.join(" "));
     // Con la fila de la reinspección bloqueada: un doble envío no crea dos muestras (hallazgo 10).
     await this.prisma.$transaction(

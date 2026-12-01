@@ -37,7 +37,7 @@ import {
   caminoEstadosOt,
   diaDe,
   faltantesParaCerrar,
-  fechaCompromisoDesdePlazo,
+  fechaCompromisoCotizacion,
   hoyCl,
   semaforoPlazo,
   sumarDias,
@@ -233,7 +233,7 @@ export class OtCierreService {
         origen: extras.origen ?? null,
         fijadaAt: extras.fijadaAt ?? null,
         fijadaPor: extras.fijadaPor ?? null,
-        sugerida: fechaCompromisoDesdePlazo(ot.fechaRecepcion, extras.plazoDias ?? null),
+        sugerida: fechaCompromisoCotizacion(ot.fechaRecepcion, extras.plazoDias ?? null),
         plazoDiasCotizacion: extras.plazoDias ?? null,
         cotizacionCodigo: extras.cotizacionCodigo ?? null,
         // F009: OT del BPCH o la D11: la fecha no pasa la vigencia de la resolución.

@@ -9,7 +9,7 @@
  *   ot_plazo.defecto_dias       · el resto
  *
  * La OT que nace de una cotización NO se toca: toma el plazo de la cotización
- * (disparador fn_ot_fecha_compromiso) y, si la cotización no lo trae, queda en
+ * en días hábiles (disparador fn_ot_fecha_compromiso) y, si la cotización no lo trae, queda en
  * la tarjeta «OT sin plazo · Asignar plazo» para que Comercial lo fije.
  *
  * Los valores por defecto (10 días corridos) están POR CONFIRMAR con el IDIC
