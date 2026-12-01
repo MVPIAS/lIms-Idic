@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import { erroresFactorMetodo } from "../laboratorio/factor";
+import { erroresReglas, leerReglas, type ReglaAceptacion } from "../laboratorio/reglas-aceptacion";
 import { erroresReglasResultado, leerReglasResultado } from "../laboratorio/reglas-resultado";
 import { hoyEnChile, isoFecha, soloFecha } from "../cotizacion/validez";
 import { itemsListaVigente, precioPanel } from "../lista-precio/precio-lista";
@@ -24,7 +25,7 @@ import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
-import { BaseCrudService, contiene, DEV_TENANT } from "../common/base-crud.service";
+import { BaseCrudService, DEV_TENANT } from "../common/base-crud.service";
 import { BaseCrudController } from "../common/base-crud.controller";
 import { separarVaciados } from "../common/vaciados";
 import { PermisoGuard } from "../auth/permiso.guard";
@@ -331,10 +332,30 @@ const factorCompleto = (d: { factorValor?: number | null; factorOperacion?: stri
   const e = erroresFactorMetodo(d);
   if (e) ctx.addIssue({ code: z.ZodIssueCode.custom, path: ["factorOperacion"], message: e });
 };
+const lecturaRegla = z.string().trim().toUpperCase().regex(/^C\d{1,2}$/, "La lectura se escribe como C1, C2…");
+const textoOpcional = (max: number) => z.string().trim().max(max).nullable().optional().transform((v) => v || null);
+const CAMPOS_REGLA = {
+  max: z.number({ invalid_type_error: "Indique la diferencia máxima." }).min(0, "La diferencia máxima no puede ser negativa.").max(1e9),
+  unidad: textoOpcional(20),
+  texto: textoOpcional(200),
+  fuente: textoOpcional(120),
+  porConfirmar: z.boolean().optional().default(false),
+};
 /** Reglas del resultado del método (R7, R8). */
 const ReglasResultadoBody = z.object({
   decimales: z.number().int().min(0).max(6).nullable().optional(),
   condiciones: z.enum(["no_aplica", "opcional", "obligatoria"]).default("opcional"),
+  /** Reglas de repetibilidad (reglas-aceptacion.ts). Sin enviar = no cambian. */
+  reglas: z
+    .array(
+      z.discriminatedUnion("tipo", [
+        z.object({ tipo: z.literal("duplicados"), modo: z.enum(["absoluto", "relativo"]), ...CAMPOS_REGLA }),
+        z.object({ tipo: z.literal("diferencia_campos"), campoA: lecturaRegla, campoB: lecturaRegla, ...CAMPOS_REGLA }),
+      ]),
+    )
+    .max(20)
+    .optional(),
+  motivoCambio: z.string().max(500).nullable().optional(),
 });
 export const CatMetodoCreate = CatMetodoBase.superRefine(factorCompleto);
 export const CatMetodoUpdate = CatMetodoBase.partial().superRefine(factorCompleto);
@@ -434,21 +455,29 @@ export class CatMetodoController extends BaseCrudController {
   async reglasResultado(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
     await this.svc.detalle(id, req?.user?.tenantId);
     const [m] = await this.prisma.$queryRawUnsafe<any[]>(
-      `SELECT decimales_resultado, condiciones_ambientales FROM cat_metodo WHERE id = $1::uuid`, id);
-    return { data: leerReglasResultado(m) };
+      `SELECT decimales_resultado, condiciones_ambientales, reglas_captura FROM cat_metodo WHERE id = $1::uuid`, id);
+    return { data: { ...leerReglasResultado(m), reglas: leerReglas(m?.reglas_captura) } };
   }
 
   @Put(":id/reglas-resultado")
   @RequierePermiso("catalogo.gestionar")
   async guardarReglasResultado(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const d = ReglasResultadoBody.parse(body ?? {});
-    const errores = erroresReglasResultado(d);
+    const errores = [...erroresReglasResultado(d), ...(d.reglas ? erroresReglas(d.reglas as ReglaAceptacion[]) : [])];
     if (errores.length) throw new BadRequestException(errores.join(" "));
     await this.svc.detalle(id, req?.user?.tenantId);
-    await this.prisma.$executeRawUnsafe(
-      `UPDATE cat_metodo SET decimales_resultado = $2, condiciones_ambientales = $3 WHERE id = $1::uuid`,
-      id, d.decimales ?? null, d.condiciones);
-    return { data: leerReglasResultado({ decimales_resultado: d.decimales ?? null, condiciones_ambientales: d.condiciones }) };
+    // Cambiar el redondeo, las condiciones o la repetibilidad es un cambio del método: deja revisión con su motivo (§4.3.3).
+    const { revision } = await conVersionMetodo(
+      this.prisma as any,
+      { tenantId: req?.user?.tenantId, metodoId: id, usuarioId: req?.user?.sub, motivo: d.motivoCambio, origen: "resultado" },
+      (tx) =>
+        tx.$executeRawUnsafe(
+          `UPDATE cat_metodo SET decimales_resultado = $2, condiciones_ambientales = $3,
+                  reglas_captura = CASE WHEN $4::jsonb IS NULL THEN reglas_captura ELSE $4::jsonb END
+            WHERE id = $1::uuid`,
+          id, d.decimales ?? null, d.condiciones, d.reglas ? JSON.stringify(d.reglas) : null),
+    );
+    return { revision, data: leerReglasResultado({ decimales_resultado: d.decimales ?? null, condiciones_ambientales: d.condiciones }) };
   }
 
   /** «Historial de versiones» del método: revisiones con fecha, responsable, motivo y cambios. */
@@ -567,22 +596,34 @@ export class CatEspecificacionController extends BaseCrudController {
 }
 
 /* ============================ BISAGRA · Panel ============================ */
-const BUSQUEDA_PANEL = ["elemento.codigo", "elemento.nombre", "metodo.codigo", "metodo.nombre", "ensayo.codigo", "ensayo.nombre", "inspecTipo"];
-
-/** Filtros por columna de «Paneles de ensayo»: cada columna busca por su código o su nombre. */
-export function filtrosPanel(q: Record<string, string | undefined>): any {
-  const AND: any[] = [];
-  for (const rel of ["elemento", "metodo", "ensayo"]) {
+/**
+ * Búsqueda y filtros por columna de «Paneles de ensayo» en SQL: cada relación se
+ * resuelve primero en su maestra (subconsulta), sin unir las decenas de miles de
+ * filas del panel con las tres tablas. `desde` = primer parámetro libre.
+ */
+export function filtrosPanel(q: Record<string, string | undefined>, desde = 2): { sql: string; args: unknown[] } {
+  const args: unknown[] = [];
+  const param = (v: unknown) => { args.push(v); return `$${desde + args.length - 1}`; };
+  const maestra = { elemento: "cat_elemento", metodo: "cat_metodo", ensayo: "cat_ensayo" } as const;
+  const enMaestra = (rel: keyof typeof maestra, p: string) =>
+    `p.${rel}_id IN (SELECT x.id FROM ${maestra[rel]} x WHERE x.codigo ILIKE '%' || ${p} || '%' OR x.nombre ILIKE '%' || ${p} || '%')`;
+  const cond: string[] = [];
+  for (const rel of ["elemento", "metodo", "ensayo"] as const) {
     const t = q[rel]?.trim();
-    if (t) AND.push({ OR: [contiene(`${rel}.codigo`, t), contiene(`${rel}.nombre`, t)] });
+    if (t) cond.push(enMaestra(rel, param(t)));
   }
   const tipo = q.inspecTipo?.trim();
-  if (tipo) AND.push(contiene("inspecTipo", tipo));
+  if (tipo) cond.push(`p.inspec_tipo ILIKE '%' || ${param(tipo)} || '%'`);
   const orden = q.orden?.trim();
-  if (orden && /^\d{1,9}$/.test(orden)) AND.push({ orden: Number(orden) });
+  if (orden) cond.push(/^\d{1,9}$/.test(orden) ? `p.orden = ${param(Number(orden))}::int` : "FALSE");
   const activo = q.activo?.trim().toLowerCase();
-  if (activo) AND.push({ activo: !"inactivo".startsWith(activo) });
-  return AND.length ? { AND } : {};
+  if (activo) cond.push("inactivo".startsWith(activo) ? "NOT p.activo" : "activo".startsWith(activo) ? "p.activo" : "FALSE");
+  const texto = q.search?.trim();
+  if (texto) {
+    const p = param(texto);
+    cond.push(`(${enMaestra("elemento", p)} OR ${enMaestra("metodo", p)} OR ${enMaestra("ensayo", p)} OR p.inspec_tipo ILIKE '%' || ${p} || '%')`);
+  }
+  return { sql: cond.map((c) => ` AND ${c}`).join(""), args };
 }
 
 @Injectable()
@@ -590,13 +631,34 @@ export class CatPanelService extends BaseCrudService {
   constructor(prisma: PrismaService) {
     super(prisma, {
       model: "catPanel",
-      search: BUSQUEDA_PANEL,
       include: { elemento: true, metodo: true, ensayo: true },
       // El id desempata: sin él, con miles de filas del mismo orden, las páginas se repetían.
       orderBy: [{ orden: "asc" }, { id: "asc" }],
       tenant: true,
       softDelete: true,
     });
+  }
+
+  /** Sin filtros, el listado normal (índice por orden); con ellos, los ids por SQL y luego sus fichas. */
+  async buscar(q: Record<string, string | undefined>, page: number, limit: number, tenantId?: string) {
+    const tid = tenantId ?? DEV_TENANT;
+    const f = filtrosPanel(q);
+    if (!f.sql) return this.listar({ page, limit }, tid);
+    const n = Math.min(100, Math.max(1, limit || 20));
+    const pag = Math.max(1, page || 1);
+    const donde = `FROM cat_panel p WHERE p.tenant_id = $1::uuid AND p.deleted_at IS NULL${f.sql}`;
+    const [[t], ids] = await Promise.all([
+      this.prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n ${donde}`, tid, ...f.args),
+      this.prisma.$queryRawUnsafe<{ id: string }[]>(
+        `SELECT p.id ${donde} ORDER BY p.orden, p.id LIMIT ${n} OFFSET ${(pag - 1) * n}`,
+        tid,
+        ...f.args,
+      ),
+    ]);
+    const filas: any[] = await this.d.findMany({ where: { id: { in: ids.map((x) => x.id) } }, include: this.o.include });
+    const porId = new Map(filas.map((x) => [x.id, x]));
+    const total = t?.n ?? 0;
+    return { data: ids.map((x) => porId.get(x.id)).filter(Boolean), meta: { page: pag, limit: n, total, totalPages: Math.ceil(total / n) } };
   }
 }
 const CatPanelCreate = z.object({
@@ -624,7 +686,7 @@ export class CatPanelController extends BaseCrudController {
     @Req() req?: any,
     @Query() q: Record<string, string> = {},
   ) {
-    return this.svc.listar({ page: parseInt(page), limit: parseInt(limit), search, where: filtrosPanel(q) }, req?.user?.tenantId);
+    return this.svc.buscar({ ...q, search }, parseInt(page), parseInt(limit), req?.user?.tenantId);
   }
 }
 
