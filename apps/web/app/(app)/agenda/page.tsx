@@ -316,7 +316,7 @@ function Calendario({ vista, fecha, meta, onElegirDia }: { vista: Vista; fecha: 
           inicial={formulario.ficha}
           fecha={formulario.fecha ?? fecha}
           recursos={activos}
-          onListo={async (id) => { setFormulario(null); await cargar(); setAbierto({ id, fecha: formulario.ficha?.fecha ?? formulario.fecha ?? fecha }); }}
+          onListo={async (id, primera) => { setFormulario(null); await cargar(); setAbierto({ id, fecha: primera }); }}
           onCancelar={() => setFormulario(null)}
         />
       )}
@@ -605,7 +605,7 @@ function FichaEvento({ id, fecha, verCostos, onEditar, onCambio, onCerrar }: { i
 
 /* ------------------------------------------------------ formulario evento --- */
 
-function FormularioEvento({ inicial, fecha, recursos, onListo, onCancelar }: { inicial?: Ficha; fecha: string; recursos: Recurso[]; onListo: (id: string) => void; onCancelar: () => void }) {
+function FormularioEvento({ inicial, fecha, recursos, onListo, onCancelar }: { inicial?: Ficha; fecha: string; recursos: Recurso[]; onListo: (id: string, primera: string) => void; onCancelar: () => void }) {
   const unidades = useUnidades();
   const [v, setV] = useState({
     titulo: inicial?.titulo ?? "",
@@ -632,6 +632,14 @@ function FormularioEvento({ inicial, fecha, recursos, onListo, onCancelar }: { i
   const [ocupado, setOcupado] = useState(false);
   const [aviso, setAviso] = useState("");
   const set = <K extends keyof typeof v>(k: K, x: (typeof v)[K]) => setV((s) => ({ ...s, [k]: x }));
+
+  /** El día premarcado de la semana sigue a la primera fecha mientras no se hayan elegido otros. */
+  const cambiarFecha = (f: string) =>
+    setV((s) => ({
+      ...s,
+      fecha: f,
+      diasSemana: f && s.fecha && s.diasSemana.length === 1 && s.diasSemana[0] === diaSemana(s.fecha) ? [diaSemana(f)] : s.diasSemana,
+    }));
 
   useEffect(() => {
     if (busca.trim().length < 2) return setSugeridos([]);
@@ -671,7 +679,11 @@ function FormularioEvento({ inicial, fecha, recursos, onListo, onCancelar }: { i
     try {
       const r = inicial ? await llamar<{ id: string }>("PATCH", `/agenda/eventos/${inicial.id}`, cuerpo) : await llamar<{ id: string }>("POST", "/agenda/eventos", cuerpo);
       toast.ok(inicial ? "Evento actualizado." : "Evento creado.");
-      onListo(r.id);
+      // El detalle abre en la primera fecha de la serie (la primera que cae en un día elegido).
+      let primera = v.fecha;
+      if (v.recurrencia === "SEMANAL" && v.diasSemana.length)
+        for (let i = 0; i < 7 && !v.diasSemana.includes(diaSemana(primera)); i++) primera = sumarDiasCalendario(primera, 1);
+      onListo(r.id, primera);
     } catch (x: any) {
       setAviso(x.message);
     } finally {
@@ -694,7 +706,7 @@ function FormularioEvento({ inicial, fecha, recursos, onListo, onCancelar }: { i
             {Object.entries(TIPO_EVENTO).map(([k, t]) => <option key={k} value={k}>{t.texto}</option>)}
           </select>
         </div>
-        <div className="field"><label htmlFor="ev-fecha">{v.recurrencia === "NINGUNA" ? "Fecha" : "Primera fecha"}</label><input id="ev-fecha" type="date" required value={v.fecha} onChange={(e) => set("fecha", e.target.value)} /></div>
+        <div className="field"><label htmlFor="ev-fecha">{v.recurrencia === "NINGUNA" ? "Fecha" : "Primera fecha"}</label><input id="ev-fecha" type="date" required value={v.fecha} onChange={(e) => cambiarFecha(e.target.value)} /></div>
         <div className="field">
           <label htmlFor="ev-ini">Inicio</label>
           <input id="ev-ini" type="time" disabled={v.todoDia} required={!v.todoDia} value={v.horaInicio} onChange={(e) => set("horaInicio", e.target.value)} />

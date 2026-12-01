@@ -85,6 +85,15 @@ export function tendencia(serie: (number | null)[], opts: { ventana?: number; um
   return { pendiente: redondear(pendiente, 3), cambioPct: cambioPct == null ? null : redondear(cambioPct, 1), sentido, mediaMovil, atipico };
 }
 
+/**
+ * Serie para calcular la tendencia sin los meses en que el laboratorio no tuvo
+ * ninguna actividad (antes de empezar a usar el sistema, cierre…): compararse
+ * con esos ceros da subidas engañosas. Los valores que se muestran no cambian.
+ */
+export function soloMesesActivos(valores: (number | null)[], activo: boolean[]): (number | null)[] {
+  return valores.map((v, i) => (activo[i] ? v : null));
+}
+
 /** Porcentaje 0–100 con 1 decimal; null sin denominador. */
 export function porcentaje(num: number, den: number): number | null {
   return den ? Math.round((num / den) * 1000) / 10 : null;

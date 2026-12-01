@@ -258,6 +258,12 @@ describe("reglas del recorrido MP-02/MP-06 (r1g) editables desde la pantalla (r1
     expect(valorFormulario(def, { codigo: "excepciones", valor: "lqa, LMB", activo: true })).toEqual(["LMB", "LQA"]);
   });
 
+  it("un año se muestra sin separador de miles ni unidad", () => {
+    const d = { tipo: "entero", nombre: "Año", unidad: "año", min: 0, max: 2100 } as any;
+    expect(textoValor(d, "2026")).toBe("2026");
+    expect(textoValor(d, "")).toBe("—");
+  });
+
   it("plazo de la OT de internación: entero de 1 a 365 días", () => {
     expect(guardar("ot_plazo", "internacion_dias", 15).valor!.valor).toBe("15");
     expect(guardar("ot_plazo", "internacion_dias", 0).errores[0]).toMatch(/entre 1 y 365/);

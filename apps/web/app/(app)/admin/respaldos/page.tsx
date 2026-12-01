@@ -124,7 +124,7 @@ function Respaldos() {
         <>
           {!d.instalado && (
             <div className="alert warn">
-              Falta preparar la base de datos para registrar los respaldos (archivo <span className="codigo">align_brechas_6.sql</span>). Avise al administrador de la plataforma.
+              Falta preparar la base de datos para registrar los respaldos. Avise al administrador de la plataforma.
             </div>
           )}
 
@@ -254,8 +254,8 @@ function Respaldos() {
           <div className="alert info mt-4">
             <b>¿Cómo se recupera un respaldo?</b> La restauración la hace el administrador de la plataforma en el servidor, nunca desde esta
             pantalla: primero en una base de prueba para comprobarla y, solo ante una pérdida real de datos, sobre la base en uso (lo anterior
-            se respalda antes de sobrescribirlo). Cada respaldo de la tabla es un archivo verificado; el paso a paso está en la guía{" "}
-            <span className="codigo">docs/RESPALDOS_Y_BI.md</span>.
+            se respalda antes de sobrescribirlo). Cada respaldo de la tabla es un archivo verificado; el paso a paso está en el
+            procedimiento de restauración entregado con el sistema.
           </div>
         </>
       )}

@@ -29,7 +29,7 @@ import { AlcanceService } from "../rbac/alcance.service";
 import { condicionAlcance } from "./alcance-reportes";
 import { ReportesGestionController } from "./reportes-gestion.controller";
 import { diaChile, esFechaCalendario, fechaHoraChile, hoyChile, partesChile, SQL_HOY, SQL_ZONA } from "../common/fecha-chile";
-import { completarSerie, mesesEntre, porcentaje, tendencia } from "./tendencias";
+import { completarSerie, mesesEntre, porcentaje, soloMesesActivos, tendencia } from "./tendencias";
 import { libroXlsx, type Celda, type Hoja } from "../common/xlsx-escritura";
 import { etiquetaCampo, etiquetasCampos, LIMITE_EXPORTACION, puedeEditarPlantilla, puedeExportar } from "./exportacion";
 import { AGREGADOS, GRAFICOS, tablaDinamica, type Agregado, type DefResumen, type TipoGrafico } from "./tabla-dinamica";
@@ -607,10 +607,14 @@ export class ReportesController extends ReportesBase {
       const nc = sumaPorMes(de(res), "no_cumple");
       const cn = sumaPorMes(de(cie), "n");
       const cd = sumaPorMes(de(cie), "dias");
-      const serie = (valores: (number | null)[]) => ({ valores, ...tendencia(valores) });
+      const no = sumaPorMes(de(ots), "n");
+      const nm = sumaPorMes(de(mus), "n");
+      // Mes con alguna actividad (OT, muestras, resultados evaluados o cierres).
+      const activo = meses.map((x) => [no, nm, ev, cn].some((m) => (m.get(x) ?? 0) > 0));
+      const serie = (valores: (number | null)[]) => ({ valores, ...tendencia(soloMesesActivos(valores, activo)) });
       return {
-        ot: serie(completarSerie(meses, filas(sumaPorMes(de(ots), "n")), 0)),
-        muestras: serie(completarSerie(meses, filas(sumaPorMes(de(mus), "n")), 0)),
+        ot: serie(completarSerie(meses, filas(no), 0)),
+        muestras: serie(completarSerie(meses, filas(nm), 0)),
         pctNoCumple: serie(meses.map((x) => porcentaje(nc.get(x) ?? 0, ev.get(x) ?? 0))),
         evaluados: completarSerie(meses, filas(ev), 0),
         diasRespuesta: serie(meses.map((x) => (cn.get(x) ? Math.round(((cd.get(x) ?? 0) / cn.get(x)!) * 10) / 10 : null))),

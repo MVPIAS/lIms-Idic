@@ -85,7 +85,7 @@ function Bi() {
           <div className="alert warn">
             <b>Metabase no está configurado en este servidor.</b> El administrador de la plataforma debe definir la dirección de Metabase
             en la variable <span className="codigo">URL_BI</span> (por ejemplo <span className="codigo">https://bi.&lt;dominio&gt;</span>) y
-            reiniciar la API. Guía: <span className="codigo">docs/RESPALDOS_Y_BI.md</span>.
+            reiniciar la API.
           </div>
         ) : (
           <div className="alert warn">

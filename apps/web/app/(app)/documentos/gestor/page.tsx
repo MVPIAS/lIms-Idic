@@ -629,6 +629,10 @@ function Permisos({ ficha, onGuardar }: { ficha: Ficha; onGuardar: (b: any) => v
       style={{ borderTop: "1px solid var(--line)", marginTop: 12, paddingTop: 10 }}
       onSubmit={(e) => {
         e.preventDefault();
+        // Restringido sin nadie en la lista: se avisa antes de guardar (suele faltar pulsar «Agregar»).
+        if (restringido && !lista.length && !window.confirm(
+          `${buscar.trim() ? "La persona que buscó no se agregó a la lista (falta «Agregar»). " : ""}El documento quedará restringido sin nadie en la lista: solo lo verán quien lo creó y los perfiles globales. ¿Guardar así?`,
+        )) return;
         onGuardar({ restringido, accesos: lista.map((a) => ({ usuarioId: a.usuarioId, nivel: a.nivel })) });
       }}
     >

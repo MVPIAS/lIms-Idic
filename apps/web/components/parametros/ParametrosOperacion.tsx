@@ -413,7 +413,7 @@ function FormAlta({ grupo, laboratorios, onCancelar, onListo }: {
 function EditorValor({ id, def, b, setB, digitos, codigo }: {
   id: string; def: Def; b: Borrador; setB: (b: Borrador) => void; digitos: number; codigo: string;
 }) {
-  const rango = def.min != null && def.max != null ? `Entre ${def.min.toLocaleString("es-CL")} y ${def.max.toLocaleString("es-CL")}${def.unidad ? ` ${def.unidad}` : ""}.` : "";
+  const rango = def.min != null && def.max != null ? def.unidad === "año" ? `Entre ${def.min} y ${def.max}.` : `Entre ${def.min.toLocaleString("es-CL")} y ${def.max.toLocaleString("es-CL")}${def.unidad ? ` ${def.unidad}` : ""}.` : "";
   switch (def.tipo) {
     case "entero":
     case "porcentaje":

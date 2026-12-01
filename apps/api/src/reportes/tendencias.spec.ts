@@ -1,4 +1,4 @@
-import { completarSerie, mesesEntre, porcentaje, tendencia } from "./tendencias";
+import { completarSerie, mesesEntre, porcentaje, soloMesesActivos, tendencia } from "./tendencias";
 
 describe("reportes · tendencias (§4.5.7)", () => {
   it("meses entre dos fechas, cruzando el año", () => {
@@ -32,6 +32,16 @@ describe("reportes · tendencias (§4.5.7)", () => {
     expect(tendencia([10, 11, 9, 10, 30]).atipico).toBe(true);
     expect(tendencia([10, 11, 9, 10, 11]).atipico).toBe(false);
     expect(tendencia([0, 0, 0, 0, 4]).atipico).toBe(true);
+  });
+
+  it("no compara contra meses sin actividad", () => {
+    // Diez meses vacíos y dos con datos: con los ceros «subía 334 %»; sin ellos no hay base para una tendencia.
+    const valores = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 20, 22];
+    const activo = valores.map((v) => v > 0);
+    expect(tendencia(valores).sentido).toBe("sube");
+    expect(tendencia(soloMesesActivos(valores, activo)).sentido).toBe("sin_datos");
+    // Un mes activo con 0 (p. ej. sin muestras, con cierres) sí cuenta.
+    expect(soloMesesActivos([0, 5, 7], [true, true, true])).toEqual([0, 5, 7]);
   });
 
   it("porcentaje con un decimal", () => {

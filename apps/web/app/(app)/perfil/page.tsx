@@ -150,7 +150,6 @@ export default function PerfilPage() {
         <h2 style={{ margin: "0 0 4px", fontSize: 16 }}>Cambiar mi contraseña</h2>
         <p className="subtitle" style={{ marginTop: 0 }}>
           {me?.passwordCambiadaAt ? `Último cambio: ${fechaHora(me.passwordCambiadaAt)}. ` : ""}
-          Si ingresa con la cuenta institucional (directorio del Ejército), la contraseña se cambia allí.
         </p>
         <CambioClave username={me?.username} onCambiada={cargar} />
       </div>

@@ -128,10 +128,10 @@ function Roles() {
               roles.cargando ? <Skeleton className="h-64" /> : <div className="card"><EstadoVacio icono="👈" titulo="Elige un rol de la lista" /></div>
             ) : (
               <>
-                <FichaRol key={sel.id} rol={sel} onGuardado={() => roles.recargar(true)} />
+                <FichaRol key={`ficha-${sel.id}`} rol={sel} onGuardado={() => roles.recargar(true)} />
                 {matriz.error ? <EstadoError error={matriz.error} onReintentar={() => matriz.recargar()} recurso="la matriz de permisos (/permisos/matriz)" />
                   : matriz.cargando || !matriz.data ? <div className="card"><SkeletonLineas n={8} /></div>
-                  : <EditorPermisos key={sel.id} rol={sel} matriz={matriz.data} onSucio={setSucio}
+                  : <EditorPermisos key={`permisos-${sel.id}`} rol={sel} matriz={matriz.data} onSucio={setSucio}
                       onGuardado={async () => { setSucio(false); await Promise.all([roles.recargar(true), matriz.recargar(true)]); }} />}
               </>
             )}

@@ -831,7 +831,7 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
     categoria: "respaldos",
     titulo: "Respaldos de la base de datos",
     donde:
-      "Administración › Respaldos: el servicio de respaldo lee estos valores cada minuto (no hay que reiniciarlo). Cambiar la hora a una que ya pasó hoy hace un respaldo enseguida. Guía: docs/RESPALDOS_Y_BI.md.",
+      "Administración › Respaldos: el servicio de respaldo lee estos valores cada minuto (no hay que reiniciarlo). Cambiar la hora a una que ya pasó hoy hace un respaldo enseguida.",
     codigos: {
       hora: { tipo: "entero", nombre: "Hora del respaldo diario (hora de Chile)", min: 0, max: 23, unidad: "h", ayuda: "Por defecto a las 2 de la madrugada, cuando nadie trabaja en el LIMS.", porDefecto: "2" },
       retencion_diarios: { tipo: "entero", nombre: "Respaldos diarios que se conservan", min: 1, max: 365, unidad: "respaldos", porDefecto: "14" },
@@ -1481,7 +1481,7 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
     categoria: "emisor_facturacion",
     titulo: "Emisor de la factura (exportación para facturación)",
     donde:
-      "Facturas › «Exportar para facturación (JSON)» y «Descargar documento de cobro (PDF)»: datos del IDIC como emisor del documento tributario que emite su sistema de facturación (docs/EXPORTACION_FACTURACION.md).",
+      "Facturas › «Exportar para facturación (JSON)» y «Descargar documento de cobro (PDF)»: datos del IDIC como emisor del documento tributario que emite su sistema de facturación.",
     porConfirmar: "Datos tributarios reales del IDIC (RUT, razón social, giro, Acteco, dirección y sucursal SII). Los valores «PRUEBA» son de ejemplo.",
     codigos: {
       rut: { tipo: "texto", nombre: "RUT del emisor", rut: true, requerido: true, largo: 12, ayuda: "Con dígito verificador, p. ej. 12.345.678-5." },
@@ -1916,7 +1916,7 @@ export function normalizarValor(
       const n = Number(t);
       if (!/^-?\d+$/.test(t) || !Number.isSafeInteger(n)) return { errores: ["Escriba un número entero, sin decimales."] };
       if ((def.min != null && n < def.min) || (def.max != null && n > def.max))
-        return { errores: [`El valor debe estar entre ${def.min ?? "—"} y ${def.max?.toLocaleString("es-CL") ?? "—"}${def.unidad ? ` ${def.unidad}` : ""}.`] };
+        return { errores: [`El valor debe estar entre ${def.min ?? "—"} y ${(def.unidad === "año" ? def.max : def.max?.toLocaleString("es-CL")) ?? "—"}${def.unidad && def.unidad !== "año" ? ` ${def.unidad}` : ""}.`] };
       return { errores: [], valor: { valor: String(n), activo: true, historial: String(n) } };
     }
     case "porcentaje": {
@@ -2032,6 +2032,8 @@ export function textoValor(def: DefValor, guardado: string | null | undefined): 
   const v = guardado ?? "";
   switch (def.tipo) {
     case "entero":
+      // Un año no lleva separador de miles.
+      if (def.unidad === "año") return v === "" ? "—" : String(Number(v));
       return v === "" ? "—" : `${Number(v).toLocaleString("es-CL")}${def.unidad && def.unidad !== "dígitos" ? ` ${def.unidad}` : ""}`;
     case "porcentaje": {
       const n = Number(v.replace(",", "."));
