@@ -111,7 +111,7 @@ function Contenido() {
         </div>
       )}
       {!v.puedeEditar && !v.bloqueo && <div className="alert info">Usted ve el registro en modo consulta: lo capturan los analistas del laboratorio.</div>}
-      {v.evaluacion.penetracion && <div className="alert warn"><b>Penetración completa:</b> el lote no cumple ({v.evaluacion.falla}). Corresponde el Informe de Ensayo de Rechazo.</div>}
+      {v.evaluacion.penetracion && <div className="alert warn"><b>Penetración completa:</b> el lote no cumple ({v.evaluacion.falla}). {v.evaluacion.documentos.includes("INFORME_RECHAZO") ? "Corresponde el Informe de Ensayo de Rechazo." : "Se informa en el Informe de Ensayo."}</div>}
 
       <Pasos pasos={pasos} activo={paso} onElegir={setPaso} />
 
@@ -138,7 +138,8 @@ function PasoLote({ v, editable, ocupado, setOcupado, onListo }: { v: Vista; edi
   const [uds, setUds] = useState<Unidad[]>(() => (d.unidades?.length ? d.unidades : []));
   const [motivo, setMotivo] = useState("");
   const total = comp.reduce((s, c) => s + (Number(c.cantidad) || 0), 0);
-  const amenazaDefecto = v.amenazas[0]?.clave ?? "";
+  // La munición la fija la planilla: no se propone ninguna; los paneles siguientes repiten la última elegida.
+  const amenazaDefecto = [...uds].reverse().flatMap((u) => [...u.paneles].reverse()).find((p) => p.amenaza)?.amenaza ?? "";
   const setU = (i: number, p: Partial<Unidad>) => setUds((a) => a.map((u, k) => (k === i ? { ...u, ...p } : u)));
 
   async function guardar(e: React.FormEvent) {
@@ -222,6 +223,7 @@ function PasoLote({ v, editable, ocupado, setOcupado, onListo }: { v: Vista; edi
                     </td>
                     <td>
                       <select className="celda" aria-label={`Munición del panel ${j + 1} de ${u.serie}`} value={p.amenaza} onChange={(e) => setU(i, { paneles: u.paneles.map((x, k) => (k === j ? { ...x, amenaza: e.target.value } : x)) })}>
+                        {!p.amenaza && <option value="">Elija la munición de la planilla…</option>}
                         {v.amenazas.map((a) => <option key={a.clave} value={a.clave}>{a.norma} {a.nivel} · {a.municion} ({conComa(a.v_min, 1)}–{conComa(a.v_max, 1)} m/s)</option>)}
                       </select>
                     </td>
@@ -487,7 +489,7 @@ function PasoConclusion({ v, otId, puede, onCambio }: { v: Vista; otId: string; 
       ) : <p className="subtitle">Se define al completar los paneles.</p>}
       {cerrado && (
         <div className="alert info">
-          Se emite en <Link href={`/ot/${otId}?tab=informe` as any} style={{ fontWeight: 600 }}>OT › Informe y cierre</Link> con la plantilla «LRB · {ev.veredicto === "no_cumple" ? "Informe de Ensayo de Rechazo" : "Certificado de Resistencia Balística (CRB)"}», tras revisar y aprobar los ensayos.
+          Se emite en <Link href={`/ot/${otId}?tab=informe` as any} style={{ fontWeight: 600 }}>OT › Informe y cierre</Link> con la plantilla «LRB · {ev.documentos.map((d) => DOC[d] ?? d).join(" y ") || "Informe de Ensayo"}», tras revisar y aprobar los ensayos.
           {ev.veredicto === "cumple" && v.faltantesCrb.length > 0 && <> Para el CRB falta: {v.faltantesCrb.join(" ")}</>}
         </div>
       )}

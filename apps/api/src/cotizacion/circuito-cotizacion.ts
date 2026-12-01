@@ -293,14 +293,15 @@ export function calcularRutaCotizacion(h: HechosCotizacion, cfg: ConfigCircuito)
   // 3 · V°B°
   const rechazadas = sol.filter((s) => s.estado === "rechazado");
   const aprobadas = sol.filter((s) => s.estado === "aprobado");
+  const tituloVb = cfg.niveles === "lab" ? "V°B° del laboratorio" : "V°B° laboratorio y departamento";
   const vb: Etapa =
     !sol.length || cfg.niveles === "ninguno"
-      ? et("vb", "V°B° laboratorio y departamento", "no_aplica", cfg.niveles === "ninguno" ? "No exigido (configuración)" : null)
+      ? et("vb", tituloVb, "no_aplica", cfg.niveles === "ninguno" ? "No exigido (configuración)" : null)
       : rechazadas.length
-        ? et("vb", "V°B° laboratorio y departamento", "bloqueado", `${rechazadas.map((s) => s.unidad).join(", ")} no realiza el servicio`)
+        ? et("vb", tituloVb, "bloqueado", `${rechazadas.map((s) => s.unidad).join(", ")} no realiza el servicio`)
         : et(
             "vb",
-            "V°B° laboratorio y departamento",
+            tituloVb,
             aprobadas.length === sol.length ? "hecho" : sol.some((s) => ["respondido", "vb_lab", "aprobado"].includes(s.estado)) ? "en_curso" : "pendiente",
             `${aprobadas.length} de ${sol.length} con V°B°`,
           );
