@@ -203,6 +203,18 @@ export function motivoAutoRevision(c: { esReemision: boolean; usuarioId: string 
 }
 
 /**
+ * Reemisión que nadie más podría firmar: quien la elaboró es el único responsable de un paso
+ * obligatorio (p. ej. laboratorio sin subrogante). Se avisa ANTES de enviarla, para que no quede
+ * detenida en revisión. Null = se puede enviar.
+ */
+export function motivoReemisionSinRevisor(pasos: PasoFirmaCal[] | null, usuarioId: string): string | null {
+  const paso = (pasos ?? []).find((p) => p.accion !== "ELABORA" && p.obligatorio && p.responsables.length > 0 && p.responsables.every((r) => r.usuarioId === usuarioId));
+  return paso
+    ? `No se puede enviar: usted elabora esta reemisión y es la única persona que puede firmar «${paso.descripcion ?? paso.rol.nombre}». Asigne un subrogante${paso.unidad?.codigo ? ` de ${paso.unidad.codigo}` : ""} en Administración › Unidades y vuelva a enviarla.`
+    : null;
+}
+
+/**
  * F054 · motivo de la verificación pública de un certificado reemplazado. `cadena` son
  * los certificados que lo siguieron, en orden (el que lo reemplazó, el que reemplazó a
  * ese…), con su número y estado. Nombra el que lo reemplazó y, si este a su vez fue

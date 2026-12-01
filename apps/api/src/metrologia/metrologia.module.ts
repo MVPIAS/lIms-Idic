@@ -44,7 +44,7 @@ import { CLAVE_LOGO, claveValida, clavesEsquema, esquemaEfectivo, imagenCert, MA
 import {
   ESTADO_TRAS, accionesDisponibles, clavePaso, codigoCalibracion, estadoDe, fechaCalibracion, motivoNoEnviable, motivoRechazo, ordenElabora,
   pasoPendiente, pasosSinResponsable,
-  plantillaVacia, puedeFirmarPaso, motivoAutoRevision, motivoFechaFutura, motivoReemplazado, type AccionCal, type ContextoCal, type FirmaHecha, type PasoFirmaCal,
+  plantillaVacia, puedeFirmarPaso, motivoAutoRevision, motivoReemisionSinRevisor, motivoFechaFutura, motivoReemplazado, type AccionCal, type ContextoCal, type FirmaHecha, type PasoFirmaCal,
 } from "./metrologia.flujo";
 import { calibracionesDeOt, instrumentosDeOt } from "./metrologia-ot.datos";
 import {
@@ -1096,6 +1096,8 @@ export class MetrologiaController {
     const c = await this.circuito(t, cal);
     const noEnviable = motivoNoEnviable(c.pasos, c.errorMatriz);
     if (noEnviable) throw new ConflictException(noEnviable);
+    const sinRevisor = cal.reemplaza_id || cal.reemplaza_numero ? motivoReemisionSinRevisor(c.pasos, req.user.sub) : null;
+    if (sinRevisor) throw new ConflictException(sinRevisor);
     const yo = await firmanteDe(req.user.sub);
     await this.transicion(id, "ENVIAR", cal.estado, req, null, `enviado_at = now(), enviado_by = $4::uuid, devuelto_motivo = NULL`, [], async (tx) => {
       await tx.$executeRawUnsafe(`DELETE FROM met_calibracion_firma WHERE calibracion_id = $1::uuid`, id);

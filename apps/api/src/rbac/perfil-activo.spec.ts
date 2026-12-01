@@ -7,7 +7,7 @@ describe("Selector de perfil para jefaturas duales (Comercial, R1)", () => {
     spc: { id: "spc", codigo: "SPC", nombre: "Planificación y Control" },
   };
   const asig = [
-    { unidadId: "svt", rolCodigo: "JEFE_SECCION", rolNombre: "Jefe de Sección" },
+    { unidadId: "svt", rolCodigo: "JEFE_SECCION", rolNombre: "Jefe de Sección", nivel: "JEFATURA" },
     { unidadId: "spc", rolCodigo: "ANALISTA", rolNombre: "Analista" },
     { unidadId: null, rolCodigo: "COMERCIAL", rolNombre: "Comercial" },
   ];
@@ -23,8 +23,14 @@ describe("Selector de perfil para jefaturas duales (Comercial, R1)", () => {
   it("con perfil activo: solo esa unidad (más los roles sin unidad)", () => {
     const r = aplicarPerfil("dco", asig, jef);
     expect(r.aplicado).toBe(true);
-    expect(r.asignaciones.map((a) => a.rolCodigo)).toEqual(["COMERCIAL"]);
+    // Subroga el DCO sin rol asignado allí: actúa con su rol de jefatura, solo sobre el DCO.
+    expect(r.asignaciones.map((a) => [a.rolCodigo, a.unidadId])).toEqual([["JEFE_SECCION", "dco"], ["COMERCIAL", null]]);
     expect(r.jefaturas).toEqual([{ unidadId: "dco", rol: "subrogante" }]);
+  });
+  it("con rol propio en la unidad no se trasladan roles; los globales con unidad, nunca", () => {
+    expect(aplicarPerfil("spc", asig, jef).asignaciones.map((a) => a.rolCodigo)).toEqual(["ANALISTA", "COMERCIAL"]);
+    const g = aplicarPerfil("dco", [{ unidadId: "svt", rolCodigo: "CALIDAD", alcance: "GLOBAL", nivel: "JEFATURA" }], jef);
+    expect(g.asignaciones).toEqual([]);
   });
   it("sin perfil o con uno que ya no le corresponde: todo", () => {
     expect(aplicarPerfil(null, asig, jef).aplicado).toBe(false);

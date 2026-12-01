@@ -44,7 +44,7 @@ const dia = (x: any) => {
   const s = x instanceof Date ? diaChile(x) ?? "" : String(x).slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)}` : esc(s);
 };
-const fechaHora = (x: any) => (x ? new Date(x).toLocaleString("es-CL", { timeZone: ZONA_CHILE, dateStyle: "short", timeStyle: "short" }) : "");
+const fechaHora = (x: any) => (x ? new Date(x).toLocaleString("es-CL", { timeZone: ZONA_CHILE, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "");
 /** U con dos cifras significativas (C12), escrita con sus decimales. */
 const u2 = (U: number | null | undefined) => {
   const r = u2cs(U ?? null);

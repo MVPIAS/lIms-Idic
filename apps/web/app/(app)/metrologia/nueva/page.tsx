@@ -403,7 +403,7 @@ export default function NuevaCalibracionPage() {
               {origen.item.cotizado.sentido && <div>Sentido cotizado: <b>{({ T: "Tracción", C: "Compresión", "T+C": "Tracción y compresión" } as Record<string, string>)[origen.item.cotizado.sentido] ?? origen.item.cotizado.sentido}</b></div>}
               {origen.item.cotizado.rango && <div>Rango cotizado: {origen.item.cotizado.rango}</div>}
               {origen.item.cotizado.puntos && <div>Puntos cotizados: {origen.item.cotizado.puntos}</div>}
-              <small style={{ color: "var(--muted)" }}>Si la hoja no coincide con lo cotizado (sentido o puntos), al guardar verá un aviso.</small>
+              <small style={{ color: "var(--muted)" }}>{labCal === "LNF" ? "Si la hoja no coincide con lo cotizado (sentido o puntos), al guardar verá un aviso." : "Compruebe que los puntos de la hoja cubren lo cotizado antes de guardar."}</small>
             </div>)}
             {tarjeta("Instrumento", <div className="form-grid">
               {origen ? (

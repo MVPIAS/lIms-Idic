@@ -55,7 +55,7 @@ export const hayVariosPerfiles = (opciones: OpcionPerfil[]) => opciones.length >
  * Asignaciones y jefaturas que valen con el perfil activo. Si el perfil ya no
  * corresponde (le quitaron ese rol o esa jefatura), se ignora y vale todo.
  */
-export function aplicarPerfil<A extends { unidadId: string | null }, J extends { unidadId: string }>(
+export function aplicarPerfil<A extends { unidadId: string | null; alcance?: string | null; nivel?: string | null }, J extends { unidadId: string }>(
   unidadActiva: string | null | undefined,
   asignaciones: A[],
   jefaturas: J[],
@@ -63,9 +63,25 @@ export function aplicarPerfil<A extends { unidadId: string | null }, J extends {
   if (!unidadActiva) return { asignaciones, jefaturas, aplicado: false };
   const tiene = asignaciones.some((a) => a.unidadId === unidadActiva) || jefaturas.some((j) => j.unidadId === unidadActiva);
   if (!tiene) return { asignaciones, jefaturas, aplicado: false };
+  const propias = asignaciones.filter((a) => a.unidadId === unidadActiva);
   return {
-    asignaciones: asignaciones.filter((a) => a.unidadId === unidadActiva || a.unidadId == null),
+    asignaciones: [
+      ...(propias.length ? propias : rolesDeSubrogancia(unidadActiva, asignaciones)),
+      ...asignaciones.filter((a) => a.unidadId == null),
+    ],
     jefaturas: jefaturas.filter((j) => j.unidadId === unidadActiva),
     aplicado: true,
   };
+}
+
+/**
+ * Jefatura (p. ej. subrogancia) en una unidad donde la persona no tiene un rol
+ * asignado: actúa con sus propios roles, pero solo sobre esa unidad. Igual que sin
+ * perfil activo: si tiene algún rol de jefatura o dirección, valen esos; si no, sus
+ * roles acotados. Los roles de alcance global con unidad no se trasladan.
+ */
+function rolesDeSubrogancia<A extends { unidadId: string | null; alcance?: string | null; nivel?: string | null }>(unidadActiva: string, asignaciones: A[]): A[] {
+  const acotadas = asignaciones.filter((a) => a.unidadId != null && (a.alcance ?? "").toUpperCase() !== "GLOBAL");
+  const deJefatura = acotadas.filter((a) => ["JEFATURA", "DIRECCION"].includes((a.nivel ?? "").toUpperCase()));
+  return (deJefatura.length ? deJefatura : acotadas).map((a) => ({ ...a, unidadId: unidadActiva }));
 }
