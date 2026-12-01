@@ -1188,7 +1188,7 @@ function rutaBpch(h: HechosOt): Ruta {
           final?.numero ?? "Se emite desde BPCH › Prototipos")
       : etapa(
           "documento_final",
-          condicion === "no_cumple" ? "Informe de Incumplimiento → DGMN" : "Certificado de Conformidad (casa matriz)",
+          condicion === "no_cumple" ? "Informe de Incumplimiento → DGMN" : "Certificado de Conformidad",
           !finalAplica ? "no_aplica" : final && esOficialDoc(final) ? "hecho" : final ? "en_curso" : "pendiente",
           !finalAplica ? "Producción Nacional: el informe técnico va en la correlación de la O/C" : final?.numero ?? `Condición: ${TEXTO_CONDICION[condicion]}`,
         ),

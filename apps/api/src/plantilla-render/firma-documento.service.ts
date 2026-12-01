@@ -1,3 +1,4 @@
+import { instanteFechaIngreso } from "../common/fecha-chile";
 import { motivoNoReemite, type ModalidadReemision } from "../common/leyenda-reemision";
 import { emitirEvento } from "../common/eventos";
 import { textoErrorCorreo } from "../metrologia/ficha.datos";
@@ -543,7 +544,8 @@ export class FirmaDocumentoService {
       });
       if (motivo) throw new ConflictException(motivo);
     }
-    const fecha = dto.fecha ?? new Date();
+    // La web manda el día como medianoche UTC: se guarda como instante de ese día en Chile.
+    const fecha = instanteFechaIngreso(dto.fecha) ?? new Date();
     if (fecha.getTime() > Date.now() + 60_000) throw new BadRequestException("La fecha de entrega no puede ser futura.");
     await this.prisma.certificado.update({
       where: { id: cert.id },

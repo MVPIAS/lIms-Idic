@@ -503,9 +503,10 @@ export class CodificacionService {
     let certificadoId: string | null = null;
     const certNumero = dto.certificadoNumero?.trim() || null;
     if (reactiva && certNumero) {
-      const c = await this.prisma.$queryRawUnsafe<{ id: string; estado: string }[]>(
+      const c = await this.prisma.$queryRawUnsafe<{ id: string; estado: string; clienteId: string | null }[]>(
         // BPCH-19: el informe de inspección y el de incumplimiento pueden repetir el número del certificado.
-        `SELECT id, estado FROM certificado WHERE tenant_id = $1::uuid AND (numero = $2 OR codigo = $2) AND deleted_at IS NULL
+        `SELECT id, estado, (SELECT o.cliente_id FROM orden_trabajo o WHERE o.id = certificado.ot_id) AS "clienteId"
+           FROM certificado WHERE tenant_id = $1::uuid AND (numero = $2 OR codigo = $2) AND deleted_at IS NULL
             AND COALESCE(tipo_documento, '') NOT IN ('INFORME_INSPECCION', 'INFORME_INCUMPLIMIENTO')
           ORDER BY (estado IN ('oficial','emitido')) DESC, created_at DESC LIMIT 1`,
         tenantId,
@@ -513,6 +514,8 @@ export class CodificacionService {
       );
       if (c[0] && !["oficial", "emitido"].includes(c[0].estado))
         throw new ConflictException(`El certificado ${certNumero} está ${c[0].estado}: la reactivación exige un certificado vigente.`);
+      if (c[0]?.clienteId && actual.clienteId && c[0].clienteId !== actual.clienteId)
+        throw new ConflictException(`El certificado ${certNumero} es de otro cliente: la reactivación exige un certificado del titular de este producto.`);
       certificadoId = c[0]?.id ?? null;
     }
     await this.prisma.$transaction(async (tx) => {

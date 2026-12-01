@@ -2093,7 +2093,17 @@ export class RegistroMuestrasService {
       `SELECT pp.cat_metodo_id AS "metodoId", pp.ensayo, pp.minimo::text AS minimo, pp.nominal::text AS nominal, pp.maximo::text AS maximo,
               pp.unidad, pp.formula, p.codigo
          FROM bpch_prototipo p JOIN bpch_prototipo_parametro pp ON pp.prototipo_id = p.id
-        WHERE p.tenant_id = $1::uuid AND p.ot_id = $2::uuid AND p.param_estado = 'validada'`,
+        WHERE p.id = (
+          -- El prototipo de la propia OT o, en la reinspección de un producto inscrito desde un
+          -- prototipo (sin elemento del catálogo), el que dio de alta el producto.
+          SELECT x.id FROM bpch_prototipo x
+           WHERE x.tenant_id = $1::uuid AND x.param_estado = 'validada'
+             AND (x.ot_id = $2::uuid OR x.ot_id IN (
+               SELECT ri.origen_ot_id FROM bpch_reinspeccion ri WHERE ri.ot_id = $2::uuid AND ri.cat_elemento_id IS NULL
+               UNION SELECT h.ot_id FROM bpch_reinspeccion ri JOIN bpch_codificacion_historial h ON h.codificacion_id = ri.codificacion_id
+                      WHERE ri.ot_id = $2::uuid AND ri.cat_elemento_id IS NULL AND h.ot_id IS NOT NULL AND h.ot_id <> $2::uuid))
+             AND EXISTS (SELECT 1 FROM bpch_prototipo_parametro y WHERE y.prototipo_id = x.id)
+           ORDER BY (x.ot_id = $2::uuid) DESC, x.created_at DESC LIMIT 1)`,
       tenantId,
       otId,
     );
