@@ -13,11 +13,11 @@ export default function ProveedoresPage() {
       subtitulo="Maestro de proveedores para insumos y servicios externos (p. ej. calibraciones de Metrología)."
       columnas={[
         // Código correlativo PROV-NNN: lo asigna el sistema al registrar el proveedor.
-        { campo: "codigo", titulo: "Código", render: (v) => <span className="codigo">{ESTADO_PROVEEDOR[v] ?? v ?? "—"}</span> },
+        { campo: "codigo", titulo: "Código", render: (v) => <span className="codigo">{v ?? "—"}</span> },
         { campo: "rut", titulo: "RUT", render: (v) => <span className="codigo">{rut(v)}</span> },
         { campo: "razonSocial", titulo: "Razón social" },
         { campo: "rubro", titulo: "Rubro" },
-        { campo: "estado", titulo: "Estado", render: (v) => <span className={`pill ${v === "habilitado" ? "green" : v === "inhabilitado" ? "red" : "amber"}`}>{v ?? "—"}</span> },
+        { campo: "estado", titulo: "Estado", render: (v) => <span className={`pill ${v === "habilitado" ? "green" : v === "inhabilitado" ? "red" : "amber"}`}>{ESTADO_PROVEEDOR[v] ?? v ?? "—"}</span> },
       ]}
       campos={[
         { campo: "rut", label: "RUT", tipo: "rut", requerido: true },

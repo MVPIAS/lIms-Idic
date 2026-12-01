@@ -1,4 +1,5 @@
-import { ahoraInputChile, ZONA_CHILE } from "./fecha-chile";
+import { ahoraInputChile } from "./fecha-chile";
+import { fechaHora } from "./format";
 /**
  * metrologiaOt.ts · vocabulario e impresos de la Metrología ligada a la OT
  * (instrumentos, recepción con custodia, entrega y devolución). Reglas en el
@@ -51,7 +52,8 @@ export function ahoraLocal(): string {
 
 const esc = (v: unknown) =>
   String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]!);
-const fh = (v?: string | null) => (v ? new Date(v).toLocaleString("es-CL", { timeZone: ZONA_CHILE, dateStyle: "short", timeStyle: "short" }) : "—");
+/** dd-mm-aaaa HH:mm (hora de Chile), como en el resto del LIMS. */
+const fh = (v?: string | null) => fechaHora(v);
 
 /** Abre un impreso en una ventana nueva y lanza la impresión (sin datos inventados: solo lo registrado). */
 /** Membrete IDIC de los impresos de Metrología (B-074): organismo, laboratorio y número del documento. */
