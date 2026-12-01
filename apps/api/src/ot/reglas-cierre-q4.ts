@@ -16,7 +16,7 @@
  * Todos los valores son PROVISIONALES y se leen de parametro_sistema, categoría
  * `ot_cierre` (align_q4_cierre_ot.sql).
  */
-import { diasHabilesEntre, sumarDiasHabiles } from "../common/dias-habiles";
+import { diasHabilesEntre, sumarDiasHabiles, type Feriados } from "../common/dias-habiles";
 
 export const CATEGORIA_CIERRE_OT = "ot_cierre";
 /** BPCH, su sección de certificación y sus sucursales (sin la Delegación Nº 11). */
@@ -195,12 +195,12 @@ export interface PlazoCierre {
 
 /**
  * Plazo de cierre de una OT terminada: N días HÁBILES (lunes a viernes, sin
- * descontar feriados) desde el día en que quedó terminada. null si no está terminada.
+ * feriados) desde el día en que quedó terminada. null si no está terminada.
  */
-export function plazoCierre(terminadaEl: string | null | undefined, hoy: string, dias: number): PlazoCierre | null {
+export function plazoCierre(terminadaEl: string | null | undefined, hoy: string, dias: number, feriados: Feriados = new Set()): PlazoCierre | null {
   if (!terminadaEl || !/^\d{4}-\d{2}-\d{2}$/.test(terminadaEl)) return null;
-  const limite = sumarDiasHabiles(terminadaEl, dias);
-  const transcurridos = diasHabilesEntre(terminadaEl, hoy);
-  const restantes = hoy <= limite ? diasHabilesEntre(hoy, limite) : -diasHabilesEntre(limite, hoy);
+  const limite = sumarDiasHabiles(terminadaEl, dias, feriados);
+  const transcurridos = diasHabilesEntre(terminadaEl, hoy, feriados);
+  const restantes = hoy <= limite ? diasHabilesEntre(hoy, limite, feriados) : -diasHabilesEntre(limite, hoy, feriados);
   return { terminadaEl, limite, diasHabiles: transcurridos, diasRestantes: restantes, atrasada: hoy > limite };
 }

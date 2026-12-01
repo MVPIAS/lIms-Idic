@@ -677,21 +677,31 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
     categoria: "ot_plazo",
     titulo: "Plazo de la OT (fecha de compromiso al nacer)",
     donde:
-      "Toda OT nace con fecha de compromiso = hoy en Chile + el plazo: el del laboratorio responsable (tabla siguiente), si no el de su origen y si no el plazo por defecto. La OT de una cotización usa el plazo de la cotización (si no lo trae, Comercial lo fija desde «OT sin plazo»). Las OT ya generadas no cambian; la jefatura puede fijar otra fecha.",
+      "Toda OT nace con fecha de compromiso = hoy en Chile + el plazo (en días hábiles, sin los feriados, salvo que se cambie abajo): el del laboratorio responsable (tabla siguiente), si no el de su origen y si no el plazo por defecto. La OT de una cotización usa el plazo de la cotización (si no lo trae, Comercial lo fija desde «OT sin plazo»). Las OT ya generadas no cambian; la jefatura puede fijar otra fecha.",
     porConfirmar: "Plazo estándar de la OT por origen y laboratorio (carta de consultas MET-09; EP-06 para la internación).",
     codigos: {
-      defecto_dias: { tipo: "entero", nombre: "Plazo por defecto (OT directa, institucional y el resto)", min: 1, max: 365, unidad: "días corridos", porDefecto: "10" },
+      tipo_dias: {
+        tipo: "opcion",
+        nombre: "Cómo se cuentan los plazos por defecto (los de esta tabla y los del laboratorio)",
+        opciones: [
+          { valor: "habil", etiqueta: "Días hábiles: lunes a viernes, sin los feriados de esta página" },
+          { valor: "corrido", etiqueta: "Días corridos" },
+        ],
+        ayuda: "El plazo de la cotización va siempre en días hábiles. Las OT ya creadas conservan su fecha.",
+        porDefecto: "habil",
+      },
+      defecto_dias: { tipo: "entero", nombre: "Plazo por defecto (OT directa, institucional y el resto)", min: 1, max: 365, unidad: "días", porDefecto: "10" },
       internacion_dias: {
         tipo: "entero",
         nombre: "Plazo de la OT de internación",
         min: 1,
         max: 365,
-        unidad: "días corridos",
+        unidad: "días",
         porDefecto: "10",
       },
-      produccion_nacional_dias: { tipo: "entero", nombre: "Plazo de la OT de Producción Nacional", min: 1, max: 365, unidad: "días corridos", porDefecto: "10" },
-      prototipo_dias: { tipo: "entero", nombre: "Plazo de la OT de prototipo", min: 1, max: 365, unidad: "días corridos", porDefecto: "10" },
-      reinspeccion_dias: { tipo: "entero", nombre: "Plazo de la OT de reinspección", min: 1, max: 365, unidad: "días corridos", porDefecto: "10" },
+      produccion_nacional_dias: { tipo: "entero", nombre: "Plazo de la OT de Producción Nacional", min: 1, max: 365, unidad: "días", porDefecto: "10" },
+      prototipo_dias: { tipo: "entero", nombre: "Plazo de la OT de prototipo", min: 1, max: 365, unidad: "días", porDefecto: "10" },
+      reinspeccion_dias: { tipo: "entero", nombre: "Plazo de la OT de reinspección", min: 1, max: 365, unidad: "días", porDefecto: "10" },
     },
   },
   {
@@ -699,7 +709,7 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
     titulo: "Plazo de la OT por laboratorio",
     donde: "Manda sobre el plazo del origen y el por defecto para las OT de ese laboratorio responsable.",
     porConfirmar: "Plazo estándar por laboratorio (MET-09).",
-    patron: { tipo: "entero", nombre: "Plazo de la OT del laboratorio", min: 1, max: 365, unidad: "días corridos", alta: "laboratorio", porDefecto: "10" },
+    patron: { tipo: "entero", nombre: "Plazo de la OT del laboratorio", min: 1, max: 365, unidad: "días", alta: "laboratorio", porDefecto: "10" },
   },
   // --- Cierre de la OT (lote 4 del quinto envío, 21-11-2026) ---
   {
@@ -708,7 +718,7 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
     donde:
       "OT › Informe y cierre: «Cerrar por incumplimiento» (los ensayos pendientes quedan «No ejecutado» con motivo y no se cobran), planilla de costos cerrada para cerrar, los tres cierres con fecha real (analista, jefe de laboratorio y jefe de departamento) y el aviso de OT terminada sin cerrar (Mi bandeja).",
     porConfirmar:
-      "Valores provisionales: laboratorios con cierre por incumplimiento (BPCH, §2 del análisis del 21-11), laboratorios que exigen la planilla de costos cerrada (LQC) y si el cierre final exige los tres cierres (COORD-02). Plazo de cierre: 10 días de IDIC-PG03, contados como hábiles de lunes a viernes sin feriados.",
+      "Valores provisionales: laboratorios con cierre por incumplimiento (BPCH, §2 del análisis del 21-11), laboratorios que exigen la planilla de costos cerrada (LQC) y si el cierre final exige los tres cierres (COORD-02). Plazo de cierre: 10 días de IDIC-PG03, contados como hábiles (lunes a viernes, sin feriados).",
     codigos: {
       incumplimiento_labs: {
         tipo: "texto",
@@ -736,7 +746,7 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
         min: 1,
         max: 60,
         unidad: "días hábiles",
-        ayuda: "Desde la entrega del último documento oficial o la recepción en el DCO. Lunes a viernes; los feriados no se descuentan.",
+        ayuda: "Desde la entrega del último documento oficial o la recepción en el DCO. Lunes a viernes, sin los feriados de esta página.",
         porDefecto: "10",
       },
     },

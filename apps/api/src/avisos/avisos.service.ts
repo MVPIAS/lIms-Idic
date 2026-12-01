@@ -25,6 +25,7 @@ import { componerCorreo } from "../mensajeria/correo-plantillas";
 import { fechaChile } from "../common/fecha-chile";
 import { hoyCl } from "../ot/plazos";
 import { SQL_OT_CIERRE_ATRASADO } from "../ot/lista-cierre";
+import { feriadosDe } from "../common/dias-habiles";
 import { configCierreDe, hechosCierreQ4 } from "../ot/cierre-q4.datos";
 import { plazoCierre } from "../ot/reglas-cierre-q4";
 import {
@@ -459,7 +460,7 @@ export class AvisosService implements OnModuleInit, OnModuleDestroy {
   /**
    * Lote 4 · IDIC-PG03: la OT terminada (documentos oficiales y entregados) se
    * cierra en N días HÁBILES (ot_cierre.dias_cierre, 10; lunes a viernes, sin
-   * descontar feriados) con la Hoja de Costos Reales. Pasado el plazo se avisa
+   * feriados) con la Hoja de Costos Reales. Pasado el plazo se avisa
    * una vez al día a la jefatura del laboratorio responsable.
    */
   async revisarCierres(tenantId: string) {
@@ -468,12 +469,14 @@ export class AvisosService implements OnModuleInit, OnModuleDestroy {
     const ots = await this.prisma
       .$queryRawUnsafe<{ id: string }[]>(`SELECT o.id FROM orden_trabajo o WHERE o.tenant_id = $1::uuid AND ${SQL_OT_CIERRE_ATRASADO}`, tenantId)
       .catch(() => [] as { id: string }[]);
+    if (!ots.length) return { ots: 0, personas: 0 };
+    const feriados = await feriadosDe(this.prisma, tenantId);
     let personas = 0;
     for (const { id } of ots) {
       const ot = await this.datosOt(id);
       if (!ot) continue;
       const h = await hechosCierreQ4(this.prisma, id);
-      const plazo = plazoCierre(h.terminadaEl, hoy, cfg.diasCierre);
+      const plazo = plazoCierre(h.terminadaEl, hoy, cfg.diasCierre, feriados);
       if (!plazo?.atrasada) continue;
       const fmt = (d: string) => d.split("-").reverse().join("-");
       const r = await this.emitir(

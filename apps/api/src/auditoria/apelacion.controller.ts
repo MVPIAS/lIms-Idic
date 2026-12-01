@@ -9,7 +9,7 @@ import { RequierePermiso } from "../auth/permisos.decorator";
 import { PrismaService } from "../common/prisma.service";
 import { AlcanceService } from "../rbac/alcance.service";
 import { anioChile } from "../common/fecha-chile";
-import { sumarDiasHabiles } from "../common/dias-habiles";
+import { feriadosDe, sumarDiasHabiles, type Feriados } from "../common/dias-habiles";
 import { entero, valoresCategoria } from "../common/parametros-r4d";
 import { MAX_BYTES_ADJUNTO, cabecerasAdjunto, guardarAdjunto, leerAdjunto, listarAdjuntos, type ArchivoAdjunto } from "../common/adjuntos";
 
@@ -24,15 +24,15 @@ import { MAX_BYTES_ADJUNTO, cabecerasAdjunto, guardarAdjunto, leerAdjunto, lista
  * Plazo: N días hábiles (lunes a viernes) desde la recepción del informe; N es
  * el parámetro lrb.plazo_apelacion (5 por defecto). Fuera de plazo se registra
  * igual, con el aviso y la marca «fuera de plazo» (lo decide el Director).
- * Feriados: POR CONFIRMAR (no se descuentan).
+ * Los feriados activos (Parámetros del sistema) se descuentan.
  */
 
-/** Suma días hábiles (lunes a viernes): common/dias-habiles.ts (también lo usa el cierre de la OT). */
+/** Suma días hábiles (lunes a viernes, sin feriados): common/dias-habiles.ts (también lo usa el cierre de la OT). */
 export { sumarDiasHabiles };
 
 /** Plazo de la apelación y si el ingreso quedó fuera (regla pura). */
-export function plazoApelacion(fechaRecepcion: string, fechaIngreso: string, dias: number): { venceEl: string; fueraDePlazo: boolean } {
-  const venceEl = sumarDiasHabiles(fechaRecepcion, dias);
+export function plazoApelacion(fechaRecepcion: string, fechaIngreso: string, dias: number, feriados: Feriados = new Set()): { venceEl: string; fueraDePlazo: boolean } {
+  const venceEl = sumarDiasHabiles(fechaRecepcion, dias, feriados);
   return { venceEl, fueraDePlazo: fechaIngreso > venceEl };
 }
 
@@ -135,7 +135,7 @@ export class ApelacionController {
     );
     if (viva.length) throw new ConflictException(`Ya hay una apelación en trámite de ese informe (${viva[0].codigo}).`);
     const dias = entero((await valoresCategoria(this.prisma, tenantId, "lrb")).plazo_apelacion, 5, 1, 60);
-    const p = plazoApelacion(d.fechaRecepcionDoc, d.fechaIngreso, dias);
+    const p = plazoApelacion(d.fechaRecepcionDoc, d.fechaIngreso, dias, await feriadosDe(this.prisma, tenantId));
     for (let intento = 0; intento < 3; intento++) {
       const ult = await this.prisma.$queryRawUnsafe<{ codigo: string }[]>(
         `SELECT codigo FROM apelacion WHERE tenant_id = $1::uuid AND codigo LIKE $2 ORDER BY codigo DESC LIMIT 1`,

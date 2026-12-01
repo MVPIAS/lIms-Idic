@@ -6,6 +6,7 @@ import { useAlcance } from "@/lib/alcance";
 import CrudTable, { activoBadge, codigoCell } from "../_components/CrudTable";
 import PorcentajesTasa from "@/components/parametros/PorcentajesTasa";
 import ParametrosOperacion from "@/components/parametros/ParametrosOperacion";
+import Feriados from "@/components/parametros/Feriados";
 
 /**
  * Parámetros del sistema (§5). Pantalla de gestión de la maestra genérica
@@ -50,12 +51,13 @@ export default function ParametrosPage() {
       permitirCrear={mantiene}
       permitirEditar={mantiene}
       permitirEliminar={mantiene}
-      subtitulo="Listas de opciones editables: agrega, modifica o desactiva valores (tipo de cliente, forma de pago, medio de envío, toma de muestra, cargos de costo, clases ONU…) sin intervención técnica. El valor de las reglas de la operación (cotización, encuestas, recepción, captura, Metrología) y los porcentajes de la tasa de internación se cambian, con motivo, en los recuadros al final de esta página."
+      subtitulo="Listas de opciones editables: agrega, modifica o desactiva valores (tipo de cliente, forma de pago, medio de envío, toma de muestra, cargos de costo, clases ONU…) sin intervención técnica. El valor de las reglas de la operación (cotización, encuestas, recepción, captura, Metrología) y los porcentajes de la tasa de internación se cambian, con motivo, en los recuadros al final de esta página; ahí están también los feriados."
       endpoint="parametros"
       accionesExtra={
         <>
           <a href="#parametros-operacion" className="btn outline sm">Parámetros de la operación ↓</a>
           <a href="#porcentajes-tasa" className="btn outline sm">Porcentajes de la tasa ↓</a>
+          <a href="#feriados" className="btn outline sm">Feriados ↓</a>
         </>
       }
       columnas={[
@@ -77,6 +79,8 @@ export default function ParametrosPage() {
     <ParametrosOperacion />
     {/* Porcentajes de la tasa de internación (bpch_tasa): valor con motivo e historial. */}
     <PorcentajesTasa />
+    {/* Feriados que descuentan los plazos en días hábiles. */}
+    <Feriados />
     </>
   );
 }

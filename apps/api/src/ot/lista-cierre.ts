@@ -68,11 +68,12 @@ export const SQL_DIAS_CIERRE = `COALESCE((SELECT CASE WHEN btrim(p.valor) ~ '^[0
 
 /**
  * Lote 4 · IDIC-PG03: OT terminada (lista para cerrar) que pasó el plazo de
- * cierre: más días HÁBILES (lunes a viernes; los feriados no se descuentan)
+ * cierre: más días HÁBILES (lunes a viernes; sin los feriados activos)
  * que ot_cierre.dias_cierre desde que quedó terminada.
  */
 export const SQL_OT_CIERRE_ATRASADO = `
   ${SQL_OT_LISTA_PARA_CERRAR}
   AND ${SQL_OT_TERMINADA_EL} IS NOT NULL
   AND (SELECT count(*) FROM generate_series(${SQL_OT_TERMINADA_EL} + 1, (now() AT TIME ZONE ${SQL_ZONA})::date, interval '1 day') g
-        WHERE extract(isodow FROM g) < 6) > ${SQL_DIAS_CIERRE}`;
+        WHERE extract(isodow FROM g) < 6
+          AND NOT EXISTS (SELECT 1 FROM feriado fe WHERE fe.tenant_id = o.tenant_id AND fe.activo AND fe.fecha = g::date)) > ${SQL_DIAS_CIERRE}`;

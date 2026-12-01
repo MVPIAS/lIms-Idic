@@ -242,7 +242,7 @@ export const NAV: SeccionNav[] = [
       { href: "/admin/numeracion", label: "Numeración de documentos", icon: "№", perm: "documento.numeracion", claves: "correlativo numero informe certificado" },
       { href: "/admin/integracion", label: "API e integración", icon: "🔌", perm: ["integracion.tokens", "integracion.documentacion"], claves: "api rest swagger openapi token integracion servicio" },
       { href: "/admin/respaldos", label: "Respaldos", icon: "💾", perm: "admin.respaldos", claves: "backup copia de seguridad pg_dump restaurar respaldo" },
-      { href: "/catalogo/parametros", label: "Parámetros del sistema", icon: "🎛", perm: "catalogo.gestionar", claves: "listas combos" },
+      { href: "/catalogo/parametros", label: "Parámetros del sistema", icon: "🎛", perm: "catalogo.gestionar", claves: "listas combos feriados dias habiles" },
       { href: "/config-correo", label: "Correo saliente", icon: "✉", perm: "admin.usuarios", claves: "smtp" },
       { href: "/usuarios", label: "Usuarios (vista clásica)", icon: "👤", perm: "admin.usuarios" },
       { href: "/permisos", label: "Catálogo de permisos", icon: "📋", perm: "admin.usuarios" },

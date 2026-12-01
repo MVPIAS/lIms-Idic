@@ -16,7 +16,7 @@
  */
 import { estadosValidos, validarTransicion } from "../common/estados";
 import { ZONA_CHILE, hoyChile, diaChile } from "../common/fecha-chile";
-import { sumarDiasHabiles } from "../common/dias-habiles";
+import { sumarDiasHabiles, type Feriados } from "../common/dias-habiles";
 
 /** Valor por defecto de avisos.dias_por_vencer (COM-23: 3 días). */
 export const UMBRAL_POR_VENCER_DIAS = 3;
@@ -91,9 +91,9 @@ export function semaforoPlazo(
 }
 
 /**
- * Fecha de compromiso desde un plazo en días corridos: recepción + plazo (plazos por
- * defecto de la OT, parámetros ot_plazo). El plazo de la cotización va en días hábiles:
- * fechaCompromisoCotizacion.
+ * Fecha de compromiso desde un plazo en días CORRIDOS: recepción + plazo (solo si el
+ * parámetro ot_plazo.tipo_dias lo dice). Lo normal es en días hábiles:
+ * fechaCompromisoHabil.
  */
 export function fechaCompromisoDesdePlazo(
   fechaRecepcion: Date | string | null | undefined,
@@ -107,17 +107,18 @@ export function fechaCompromisoDesdePlazo(
 }
 
 /**
- * Fecha de compromiso desde el plazo de la cotización, que se pide e imprime en días
- * HÁBILES (IDIC-PG03 Rev18): lunes a viernes, sin feriados. Misma cuenta que el
- * disparador fn_ot_fecha_compromiso (align_fallos_v5.sql).
+ * Fecha de compromiso desde un plazo en días HÁBILES (lunes a viernes, sin feriados): el
+ * de la cotización, que se pide e imprime así (IDIC-PG03 Rev18), y los plazos por defecto.
+ * Misma cuenta que el disparador fn_ot_fecha_compromiso (align_cierre_contrato.sql).
  */
-export function fechaCompromisoCotizacion(
+export function fechaCompromisoHabil(
   fechaRecepcion: Date | string | null | undefined,
   plazoDias: number | null | undefined,
+  feriados: Feriados = new Set(),
   ahora: Date = new Date(),
 ): string | null {
   if (!plazoDias || plazoDias <= 0) return null;
-  return sumarDiasHabiles((fechaRecepcion ? diaChile(fechaRecepcion) : null) ?? hoyCl(ahora), plazoDias);
+  return sumarDiasHabiles((fechaRecepcion ? diaChile(fechaRecepcion) : null) ?? hoyCl(ahora), plazoDias, feriados);
 }
 
 /** Valida una fecha de compromiso fijada a mano. Devuelve el error o null. */

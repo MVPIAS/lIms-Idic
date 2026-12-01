@@ -165,7 +165,7 @@ export default function PanelCierreOt({ otId, onCambio }: { otId: string; onCamb
             <span style={{ color: "var(--muted)" }}>
               {/* D10-12: la fecha que la OT toma por defecto (ot_plazo) no es «fijada a mano». */}
               · {d.plazo.origen === "cotizacion"
-                ? `según el plazo de la cotización ${d.plazo.cotizacionCodigo ?? ""} (${d.plazo.plazoDiasCotizacion} días)`
+                ? `según el plazo de la cotización ${d.plazo.cotizacionCodigo ?? ""} (${d.plazo.plazoDiasCotizacion} días hábiles)`
                 : d.plazo.origen === "plazo_defecto"
                   ? "según el plazo por defecto (Parámetros de la operación)"
                   : "fijada a mano"}

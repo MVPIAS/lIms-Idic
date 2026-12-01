@@ -52,6 +52,7 @@ import { SeguimientoModule } from "./seguimiento/seguimiento.module";
 import { OficioModule } from "./oficio/oficio.module";
 import { SolicitudAdquisicionModule } from "./solicitud-adquisicion/solicitud-adquisicion.module";
 import { PasoMetodoModule } from "./catalogo/paso-metodo.module";
+import { FeriadoModule } from "./catalogo/feriado.module";
 import { DocumentosModule } from "./documentos/documentos.module";
 import { AgendaModule } from "./agenda/agenda.module";
 import { InstrumentosModule } from "./instrumentos/instrumentos.module";
@@ -149,6 +150,7 @@ function prettyTransport() {
     OficioModule,
     SolicitudAdquisicionModule,
     PasoMetodoModule,
+    FeriadoModule,
     DocumentosModule,
     AgendaModule,
     InstrumentosModule,

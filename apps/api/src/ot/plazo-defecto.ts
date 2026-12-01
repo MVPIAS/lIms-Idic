@@ -12,12 +12,14 @@
  * en días hábiles (disparador fn_ot_fecha_compromiso) y, si la cotización no lo trae, queda en
  * la tarjeta «OT sin plazo · Asignar plazo» para que Comercial lo fije.
  *
- * Los valores por defecto (10 días corridos) están POR CONFIRMAR con el IDIC
- * (carta de consultas MET-09, plazo estándar). La jefatura sigue pudiendo fijar
+ * Los días son HÁBILES (lunes a viernes, sin los feriados de «Parámetros del sistema»;
+ * contrato §4.5.2) salvo que ot_plazo.tipo_dias diga «corrido». Los valores por defecto
+ * (10 días) están POR CONFIRMAR con el IDIC (carta de consultas MET-09, plazo estándar). La jefatura sigue pudiendo fijar
  * otra fecha a mano; una OT que ya trae fecha (p. ej. desde la cotización) no
  * se toca. Reglas puras en `diasPorDefecto`, probadas en plazo-defecto.spec.ts.
  */
-import { fechaCompromisoDesdePlazo } from "./plazos";
+import { feriadosDe, type Feriados } from "../common/dias-habiles";
+import { fechaCompromisoDesdePlazo, fechaCompromisoHabil } from "./plazos";
 
 /** Cualquier cliente que ejecute SQL crudo (servicio, transacción o el cliente del SAEC). */
 type Db = {
@@ -49,6 +51,15 @@ export function diasPorDefecto(
   return diasValidos(plazos.find((p) => p.codigo === "defecto_dias")?.valor);
 }
 
+/** ¿Los plazos por defecto se cuentan en días corridos? Solo si el parámetro lo dice. */
+export const plazoEnCorridos = (plazos: { codigo: string; valor: string | null }[]): boolean =>
+  plazos.find((p) => p.codigo === "tipo_dias")?.valor?.trim().toLowerCase() === "corrido";
+
+/** Fecha de compromiso por defecto: recepción + días, en días hábiles o corridos. */
+export function fechaPorDefecto(recepcion: Date | string | null, dias: number | null, corridos: boolean, feriados: Feriados, ahora: Date = new Date()): string | null {
+  return corridos ? fechaCompromisoDesdePlazo(recepcion, dias, ahora) : fechaCompromisoHabil(recepcion, dias, feriados, ahora);
+}
+
 /**
  * Fija la fecha de compromiso por defecto de la OT recién creada si aún no la
  * tiene. Se llama dentro de la transacción que la crea. Devuelve la fecha o null.
@@ -66,8 +77,9 @@ export async function fijarPlazoPorDefecto(db: Db, tenantId: string, otId: strin
       WHERE tenant_id = $1::uuid AND categoria IN ('ot_plazo', 'ot_plazo_laboratorio') AND activo`,
     tenantId,
   );
+  const generales = params.filter((p) => p.categoria === "ot_plazo");
   const dias = diasPorDefecto(
-    params.filter((p) => p.categoria === "ot_plazo"),
+    generales,
     params.filter((p) => p.categoria === "ot_plazo_laboratorio"),
     ot.origen,
     ot.lab,
@@ -76,7 +88,8 @@ export async function fijarPlazoPorDefecto(db: Db, tenantId: string, otId: strin
   // hoy coincide con «hoy + plazo»; si se registró con un ingreso anterior, el plazo
   // cuenta desde ese día (B-030 guarda el ingreso a las 12:00 de Chile de ese día, así
   // que su día de Chile es siempre el elegido en el calendario).
-  const f = dias ? fechaCompromisoDesdePlazo(ot.recepcion ?? null, dias, ahora) : null;
+  const corridos = plazoEnCorridos(generales);
+  const f = dias ? fechaPorDefecto(ot.recepcion ?? null, dias, corridos, corridos ? new Set() : await feriadosDe(db, tenantId), ahora) : null;
   if (!f) return null;
   await db.$executeRawUnsafe(`UPDATE orden_trabajo SET fecha_compromiso = $2::date, fecha_compromiso_origen = 'plazo_defecto', fecha_compromiso_at = now()
       WHERE id = $1::uuid AND fecha_compromiso IS NULL`, otId, f);

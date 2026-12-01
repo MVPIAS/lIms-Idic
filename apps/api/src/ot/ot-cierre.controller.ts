@@ -22,6 +22,7 @@ import {
   UseGuards,
 } from "@nestjs/common";
 import { AuthGuard } from "@nestjs/passport";
+import { feriadosDe } from "../common/dias-habiles";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
@@ -37,7 +38,7 @@ import {
   caminoEstadosOt,
   diaDe,
   faltantesParaCerrar,
-  fechaCompromisoCotizacion,
+  fechaCompromisoHabil,
   hoyCl,
   semaforoPlazo,
   sumarDias,
@@ -215,6 +216,7 @@ export class OtCierreService {
     if (!faltantes.length && camino === null)
       faltantes.push(`La OT está en un estado ('${ot.estado}') desde el que no se puede llegar a «cerrada».`);
     const avisos = ot.estado !== "cerrada" && ot.conCobro && !factura ? await this.avisosFactura(ot) : [];
+    const feriados = await feriadosDe(this.prisma, ot.tenantId);
     return {
       ot: {
         id: ot.id,
@@ -233,7 +235,7 @@ export class OtCierreService {
         origen: extras.origen ?? null,
         fijadaAt: extras.fijadaAt ?? null,
         fijadaPor: extras.fijadaPor ?? null,
-        sugerida: fechaCompromisoCotizacion(ot.fechaRecepcion, extras.plazoDias ?? null),
+        sugerida: fechaCompromisoHabil(ot.fechaRecepcion, extras.plazoDias ?? null, feriados),
         plazoDiasCotizacion: extras.plazoDias ?? null,
         cotizacionCodigo: extras.cotizacionCodigo ?? null,
         // F009: OT del BPCH o la D11: la fecha no pasa la vigencia de la resolución.
@@ -324,7 +326,7 @@ export class OtCierreService {
         })),
       },
       planillaCostos: { exige, laboratorio: h.laboratorio, estado: h.estadoPlanilla },
-      plazoCierre: terminada ? { ...plazoCierre(h.terminadaEl, hoyCl(), cfg.diasCierre)!, dias: cfg.diasCierre, habiles: true } : null,
+      plazoCierre: terminada ? { ...plazoCierre(h.terminadaEl, hoyCl(), cfg.diasCierre, await feriadosDe(this.prisma, ot.tenantId))!, dias: cfg.diasCierre, habiles: true } : null,
     };
   }
 

@@ -258,11 +258,12 @@ describe("reglas del recorrido MP-02/MP-06 (r1g) editables desde la pantalla (r1
     expect(valorFormulario(def, { codigo: "excepciones", valor: "lqa, LMB", activo: true })).toEqual(["LMB", "LQA"]);
   });
 
-  it("plazo de la OT de internación: entero de 1 a 365 días corridos", () => {
+  it("plazo de la OT de internación: entero de 1 a 365 días", () => {
     expect(guardar("ot_plazo", "internacion_dias", 15).valor!.valor).toBe("15");
     expect(guardar("ot_plazo", "internacion_dias", 0).errores[0]).toMatch(/entre 1 y 365/);
     expect(guardar("ot_plazo", "internacion_dias", "7,5").errores[0]).toMatch(/entero/);
-    expect(textoValor(defConfigurable("ot_plazo", "internacion_dias")!, "10")).toBe("10 días corridos");
+    expect(textoValor(defConfigurable("ot_plazo", "internacion_dias")!, "10")).toBe("10 días");
+    expect(textoValor(defConfigurable("ot_plazo", "tipo_dias")!, "habil")).toMatch(/hábiles/);
   });
 });
 
