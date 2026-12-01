@@ -49,6 +49,11 @@ export const CrearFabricante = z
     region: texto(80),
     telefono: texto(40),
     email: z.preprocess((v) => (v === "" ? undefined : v), z.string().email("Correo no válido").optional()),
+    // Mismas reglas que la ficha del cliente (cliente.controller.ts): lo exige el número del certificado de control.
+    codigoEmpresa: z.preprocess(
+      (v) => (typeof v === "string" ? (v.trim() === "" ? null : v.trim()) : v),
+      z.string().max(20, "Código de empresa: máximo 20 caracteres.").regex(/^[A-Za-z0-9-]+$/, "El código de empresa solo admite letras, dígitos y guion (sin «/»).").nullable().optional(),
+    ),
   })
   .strict();
 
@@ -252,6 +257,7 @@ export class ProduccionNacionalService {
         region: d.region ?? undefined,
         telefono: d.telefono ?? undefined,
         email: d.email,
+        codigoEmpresa: d.codigoEmpresa ?? undefined,
       },
       tenantId,
     );

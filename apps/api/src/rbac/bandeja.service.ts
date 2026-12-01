@@ -10,6 +10,7 @@ import { SQL_ZONA } from "../common/fecha-chile";
 import { SQL_DIAS_POR_VENCER, SQL_PLAZO_CORRE } from "../ot/plazos";
 import { SQL_PASO_ACTUAL } from "../plantilla-render/reglas-emision";
 import { SQL_LOTE_BPCH } from "../recepcion/reglas-recepcion";
+import { leerConfigCircuito } from "../cotizacion/circuito-config";
 
 export type Severidad = "info" | "warn" | "alta";
 
@@ -748,8 +749,12 @@ export class BandejaService {
       item("cotizaciones_por_responder", "Cotizaciones por responder", "Comercial pide fechas y costo a su laboratorio: responda con el programa y el costeo", await q.solicitudesLab(["solicitado", "devuelto"]), "/cotizaciones/por-responder?estado=por_responder", "warn");
     const vbLab = async () =>
       item("cotizaciones_vb_lab", "Costeos por dar V°B°", "Respuestas de costeo de su laboratorio que esperan el V°B° del Jefe de Laboratorio", await q.solicitudesLab(["respondido"]), "/cotizaciones/por-responder?estado=vb", "warn");
-    const vbDepto = async () =>
-      item("cotizaciones_vb_depto", "Costeos por dar V°B° del departamento", "Respuestas de costeo con V°B° del laboratorio que esperan el del Jefe de Departamento", await q.solicitudesLab(["vb_lab"]), "/cotizaciones/por-responder?estado=vb", "warn");
+    // Sin V°B° del departamento en la configuración, la tarjeta solo sale si quedó alguno pendiente de antes.
+    const vbDepto = async (): Promise<ItemBandeja[]> => {
+      const n = await q.solicitudesLab(["vb_lab"]);
+      if (!n && (await leerConfigCircuito(this.prisma, tenant as string)).niveles !== "lab_depto") return [];
+      return [item("cotizaciones_vb_depto", "Costeos por dar V°B° del departamento", "Respuestas de costeo con V°B° del laboratorio que esperan el del Jefe de Departamento", n, "/cotizaciones/por-responder?estado=vb", "warn")];
+    };
     // Solo para quien firma según la matriz COTIZACION por defecto (Jefe del Depto. Comercial).
     const porFirmarCot = async (): Promise<ItemBandeja[]> =>
       (await q.firmaCotizaciones()) === 0

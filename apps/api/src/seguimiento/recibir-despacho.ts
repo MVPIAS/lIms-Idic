@@ -41,3 +41,14 @@ export const MSG_RECIBIR_DESPACHO: Record<string, string> = {
   BPCH: "El despacho al Banco de Pruebas lo da por recibido la Sección Certificación de la Conformidad.",
   LAB_SOLICITANTE: "El despacho lo da por recibido el laboratorio solicitante.",
 };
+
+/**
+ * ¿El DCO ya recibió todos los documentos oficiales de la OT? Cada uno con su despacho a
+ * DCO recibido; los que se entregaron o se despacharon a otro destino no se esperan.
+ */
+export function recepcionDcoCompleta(
+  oficiales: { despachoDestino?: string | null; despachoRecibidoAt?: Date | string | null; entregadoAt?: Date | string | null }[],
+): boolean {
+  if (!oficiales.some((d) => d.despachoDestino === "DCO" && d.despachoRecibidoAt)) return false;
+  return oficiales.every((d) => !!d.entregadoAt || (!!d.despachoDestino && (d.despachoDestino !== "DCO" || !!d.despachoRecibidoAt)));
+}

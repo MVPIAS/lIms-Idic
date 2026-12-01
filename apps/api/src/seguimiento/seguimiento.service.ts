@@ -32,7 +32,7 @@ import {
   type DestinoDespacho,
 } from "../avisos/reglas-avisos";
 import { faltaOficio, receptorDe, seguimientoDocumento } from "./datos-seguimiento";
-import { MSG_RECIBIR_DESPACHO, puedeRecibirDespacho } from "./recibir-despacho";
+import { MSG_RECIBIR_DESPACHO, puedeRecibirDespacho, recepcionDcoCompleta } from "./recibir-despacho";
 import { SQL_ZONA, diaChile } from "../common/fecha-chile";
 
 const OFICIAL = ["oficial", "emitido"];
@@ -393,7 +393,37 @@ export class SeguimientoService {
     if (!Number(n)) throw new ConflictException(`El documento ${c.numero} no tiene un despacho pendiente de recibir.`);
     const [d] = await this.prisma.$queryRawUnsafe<{ destino: DestinoDespacho }[]>(`SELECT destino FROM documento_despacho WHERE certificado_id = $1::uuid`, c.id);
     await this.historial({ tenant_id: c.tenant_id, id: c.ot_id }, "despacho_recibido", { numero: c.numero, destino: NOMBRE_DESTINO[d.destino] }, req.user?.sub ?? null);
+    if (d.destino === "DCO") await this.recepcionDcoPorDespacho(c.ot_id, req);
     return seguimientoDocumento(this.prisma, c.id);
+  }
+
+  /**
+   * El informe dado por recibido en el DCO es su recepción: si ya no queda otro documento
+   * oficial de la OT por recibir, la fecha queda puesta (hoy) y no se vuelve a pedir.
+   */
+  private async recepcionDcoPorDespacho(otId: string, req: any) {
+    const [o] = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT id, tenant_id, origen_trabajo, fecha_recep_dco, fecha_compromiso::text AS fecha_compromiso FROM orden_trabajo WHERE id = $1::uuid AND estado <> 'anulada'`,
+      otId,
+    );
+    if (!o || o.fecha_recep_dco || ["OT_INTERNA", "INTERLABORATORIO"].includes(o.origen_trabajo ?? "")) return;
+    if (!recepcionDcoCompleta((await this.documentosOt(otId)).filter((d) => OFICIAL.includes(d.estado)))) return;
+    await this.fijarRecepcionDco(o, hoyCl(), req);
+  }
+
+  private async fijarRecepcionDco(o: { id: string; tenant_id: string; fecha_compromiso: string | null }, fecha: string, req: any) {
+    const a = atrasoRecepcionDco(fecha, o.fecha_compromiso);
+    await this.prisma.$executeRawUnsafe(
+      `UPDATE orden_trabajo SET fecha_recep_dco = $2::date, dias_atraso = $3, recep_dco_at = now(), recep_dco_por = $5::uuid,
+              estado_envio = CASE WHEN estado_envio = 'Enviado al cliente' THEN estado_envio ELSE $4 END
+        WHERE id = $1::uuid`,
+      o.id,
+      fecha,
+      a.dias,
+      a.estado,
+      req.user?.sub ?? null,
+    );
+    await this.historial(o, "recepcion_dco", { fecha: fechaCl(fecha), estado: a.estado, texto: a.texto }, req.user?.sub ?? null);
   }
 
   /* --------------------------------------------------------- recepción DCO --- */
@@ -406,17 +436,7 @@ export class SeguimientoService {
     const fechaOt = diaChile(o.fecha_recepcion ?? o.created_at);
     const err = errorFechaRecepcionDco(fecha, fechaOt, hoyCl());
     if (err) throw new BadRequestException(err);
-    const a = atrasoRecepcionDco(fecha, o.fecha_compromiso);
-    await this.prisma.$executeRawUnsafe(
-      `UPDATE orden_trabajo SET fecha_recep_dco = $2::date, dias_atraso = $3, estado_envio = $4, recep_dco_at = now(), recep_dco_por = $5::uuid
-        WHERE id = $1::uuid`,
-      o.id,
-      fecha,
-      a.dias,
-      a.estado,
-      req.user?.sub ?? null,
-    );
-    await this.historial(o, "recepcion_dco", { fecha: fechaCl(fecha), estado: a.estado, texto: a.texto }, req.user?.sub ?? null);
+    await this.fijarRecepcionDco(o, fecha, req);
     return this.vista(id, req);
   }
 

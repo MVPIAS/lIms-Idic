@@ -1,4 +1,4 @@
-import { puedeRecibirDespacho } from "./recibir-despacho";
+import { puedeRecibirDespacho, recepcionDcoCompleta } from "./recibir-despacho";
 
 describe("F015 · quién da por recibido un despacho", () => {
   it("el despacho a DCO lo recibe Comercial, no el Jefe de Sucursal que remitió", () => {
@@ -15,5 +15,17 @@ describe("F015 · quién da por recibido un despacho", () => {
   });
   it("otros destinos: quien entrega", () => {
     expect(puedeRecibirDespacho("CLIENTE", { roles: ["JEFE_LAB"], unidades: [] })).toBe(true);
+  });
+});
+
+describe("Recepción del informe en DCO desde el despacho", () => {
+  const rec = { despachoDestino: "DCO", despachoRecibidoAt: "2026-11-25T12:00:00Z" };
+  it("queda registrada cuando no falta ningún documento oficial por recibir", () => {
+    expect(recepcionDcoCompleta([rec])).toBe(true);
+    expect(recepcionDcoCompleta([rec, { despachoDestino: "BPCH", despachoRecibidoAt: null }])).toBe(true);
+    expect(recepcionDcoCompleta([rec, { entregadoAt: "2026-11-25" }])).toBe(true);
+    expect(recepcionDcoCompleta([rec, { despachoDestino: "DCO", despachoRecibidoAt: null }])).toBe(false);
+    expect(recepcionDcoCompleta([rec, {}])).toBe(false);
+    expect(recepcionDcoCompleta([{ despachoDestino: "BPCH", despachoRecibidoAt: "2026-11-25" }])).toBe(false);
   });
 });

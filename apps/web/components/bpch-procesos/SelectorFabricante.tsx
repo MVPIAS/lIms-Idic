@@ -128,7 +128,7 @@ function AltaFabricante({
   onCreado: (f: Fabricante) => void;
 }) {
   const [tipos, setTipos] = useState<{ codigo: string; etiqueta: string }[]>([]);
-  const [f, setF] = useState({ rut: rutInicial, razonSocial: "", tipo: "", giro: "", direccion: "", ciudad: "", region: "", telefono: "", email: "" });
+  const [f, setF] = useState({ rut: rutInicial, razonSocial: "", tipo: "", giro: "", direccion: "", ciudad: "", region: "", telefono: "", email: "", codigoEmpresa: "" });
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement | HTMLSelectElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
@@ -187,6 +187,11 @@ function AltaFabricante({
         <div className="field"><label htmlFor="fab-reg">Región</label><input id="fab-reg" value={f.region} onChange={set("region")} maxLength={80} /></div>
         <div className="field"><label htmlFor="fab-tel">Teléfono</label><input id="fab-tel" value={f.telefono} onChange={set("telefono")} maxLength={40} /></div>
         <div className="field"><label htmlFor="fab-mail">Correo</label><input id="fab-mail" type="email" value={f.email} onChange={set("email")} /></div>
+        <div className="field span-2">
+          <label htmlFor="fab-emp">Código de empresa (BPCH)</label>
+          <input id="fab-emp" value={f.codigoEmpresa} onChange={set("codigoEmpresa")} maxLength={20} />
+          <span style={{ fontSize: 11.5, color: "var(--muted)" }}>Opcional ahora; hace falta para emitir el certificado de control. Solo letras, dígitos y guion.</span>
+        </div>
       </div>
     </Modal>
   );
