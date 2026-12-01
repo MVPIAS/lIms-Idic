@@ -11,6 +11,7 @@ import { RequierePermiso } from "../auth/permisos.decorator";
 import { AlcanceService } from "../rbac/alcance.service";
 import { finDelDia, inicioDelDia, whereAuditoria } from "./filtro-auditoria";
 import { GRUPOS_ACCION, accionLegible, accionesDelGrupo, esGrupoAccion } from "./etiqueta-accion";
+import { idsDeOt } from "./ids-de-ot";
 import { NoConformidadController } from "./no-conformidad.controller";
 
 /**
@@ -79,8 +80,9 @@ export class AuditoriaController {
       );
       accion = accionesDelGrupo(accion, codigos.map((c) => c.v));
     }
+    const entidadIds = q.entidadCodigo ? await idsDeOt(this.prisma as any, q.entidadCodigo, tenantId) : [];
     const where = whereAuditoria(
-      { ...q, accion, desde: q.desde !== undefined ? inicioDelDia(q.desde as any) : undefined, hasta: q.hasta !== undefined ? finDelDia(q.hasta as any) : undefined },
+      { ...q, accion, entidadIds, desde: q.desde !== undefined ? inicioDelDia(q.desde as any) : undefined, hasta: q.hasta !== undefined ? finDelDia(q.hasta as any) : undefined },
       tenantId,
       alcance,
     );
