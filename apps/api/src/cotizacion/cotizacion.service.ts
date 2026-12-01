@@ -1265,6 +1265,34 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
   }
 
   /**
+   * Contrato 4.1.4 · escribe en la cotización los valores del costeo que eligió el
+   * ejecutivo (usar-costeo.ts decide y valida; circuito.service.ts deja la traza).
+   */
+  async aplicarCosteo(
+    actual: any,
+    v: { nueva: any | null; cambio: { id: string; precioUnitario: number; subtotal: number; precioOrigen: string } | null; plazoEntregaDias?: number | null },
+  ) {
+    const subtotales = actual.lineas.map((l: any) => ({ subtotal: v.cambio?.id === l.id ? v.cambio!.subtotal : Number(l.subtotal) }));
+    if (v.nueva) subtotales.push({ subtotal: Number(v.nueva.subtotal) });
+    const tot = this.totales(subtotales, Number(actual.gastosAdminPct ?? 0), Number(actual.ivaPct ?? 0), actual.moneda);
+    return this.prisma.$transaction(async (tx) => {
+      if (v.cambio) {
+        const { id, ...datos } = v.cambio;
+        await tx.lineaCotizacion.update({ where: { id }, data: datos });
+      }
+      return tx.cotizacion.update({
+        where: { id: actual.id },
+        data: {
+          ...(v.nueva || v.cambio ? tot : {}),
+          ...(v.plazoEntregaDias !== undefined ? { plazoEntregaDias: v.plazoEntregaDias } : {}),
+          ...(v.nueva ? { lineas: { create: [v.nueva] } } : {}),
+          updatedAt: new Date(),
+        },
+      });
+    });
+  }
+
+  /**
    * Anular (R1): Abierta → Anulada con motivo. Se conserva `DELETE /:id` como
    * alias (sin motivo) por compatibilidad. No hay borrado físico.
    */

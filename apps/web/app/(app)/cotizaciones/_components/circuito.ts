@@ -121,6 +121,7 @@ export const TEXTO_EVENTO: Record<string, string> = {
   discrepancia_oc: "Aceptó con una O/C distinta de la cotización (discrepancia)",
   oc_conforme: "Comparó la O/C con la cotización: coincide",
   orden_cliente_anulada: "Anuló la orden del cliente",
+  valores_costeo: "Usó los valores del costeo (FORM05 / FORM06)",
   precio_manual: "Puso precio manual a ensayos sin precio",
   ensayos_laboratorio: "El laboratorio agregó ensayos a la cotización",
   vb_invalidado: "Cambió las líneas después del V°B°: se vuelve a pedir el V°B° del costeo",

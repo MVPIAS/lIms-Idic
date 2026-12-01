@@ -92,6 +92,14 @@ const ResponderSchema = z.object({
   costeo: Form05Schema.nullable().optional(),
 });
 
+/** Contrato 4.1.4: qué valores del costeo van a la cotización y a qué línea (sin línea = línea nueva). */
+const UsarValoresSchema = z.object({
+  usarNeto: z.boolean().default(false),
+  usarPlazo: z.boolean().default(false),
+  lineaId: z.string().uuid().nullable().optional(),
+  motivo: z.string().trim().max(200, "Motivo: máximo 200 caracteres.").default(""),
+});
+
 const VbSchema = z.object({ accion: z.enum(["dar", "devolver"]), comentario: texto(2000).nullable().optional() });
 const MotivoSchema = z.object({ motivo: texto(1000).min(3, "Indique el motivo.") });
 const EnviarClienteSchema = z.object({
@@ -140,6 +148,20 @@ export class CircuitoCotizacionController {
   @ApiOperation({ summary: "Cotización compartida: el laboratorio agrega ensayos a la cotización de la solicitud" })
   agregarEnsayos(@Param("sid", ParseUUIDPipe) sid: string, @Body() body: unknown, @Req() req: any) {
     return this.svc.agregarEnsayos(req, sid, EnsayosLabSchema.parse(body ?? {}));
+  }
+
+  @Get("solicitudes-laboratorio/:sid/valores")
+  @RequierePermiso("cotizacion.crear")
+  @ApiOperation({ summary: "Valores del costeo (neto FORM05 y plazo FORM06) junto a los actuales de la cotización" })
+  valoresCosteo(@Param("sid", ParseUUIDPipe) sid: string, @Req() req: any) {
+    return this.svc.valoresCosteo(req, sid);
+  }
+
+  @Post("solicitudes-laboratorio/:sid/usar-valores")
+  @RequierePermiso("cotizacion.crear")
+  @ApiOperation({ summary: "El ejecutivo lleva a la cotización el neto del FORM05 y/o el plazo del FORM06, con motivo" })
+  usarValores(@Param("sid", ParseUUIDPipe) sid: string, @Body() body: unknown, @Req() req: any) {
+    return this.svc.usarValores(req, sid, UsarValoresSchema.parse(body ?? {}));
   }
 
   @Get("solicitudes-laboratorio/:sid/referencias-costeo")
