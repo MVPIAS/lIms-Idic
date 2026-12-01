@@ -35,7 +35,7 @@ export default function MetodosCatPage() {
         { key: "activo", label: "Estado", render: activoBadge },
       ]}
       campos={[
-        { name: "ensayoId", label: "Ensayo (opcional)", tipo: "select", opcionesEndpoint: "cat/ensayos?limit=500" },
+        { name: "ensayoId", label: "Ensayo (opcional)", refRecurso: "cat/ensayos", span: 2 },
         { name: "codigo", label: "Código", requerido: true },
         { name: "nombre", label: "Nombre", requerido: true },
         { name: "norma", label: "Norma" },
@@ -88,6 +88,8 @@ const ORIGEN: Record<string, string> = {
   edicion: "Tablas maestras › Métodos",
   qc: "Control de calidad › Tipos y criterios",
   margen: "Calidad › Margen de advertencia",
+  formula: "Tablas maestras › Analitos y Fórmulas de cálculo",
+  formula_excel: "Calidad › Fórmulas desde Excel",
 };
 
 /** Revisiones del método: número, fecha, responsable, motivo y qué cambió (antes → después). */

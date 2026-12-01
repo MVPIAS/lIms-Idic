@@ -1,6 +1,7 @@
 "use client";
 
 import { URL_PERSONAS, etiquetaPersona } from "@/lib/personas";
+import RefField from "@/components/RefField";
 import { useEffect, useMemo, useState } from "react";
 import { deInputHoraChile, fechaHora, num, pct } from "@/lib/format";
 import { esNumero, errorNumeroEnLinea } from "@/lib/validate";
@@ -88,7 +89,7 @@ export default function CustodiaPage() {
     setLoading(true);
     try {
       const [m, u, c] = await Promise.all([
-        safe(`${API}/muestras?limit=200`),
+        safe(`${API}/muestras?limit=100`),
         safe(`${API}${URL_PERSONAS}`),
         safe(`${API}/custodia?limit=50`),
       ]);
@@ -142,7 +143,9 @@ export default function CustodiaPage() {
   // actual y el "de usuario" con el receptor del último traspaso: la cadena debe
   // continuar donde la dejó el eslabón anterior.
   async function onElegirMuestraForm(muestraId: string) {
-    const m = muestras.find((x) => x.id === muestraId);
+    // Puede ser una muestra fuera de la primera página: se pide su ficha.
+    const m = muestras.find((x) => x.id === muestraId)
+      ?? (muestraId ? await fetch(`${API}/muestras/${muestraId}`, { headers: auth() }).then((r) => (r.ok ? r.json() : null)).catch(() => null) : null);
     let deUsuarioId = "";
     let ubicacionOrigen = m?.ubicacion ?? "";
     if (muestraId) {
@@ -310,14 +313,10 @@ export default function CustodiaPage() {
 
       <div className="toolbar" style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
         <label style={{ fontSize: 12.5, color: "var(--muted)" }}>Muestra:</label>
-        <select value={sel} onChange={(e) => setSel(e.target.value)} style={{ minWidth: 280 }}>
-          <option value="">— selecciona una muestra para ver su cadena —</option>
-          {muestras.map((m) => (
-            <option key={m.id} value={m.id}>
-              {m.codigo} {m.nombre ? `· ${m.nombre}` : ""}
-            </option>
-          ))}
-        </select>
+        <div style={{ minWidth: 320 }}>
+          <RefField recurso="muestras" inputId="cus-muestra" label="muestra" value={sel} onChange={setSel}
+            placeholder="Busque una muestra por código o nombre para ver su cadena…" />
+        </div>
         <div className="spacer" style={{ flex: 1 }}></div>
         <button className="btn primary sm" disabled={!muestras.length} onClick={() => (show ? setShow(false) : abrirNuevo())}>
           {show ? "Cerrar" : "＋ Registrar traspaso"}
@@ -331,14 +330,7 @@ export default function CustodiaPage() {
               <label>
                 Muestra <span className="req">*</span>
               </label>
-              <select required value={f.muestraId} onChange={(e) => onElegirMuestraForm(e.target.value)}>
-                <option value="">— selecciona —</option>
-                {muestras.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.codigo} {m.nombre ? `· ${m.nombre}` : ""}
-                  </option>
-                ))}
-              </select>
+              <RefField recurso="muestras" inputId="cus-form-muestra" label="muestra" requerido value={f.muestraId} onChange={onElegirMuestraForm} />
               {errs.muestraId && <small style={{ color: "var(--red)", fontSize: 11 }}>{errs.muestraId}</small>}
             </div>
             <div className="field">

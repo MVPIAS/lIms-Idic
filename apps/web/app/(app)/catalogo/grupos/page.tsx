@@ -17,7 +17,7 @@ export default function GruposPage() {
         { key: "activo", label: "Estado", render: activoBadge },
       ]}
       campos={[
-        { name: "granGrupoId", label: "Gran Grupo", tipo: "select", requerido: true, opcionesEndpoint: "cat/gran-grupos?limit=500" },
+        { name: "granGrupoId", label: "Gran Grupo", requerido: true, refRecurso: "cat/gran-grupos" },
         { name: "cgrupo", label: "Código", requerido: true },
         { name: "nombre", label: "Nombre", requerido: true },
         { name: "activo", label: "Activo", tipo: "checkbox" },

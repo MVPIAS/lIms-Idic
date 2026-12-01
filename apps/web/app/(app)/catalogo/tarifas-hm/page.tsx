@@ -24,7 +24,7 @@ export default function TarifasHmPage() {
       campos={[
         { name: "codigo", label: "Código (EQ###)" },
         { name: "descripcion", label: "Descripción (p. ej. HPLC)", span: 2 },
-        { name: "equipoId", label: "Equipo (opcional)", tipo: "select", opcionesEndpoint: "equipos?limit=500", span: 2 },
+        { name: "equipoId", label: "Equipo (opcional)", refRecurso: "equipos", span: 2 },
         { name: "valorHoraClp", label: "Valor hora (CLP)", tipo: "moneda", requerido: true },
         { name: "vigenteDesde", label: "Vigente desde", tipo: "date", requerido: true },
         { name: "vigenteHasta", label: "Vigente hasta", tipo: "date" },

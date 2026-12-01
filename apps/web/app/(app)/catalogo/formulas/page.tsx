@@ -8,7 +8,8 @@
  * motor y se VALIDA con el evaluador que YA existe en el servidor
  * (`apps/api/src/common/formula.ts`) vía `POST /api/analitos/validar-formula`.
  *
- * NO se sube ningún .xlsx: sólo se pega el TEXTO de la fórmula. NO se reimplementa
+ * Aquí se pega el TEXTO de la fórmula (la carga de una planilla .xlsx completa está
+ * en Calidad › Fórmulas desde Excel). NO se reimplementa
  * el motor en el navegador: el que vale es el del servidor (una sola fuente de
  * verdad, como en la pantalla de captura). Aquí sólo se hace la traducción
  * Excel→motor y se muestra el veredicto.
@@ -17,8 +18,10 @@
  * PATCH /api/cat/analitos/:id.
  */
 
-import { useEffect, useMemo, useRef, useState } from "react";
-import { api, type Paginado } from "@/lib/api";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
+import { api } from "@/lib/api";
+import RefField from "@/components/RefField";
 
 /* ---------------------------------------------------------------------------
  * FUNCIONES QUE SOPORTA EL MOTOR (espejo de formula.ts · FUNCIONES).
@@ -103,7 +106,9 @@ type Validacion = {
 const VARS_CAPTURA = ["PROMEDIO", "DE", "CV", "N", "REPLICAS", "RN1", "RN2", "RN3"];
 
 export default function FormulasPage() {
-  const [analitos, setAnalitos] = useState<Analito[]>([]);
+  const [analito, setAnalito] = useState<Analito | null>(null);
+  const [motivo, setMotivo] = useState("");
+  const [revision, setRevision] = useState<number | null>(null);
   const [analitoId, setAnalitoId] = useState("");
   const [hermanos, setHermanos] = useState<Analito[]>([]);
   const [formula, setFormula] = useState("");
@@ -114,25 +119,32 @@ export default function FormulasPage() {
   const [guardando, setGuardando] = useState(false);
   const [guardado, setGuardado] = useState(false);
   const [error, setError] = useState("");
+  /** fórmula que se acaba de guardar (para no borrar el aviso al refrescar la ficha). */
+  const guardada = useRef<string | null>(null);
   const areaRef = useRef<HTMLTextAreaElement>(null);
 
-  const analito = useMemo(() => analitos.find((a) => a.id === analitoId) ?? null, [analitos, analitoId]);
-
-  // Carga inicial del catálogo de analitos.
-  useEffect(() => {
-    (async () => {
-      try {
-        const r = await api.list<Analito>("cat/analitos", { limit: 500 });
-        setAnalitos((r as Paginado<Analito>).data ?? []);
-      } catch (e: any) {
-        setError(e.message ?? "No se pudieron cargar los analitos.");
-      }
-    })();
+  // Ficha del analito elegido (el buscador solo entrega su id).
+  const elegir = useCallback(async (id: string) => {
+    setAnalitoId(id);
+    setMotivo("");
+    if (!id) return setAnalito(null);
+    try {
+      setAnalito(await api.get<Analito>("cat/analitos", id));
+    } catch (e: any) {
+      setAnalito(null);
+      setError(e.message ?? "No se pudo cargar el analito.");
+    }
   }, []);
 
   // Al elegir analito: precarga su fórmula y trae los analitos hermanos del
   // mismo método (sirven como variables disponibles para la fórmula).
   useEffect(() => {
+    // Recién guardada: la ficha cambia, pero el aviso «Fórmula guardada» se queda.
+    if (analito && guardada.current !== null && (analito.formula ?? "") === guardada.current) {
+      guardada.current = null;
+      return;
+    }
+    guardada.current = null;
     setVal(null);
     setGuardado(false);
     setError("");
@@ -221,10 +233,16 @@ export default function FormulasPage() {
     setGuardando(true);
     setError("");
     try {
-      await api.update("cat/analitos", analito.id, { formula: normalizada });
+      const g = await api.update<{ revision?: number | null }>("cat/analitos", analito.id, {
+        formula: normalizada,
+        ...(motivo.trim() ? { motivoCambio: motivo.trim() } : {}),
+      });
+      setRevision(g?.revision ?? null);
       setGuardado(true);
-      // Refleja la fórmula guardada en la copia local del catálogo.
-      setAnalitos((prev) => prev.map((a) => (a.id === analito.id ? { ...a, formula: normalizada } : a)));
+      setMotivo("");
+      guardada.current = normalizada;
+      // Refleja la fórmula guardada en la ficha en pantalla.
+      setAnalito((a) => (a ? { ...a, formula: normalizada } : a));
     } catch (e: any) {
       const msg = Array.isArray(e.message) ? e.message.join(", ") : e.message;
       setError(msg ?? "No se pudo guardar la fórmula.");
@@ -242,7 +260,9 @@ export default function FormulasPage() {
         Defina la fórmula de cálculo de un analito <b>pegando</b> una fórmula estilo Excel
         (p. ej. <code style={{ fontFamily: "'JetBrains Mono', monospace" }}>=(MASA_FINAL - MASA_INICIAL) / VOLUMEN * 100</code>).
         Se traduce a la sintaxis del motor y se valida en el servidor con el mismo evaluador que aplica la captura
-        (sin <code>eval</code>, en sandbox). No se sube el archivo .xlsx: sólo se pega el texto de la fórmula.
+        (sin <code>eval</code>, en sandbox). Aquí se pega el texto de una fórmula; para cargar una planilla Excel
+        con varias fórmulas use <Link href="/calidad">Calidad › Fórmulas desde Excel</Link>. Cada cambio queda en el
+        historial de versiones del método.
       </p>
 
       {error && <div className="alert warn">{error}</div>}
@@ -250,15 +270,10 @@ export default function FormulasPage() {
       <div className="card">
         <h2>1 · Analito</h2>
         <div className="field">
-          <label>Analito del catálogo</label>
-          <select value={analitoId} onChange={(e) => setAnalitoId(e.target.value)}>
-            <option value="">— seleccionar —</option>
-            {analitos.map((a) => (
-              <option key={a.id} value={a.id}>
-                {a.codigo} · {a.nombre} {a.unidad ? `(${a.unidad})` : ""} {a.metodo?.nombre ? `— ${a.metodo.nombre}` : ""}
-              </option>
-            ))}
-          </select>
+          <label htmlFor="formula-analito">Analito del catálogo</label>
+          <RefField recurso="cat/analitos" inputId="formula-analito" label="analito" value={analitoId} onChange={elegir}
+            placeholder="Buscar por código o nombre del analito o de su método…"
+            etiqueta={(a: any) => `${a.codigo} · ${a.nombre}${a.unidad ? ` (${a.unidad})` : ""}${a.metodo ? ` — ${[a.metodo.codigo, a.metodo.nombre].filter(Boolean).join(" · ")}` : ""}`} />
           {analito && (
             <span style={{ fontSize: 11.5, color: "var(--muted)", marginTop: 4, display: "block" }}>
               {analito.formula?.trim()
@@ -344,6 +359,12 @@ export default function FormulasPage() {
               </label>
             </div>
 
+            <div className="field">
+              <label htmlFor="formula-motivo">Motivo del cambio * (queda en el historial de versiones del método)</label>
+              <input id="formula-motivo" value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)}
+                placeholder="p. ej. Factor de conversión de la edición vigente de la norma" />
+            </div>
+
             <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 4 }}>
               <button type="button" className="btn outline sm" disabled={cargando} onClick={validar}>
                 {cargando ? "Validando…" : "Validar"}
@@ -357,7 +378,7 @@ export default function FormulasPage() {
           {(val || guardado) && (
             <div className="card">
               <h2>3 · Resultado</h2>
-              {guardado && <div className="alert success">Fórmula guardada en el analito {analito.codigo}.</div>}
+              {guardado && <div className="alert success">Fórmula guardada en el analito {analito.codigo}.{revision != null ? ` Revisión ${revision} del método.` : ""}</div>}
               {val && val.ok && (
                 <div className="alert success">
                   Fórmula válida.

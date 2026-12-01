@@ -51,6 +51,10 @@ export interface DataTableProps {
   paginate?: boolean;
   loading?: boolean;
   vacio?: ReactNode;
+  /** los filtros por columna los aplica el contenedor (servidor): aquí no se filtra, solo se avisa. */
+  onFiltros?: (filtros: Record<string, string>) => void;
+  /** total en el servidor, cuando la lista es una página de una más larga. */
+  totalServidor?: number;
 }
 
 const rawValue = (col: DataColumn, row: any) =>
@@ -62,6 +66,7 @@ const asText = (v: unknown) =>
 export default function DataTable({
   columns, rows, rowKey, onRowClick, rowClassName, acciones, accionesLabel = "Acciones",
   headerSearch = true, searchKeys, pageSize = 20, paginate = true, loading = false, vacio,
+  onFiltros, totalServidor,
 }: DataTableProps) {
   const uid = useId();
   const [q, setQ] = useState("");
@@ -90,7 +95,7 @@ export default function DataTable({
       );
     }
     // filtros por columna
-    const activos = Object.entries(colFilters).filter(([, v]) => v.trim());
+    const activos = onFiltros ? [] : Object.entries(colFilters).filter(([, v]) => v.trim());
     if (activos.length) {
       out = out.filter((row) =>
         activos.every(([k, v]) => {
@@ -101,7 +106,7 @@ export default function DataTable({
       );
     }
     return out;
-  }, [rows, q, colFilters, keys, colByKey]);
+  }, [rows, q, colFilters, keys, colByKey, onFiltros]);
 
   // --- orden ---
   const ordenadas = useMemo(() => {
@@ -140,7 +145,9 @@ export default function DataTable({
   }
   function setFiltro(k: string, v: string) {
     setPage(1);
-    setColFilters((f) => ({ ...f, [k]: v }));
+    const nuevos = { ...colFilters, [k]: v };
+    setColFilters(nuevos);
+    onFiltros?.(nuevos);
   }
 
   const nCols = columns.length + (acciones ? 1 : 0);
@@ -190,7 +197,7 @@ export default function DataTable({
               {showFilters ? "Ocultar filtros" : "Filtros por columna"}
             </button>
           )}
-          <span className="subtitle" style={{ margin: 0, whiteSpace: "nowrap" }}>{total} registro(s)</span>
+          <span className="subtitle" style={{ margin: 0, whiteSpace: "nowrap" }}>{totalServidor != null && totalServidor > total ? `${total} de ${totalServidor.toLocaleString("es-CL")} registros` : `${total} registro(s)`}</span>
         </div>
       )}
 

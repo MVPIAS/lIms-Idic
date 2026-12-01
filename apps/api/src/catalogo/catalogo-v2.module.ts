@@ -1,3 +1,4 @@
+import { createHash } from "crypto";
 import { erroresFactorMetodo } from "../laboratorio/factor";
 import { erroresReglasResultado, leerReglasResultado } from "../laboratorio/reglas-resultado";
 import { hoyEnChile, isoFecha, soloFecha } from "../cotizacion/validez";
@@ -23,8 +24,9 @@ import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
-import { BaseCrudService, DEV_TENANT } from "../common/base-crud.service";
+import { BaseCrudService, contiene, DEV_TENANT } from "../common/base-crud.service";
 import { BaseCrudController } from "../common/base-crud.controller";
+import { separarVaciados } from "../common/vaciados";
 import { PermisoGuard } from "../auth/permiso.guard";
 import { RequierePermiso, RequierePermisoCrud } from "../auth/permisos.decorator";
 import { RecursoDeLaboratorio } from "../rbac/alcance-catalogo.guard";
@@ -56,6 +58,11 @@ import { marcarEnAlcance } from "./en-alcance";
  * Administración, que tienen el permiso con alcance global.
  * =============================================================================
  */
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+
+/** Los límites y rangos del catálogo se guardan como texto («0,5», «Ausencia»): un número también vale. */
+const textoLimite = z.union([z.string(), z.number()]).transform((v) => String(v)).pipe(z.string().max(120));
 
 /** Permisos comunes de todo el catálogo v2. */
 const PERMISOS_CATALOGO = {
@@ -207,6 +214,19 @@ export class CatElementoController extends BaseCrudController {
   protected createSchema = CatElementoCreate;
   protected updateSchema = CatElementoCreate.partial();
   constructor(protected svc: CatElementoService) { super(); }
+
+  /** Listado con búsqueda y filtro por subgrupo (selector de elemento de los paneles). */
+  @Get()
+  listar(
+    @Query("page") page = "1",
+    @Query("limit") limit = "20",
+    @Query("search") search?: string,
+    @Req() req?: any,
+    @Query("subgrupoId") subgrupoId?: string,
+  ) {
+    const where = UUID.test(subgrupoId ?? "") ? { subgrupoId } : {};
+    return this.svc.listar({ page: parseInt(page), limit: parseInt(limit), search, where }, req?.user?.tenantId);
+  }
 }
 
 /* ============================ EJE ANÁLISIS (4 niveles) ============================ */
@@ -356,8 +376,10 @@ export class CatMetodoController extends BaseCrudController {
     @Query("limit") limit = "20",
     @Query("search") search?: string,
     @Req() req?: any,
+    @Query("ensayoId") ensayoId?: string,
   ) {
-    const r: any = await super.listar(page, limit, search, req);
+    const where = UUID.test(ensayoId ?? "") ? { ensayoId } : {};
+    const r: any = await this.svc.listar({ page: parseInt(page), limit: parseInt(limit), search, where }, req?.user?.tenantId);
     const revs = await revisionesActuales(this.prisma as any, (r?.data ?? []).map((m: any) => m.id));
     // F061: cada fila dice si el usuario puede modificarla (la pantalla no ofrece Editar en los ajenos).
     const enAlcance = req?.user?.sub ? await this.idsEnAlcance(req, (r?.data ?? []).map((m: any) => m.id)).catch(() => null) : null;
@@ -390,10 +412,11 @@ export class CatMetodoController extends BaseCrudController {
    */
   @Patch(":id")
   async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
-    const datos = this.updateSchema.parse(body);
+    const { cuerpo, vaciados } = separarVaciados(this.updateSchema, (c) => this.svc.admiteNulo(c), body);
+    const datos = { ...(this.updateSchema.parse(cuerpo) as object), ...vaciados };
     const tenantId = req?.user?.tenantId;
     await this.svc.detalle(id, tenantId); // existencia + tenant (404)
-    const { tenantId: _t, ...rest } = (datos ?? {}) as Record<string, unknown>;
+    const { tenantId: _t, ...rest } = datos as Record<string, unknown>;
     const r = await conVersionMetodo(
       this.prisma as any,
       { tenantId, metodoId: id, usuarioId: req?.user?.sub, motivo: (body as any)?.motivoCambio, origen: "edicion" },
@@ -443,9 +466,9 @@ export class CatAnalitoService extends BaseCrudService {
   constructor(prisma: PrismaService) {
     super(prisma, {
       model: "catAnalito",
-      search: ["codigo", "nombre", "unidad"],
+      search: ["codigo", "nombre", "unidad", "metodo.codigo", "metodo.nombre"],
       include: { metodo: true },
-      orderBy: { codigo: "asc" },
+      orderBy: [{ codigo: "asc" }, { id: "asc" }],
       tenant: true,
       softDelete: true,
     });
@@ -457,9 +480,9 @@ const CatAnalitoCreate = z.object({
   nombre: z.string().min(1).max(240),
   unidad: z.string().max(60).optional(),
   formula: z.string().optional(),
-  rangoMin: z.string().max(120).optional(),
-  rangoNominal: z.string().max(120).optional(),
-  rangoMax: z.string().max(120).optional(),
+  rangoMin: textoLimite.optional(),
+  rangoNominal: textoLimite.optional(),
+  rangoMax: textoLimite.optional(),
   activo: z.boolean().default(true),
 });
 @ApiTags("cat-analitos") @ApiBearerAuth() @UseGuards(AuthGuard("jwt"), PermisoGuard) @Controller("cat/analitos")
@@ -468,7 +491,22 @@ const CatAnalitoCreate = z.object({
 export class CatAnalitoController extends BaseCrudController {
   protected createSchema = CatAnalitoCreate;
   protected updateSchema = CatAnalitoCreate.partial();
-  constructor(protected svc: CatAnalitoService) { super(); }
+  constructor(protected svc: CatAnalitoService, private readonly prisma: PrismaService) { super(); }
+
+  /** Editar un analito: si cambia su fórmula, el método deja una revisión con el motivo (contrato §4.3.3). */
+  @Patch(":id")
+  async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    const { cuerpo, vaciados } = separarVaciados(this.updateSchema, (c) => this.svc.admiteNulo(c), body);
+    const { tenantId: _t, ...datos } = { ...(this.updateSchema.parse(cuerpo) as Record<string, unknown>), ...vaciados } as Record<string, unknown>;
+    const tenantId = req?.user?.tenantId;
+    const actual: any = await this.svc.detalle(id, tenantId);
+    const r = await conVersionMetodo(
+      this.prisma as any,
+      { tenantId, metodoId: actual.metodoId, usuarioId: req?.user?.sub, motivo: (body as any)?.motivoCambio, origen: "formula" },
+      (tx) => tx.catAnalito.update({ where: { id }, data: datos }),
+    );
+    return { ...(r.valor as any), revision: r.revision };
+  }
 }
 
 /* --------- Nivel 4 · Especificación --------- */
@@ -477,26 +515,47 @@ export class CatEspecificacionService extends BaseCrudService {
   constructor(prisma: PrismaService) {
     super(prisma, {
       model: "catEspecificacion",
-      search: ["ambito", "requisitos", "texto"],
-      include: { analito: true },
-      orderBy: { ambito: "asc" },
+      // La especificación se busca por su analito y su método, no solo por el texto propio.
+      search: ["analito.codigo", "analito.nombre", "analito.metodo.codigo", "analito.metodo.nombre", "ambito", "requisitos", "texto"],
+      include: { analito: { include: { metodo: { select: { id: true, codigo: true, nombre: true } } } } },
+      orderBy: [{ ambito: "asc" }, { id: "asc" }],
       tenant: true,
       softDelete: true,
     });
   }
+
+  /** Alta: sin clave de contenido (la pantalla no la conoce) se calcula de lo que se guarda. */
+  override async crear(data: any, tenantId?: string) {
+    const dedupeKey = data?.dedupeKey ?? claveEspecificacion(data ?? {});
+    const repetida = await this.d.findFirst({
+      where: { analitoId: data?.analitoId, dedupeKey, ...this.tenantWhere(tenantId) },
+      select: { id: true, deletedAt: true },
+    });
+    if (repetida && !repetida.deletedAt) throw new BadRequestException("Ese analito ya tiene una especificación igual (mismo ámbito, límites y textos).");
+    // La misma especificación se había eliminado: se recupera en vez de chocar con su clave única.
+    if (repetida) return this.d.update({ where: { id: repetida.id }, data: { deletedAt: null, activo: data?.activo ?? true } });
+    return super.crear({ ...data, dedupeKey }, tenantId);
+  }
+}
+/** Clave de contenido de una especificación (md5): mismo analito + mismo contenido = la misma. */
+export function claveEspecificacion(d: Record<string, unknown>): string {
+  const partes = ["ambito", "limiteInf", "nominal", "limiteSup", "requisitos", "texto", "unidad", "evaluacion"].map((k) => String(d[k] ?? "").trim());
+  return createHash("md5").update(partes.join("|")).digest("hex");
 }
 const CatEspecificacionCreate = z.object({
   analitoId: z.string().uuid(),
   ambito: z.string().min(1).max(16).default("estandar"),
-  limiteInf: z.string().max(120).optional(),
-  nominal: z.string().max(120).optional(),
-  limiteSup: z.string().max(120).optional(),
+  limiteInf: textoLimite.optional(),
+  nominal: textoLimite.optional(),
+  limiteSup: textoLimite.optional(),
   requisitos: z.string().optional(),
   texto: z.string().optional(),
   unidad: z.string().max(60).optional(),
   /** con_condicion | sin_condicion | solo_resultado (laboratorio/especificacion.ts). */
   evaluacion: z.enum(["con_condicion", "sin_condicion", "solo_resultado"]).nullable().optional(),
-  dedupeKey: z.string().min(1).max(40),
+  // Identifica el contenido (no repetir la misma especificación); si no viene, la calcula la API.
+  dedupeKey: z.string().min(1).max(40).optional(),
+  activo: z.boolean().optional(),
 });
 @ApiTags("cat-especificaciones") @ApiBearerAuth() @UseGuards(AuthGuard("jwt"), PermisoGuard) @Controller("cat/especificaciones")
 @RequierePermisoCrud(PERMISOS_CATALOGO)
@@ -508,14 +567,33 @@ export class CatEspecificacionController extends BaseCrudController {
 }
 
 /* ============================ BISAGRA · Panel ============================ */
+const BUSQUEDA_PANEL = ["elemento.codigo", "elemento.nombre", "metodo.codigo", "metodo.nombre", "ensayo.codigo", "ensayo.nombre", "inspecTipo"];
+
+/** Filtros por columna de «Paneles de ensayo»: cada columna busca por su código o su nombre. */
+export function filtrosPanel(q: Record<string, string | undefined>): any {
+  const AND: any[] = [];
+  for (const rel of ["elemento", "metodo", "ensayo"]) {
+    const t = q[rel]?.trim();
+    if (t) AND.push({ OR: [contiene(`${rel}.codigo`, t), contiene(`${rel}.nombre`, t)] });
+  }
+  const tipo = q.inspecTipo?.trim();
+  if (tipo) AND.push(contiene("inspecTipo", tipo));
+  const orden = q.orden?.trim();
+  if (orden && /^\d{1,9}$/.test(orden)) AND.push({ orden: Number(orden) });
+  const activo = q.activo?.trim().toLowerCase();
+  if (activo) AND.push({ activo: !"inactivo".startsWith(activo) });
+  return AND.length ? { AND } : {};
+}
+
 @Injectable()
 export class CatPanelService extends BaseCrudService {
   constructor(prisma: PrismaService) {
     super(prisma, {
       model: "catPanel",
-      search: ["inspecTipo"],
+      search: BUSQUEDA_PANEL,
       include: { elemento: true, metodo: true, ensayo: true },
-      orderBy: { orden: "asc" },
+      // El id desempata: sin él, con miles de filas del mismo orden, las páginas se repetían.
+      orderBy: [{ orden: "asc" }, { id: "asc" }],
       tenant: true,
       softDelete: true,
     });
@@ -536,6 +614,18 @@ export class CatPanelController extends BaseCrudController {
   protected createSchema = CatPanelCreate;
   protected updateSchema = CatPanelCreate.partial();
   constructor(protected svc: CatPanelService) { super(); }
+
+  /** Listado con búsqueda y filtros por columna en el servidor (el panel tiene decenas de miles de filas). */
+  @Get()
+  listar(
+    @Query("page") page = "1",
+    @Query("limit") limit = "20",
+    @Query("search") search?: string,
+    @Req() req?: any,
+    @Query() q: Record<string, string> = {},
+  ) {
+    return this.svc.listar({ page: parseInt(page), limit: parseInt(limit), search, where: filtrosPanel(q) }, req?.user?.tenantId);
+  }
 }
 
 /* =============================================================================

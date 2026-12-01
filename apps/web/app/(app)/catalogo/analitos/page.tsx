@@ -11,22 +11,27 @@ export default function AnalitosPage() {
       columnas={[
         { key: "codigo", label: "Código", render: codigoCell },
         { key: "nombre", label: "Nombre", editable: true },
-        { key: "metodo", label: "Método", render: (_v, row) => row.metodo?.nombre ?? "—" },
+        { key: "metodo", label: "Método", render: (_v, row) => [row.metodo?.codigo, row.metodo?.nombre].filter(Boolean).join(" · ") || "—" },
         { key: "unidad", label: "Unidad" },
         { key: "rangoNominal", label: "Nominal", num: true },
         { key: "activo", label: "Estado", render: activoBadge },
       ]}
       campos={[
-        { name: "metodoId", label: "Método", tipo: "select", requerido: true, opcionesEndpoint: "cat/metodos?limit=500" },
+        { name: "metodoId", label: "Método", requerido: true, refRecurso: "cat/metodos", span: 2 },
         { name: "codigo", label: "Código", requerido: true },
         { name: "nombre", label: "Nombre", requerido: true },
         { name: "unidad", label: "Unidad" },
         { name: "formula", label: "Fórmula" },
-        { name: "rangoMin", label: "Rango mín.", tipo: "number" },
-        { name: "rangoNominal", label: "Rango nominal", tipo: "number" },
-        { name: "rangoMax", label: "Rango máx.", tipo: "number" },
+        { name: "rangoMin", label: "Rango mín." },
+        { name: "rangoNominal", label: "Rango nominal" },
+        { name: "rangoMax", label: "Rango máx." },
         { name: "activo", label: "Activo", tipo: "checkbox" },
       ]}
+      motivoEdicion={{
+        campo: "motivoCambio",
+        etiqueta: "Motivo del cambio (obligatorio si cambia la fórmula: queda en el historial de versiones del método)",
+        placeholder: "p. ej. Factor de conversión de la edición vigente de la norma",
+      }}
     />
   );
 }

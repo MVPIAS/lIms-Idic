@@ -10,6 +10,7 @@
  * «No conformidades».
  */
 import { useCallback, useEffect, useState } from "react";
+import RefField from "@/components/RefField";
 import Link from "next/link";
 import { PageHeader, EmptyState, SkeletonRows } from "@/components/ui/PageHeader";
 import RequierePermiso from "@/components/RequierePermiso";
@@ -102,15 +103,10 @@ function Reclamos() {
 }
 
 function Nuevo({ roles, onCerrar, onHecho }: { roles: Rol[]; onCerrar: () => void; onHecho: (r: Reclamo) => void }) {
-  const [clientes, setClientes] = useState<{ id: string; razonSocial: string }[]>([]);
   const [ots, setOts] = useState<{ id: string; codigo: string }[]>([]);
   const [f, setF] = useState({ fecha: hoyISO(), clienteId: "", otId: "", motivo: "", responsableRol: "", criticidad: "media" });
   const [error, setError] = useState("");
   const [ocupado, setOcupado] = useState(false);
-  useEffect(() => {
-    // Buscador acotado (id, razón social, RUT): Calidad registra reclamos sin cliente.ver.
-    llamar<any>("GET", "/clientes-buscador?limit=200").then((r) => setClientes(r.data ?? [])).catch(() => setClientes([]));
-  }, []);
   useEffect(() => {
     if (!f.clienteId) { setOts([]); return; }
     llamar<any>("GET", `/ot?clienteId=${f.clienteId}&limit=200`).then((r) => setOts((Array.isArray(r) ? r : r.data ?? []).filter((o: any) => o.clienteId === f.clienteId || o.cliente?.id === f.clienteId))).catch(() => setOts([]));
@@ -144,10 +140,9 @@ function Nuevo({ roles, onCerrar, onHecho }: { roles: Rol[]; onCerrar: () => voi
         </div>
         <div className="field">
           <label htmlFor="rc-cli">Cliente <span className="req">*</span></label>
-          <select id="rc-cli" value={f.clienteId} onChange={(e) => setF({ ...f, clienteId: e.target.value, otId: "" })}>
-            <option value="">— elija —</option>
-            {clientes.map((c) => <option key={c.id} value={c.id}>{c.razonSocial}</option>)}
-          </select>
+          {/* Buscador acotado (id, razón social, RUT): Calidad registra reclamos sin cliente.ver. */}
+          <RefField recurso="clientes-buscador" inputId="rc-cli" label="cliente" requerido value={f.clienteId}
+            etiqueta={(c) => [c.rut, c.razonSocial].filter(Boolean).join(" · ")} onChange={(v) => setF({ ...f, clienteId: v, otId: "" })} />
         </div>
         <div className="field">
           <label htmlFor="rc-ot">OT</label>

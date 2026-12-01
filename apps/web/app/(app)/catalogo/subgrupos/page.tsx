@@ -15,7 +15,7 @@ export default function SubgruposPage() {
         { key: "activo", label: "Estado", render: activoBadge },
       ]}
       campos={[
-        { name: "grupoId", label: "Grupo", tipo: "select", requerido: true, opcionesEndpoint: "cat/grupos?limit=500" },
+        { name: "grupoId", label: "Grupo", requerido: true, refRecurso: "cat/grupos" },
         { name: "cntlroom", label: "Código", requerido: true },
         { name: "nombre", label: "Nombre", requerido: true },
         { name: "activo", label: "Activo", tipo: "checkbox" },
