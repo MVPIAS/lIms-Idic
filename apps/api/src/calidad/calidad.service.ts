@@ -14,9 +14,9 @@ import { TablaError, leerTabla, leerXlsx } from "../common/tabla-archivo";
 import { validarFormula } from "../common/formula";
 import { hoyCl } from "../ot/plazos";
 import { emitirEvento } from "../common/eventos";
+import { conVersionMetodo } from "../catalogo/metodo-version";
 import { filasDePlanilla } from "./formula-excel";
 import { leerConfigResultados } from "./reanalisis";
-import { conVersionMetodo } from "../catalogo/metodo-version";
 import { codigoAlicuota, erroresAcreditacion, erroresMovimientoAlicuota, planMovimientoAlicuota, type MovimientoAlicuota } from "./reglas-calidad";
 
 const tenantDe = (req: any): string => req?.user?.tenantId;
@@ -559,6 +559,8 @@ export class CalidadService {
     const motivo = motivoValido(body?.motivo);
     let aplicadas = 0;
     const errores: { analitoId: string; error: string }[] = [];
+    /** Cambios válidos por método: un método = una revisión con todas sus fórmulas. */
+    const porMetodo = new Map<string, { id: string; anterior: string | null; nueva: string }[]>();
     for (const f of filas.slice(0, 500)) {
       const v = validarFormula(String(f?.formula ?? ""));
       if (!v.ok) {
@@ -582,11 +584,30 @@ export class CalidadService {
         continue;
       }
       const nueva = String(f.formula).trim();
-      await this.prisma.$executeRawUnsafe(`UPDATE cat_analito SET formula = $2 WHERE id = $1::uuid`, a.id, nueva);
-      await this.auditar(req, "formula_importada", "cat_analito", a.id, { anterior: a.formula ?? null, nueva, motivo });
-      aplicadas++;
+      porMetodo.set(a.metodo_id, [...(porMetodo.get(a.metodo_id) ?? []), { id: a.id, anterior: a.formula ?? null, nueva }]);
     }
-    return { aplicadas, errores };
+    // Contrato §4.3.3: la importación es un cambio del método y deja su revisión con el motivo.
+    const revisiones: { metodoId: string; revision: number }[] = [];
+    for (const [metodoId, cambios] of porMetodo) {
+      try {
+        const r = await conVersionMetodo(
+          this.prisma as any,
+          { tenantId: tenantDe(req), metodoId, usuarioId: usuarioDe(req), motivo, origen: "formula_excel" },
+          async (tx) => {
+            for (const c of cambios) await tx.$executeRawUnsafe(`UPDATE cat_analito SET formula = $2 WHERE id = $1::uuid`, c.id, c.nueva);
+          },
+        );
+        if (r.revision != null) revisiones.push({ metodoId, revision: r.revision });
+      } catch (e: any) {
+        for (const c of cambios) errores.push({ analitoId: c.id, error: e.message });
+        continue;
+      }
+      for (const c of cambios) {
+        await this.auditar(req, "formula_importada", "cat_analito", c.id, { anterior: c.anterior, nueva: c.nueva, motivo });
+        aplicadas++;
+      }
+    }
+    return { aplicadas, errores, revisiones };
   }
 
   private async auditar(req: any, accion: string, entidad: string, id: string, detalle: unknown) {

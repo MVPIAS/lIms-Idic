@@ -48,6 +48,8 @@ export const CAMPOS_VERSION: { campo: string; etiqueta: string }[] = [
   { campo: "margenAdvertenciaPct", etiqueta: "Margen de advertencia (%)" },
   { campo: "activo", etiqueta: "Activo" },
 ];
+/** Fórmulas de los analitos del método (foto: {código del analito: fórmula}): cada una es un cambio propio. */
+export const CAMPO_FORMULAS = "formulas";
 
 export interface CambioMetodo {
   campo: string;
@@ -88,6 +90,14 @@ export function diferenciasMetodo(antes: Record<string, unknown> | null | undefi
     const va = valorLegible(a[campo]);
     const vd = valorLegible(d[campo]);
     if (va !== vd) out.push({ campo, etiqueta, antes: va, despues: vd });
+  }
+  // Las fórmulas se comparan analito por analito, tal como están escritas.
+  const fa = (a[CAMPO_FORMULAS] ?? {}) as Record<string, unknown>;
+  const fd = (d[CAMPO_FORMULAS] ?? {}) as Record<string, unknown>;
+  for (const codigo of [...new Set([...Object.keys(fa), ...Object.keys(fd)])].sort()) {
+    const va = String(fa[codigo] ?? "").trim() || null;
+    const vd = String(fd[codigo] ?? "").trim() || null;
+    if (va !== vd) out.push({ campo: `${CAMPO_FORMULAS}.${codigo}`, etiqueta: `Fórmula de ${codigo}`, antes: va, despues: vd });
   }
   return out;
 }
@@ -137,7 +147,7 @@ export interface OpcionesVersion {
   metodoId: string;
   usuarioId: string | null | undefined;
   motivo: string | null | undefined;
-  /** edicion | qc | margen (el alta usa insertarVersionMetodo) */
+  /** edicion | qc | margen | formula | formula_excel (el alta usa insertarVersionMetodo) */
   origen: string;
   /** false: se registra la revisión aunque falte el motivo (pantallas que aún no lo piden). */
   exigirMotivo?: boolean;

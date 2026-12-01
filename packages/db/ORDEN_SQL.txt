@@ -181,4 +181,5 @@ align_q5_quimicos.sql
 align_q5_lrb.sql
 align_q5_bpch.sql
 align_fallos_v5.sql
+align_cierre_contrato_a.sql
 align_cierre_permisos.sql

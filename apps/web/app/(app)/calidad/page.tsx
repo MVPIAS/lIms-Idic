@@ -702,7 +702,7 @@ function Formulas() {
     setOcupado(true);
     try {
       const r = await llamar<any>("POST", "/calidad/formulas/aplicar", { motivo: motivo.trim(), filas: listos.map((f: any) => ({ analitoId: f.analitoId, formula: f.formula })) });
-      toast.ok(`${r.aplicadas} fórmula(s) guardada(s) en el catálogo${r.errores.length ? `; ${r.errores.length} con error` : ""}.`);
+      toast.ok(`${r.aplicadas} fórmula(s) guardada(s) en el catálogo${r.errores.length ? `; ${r.errores.length} con error` : ""}.${r.revisiones?.length ? ` Revisión nueva en el historial de ${r.revisiones.length} método(s).` : ""}`);
       setVista(null);
       setArchivo(null);
       setMotivo("");

@@ -35,6 +35,23 @@ describe("versiones del método · qué cambió", () => {
   });
 });
 
+describe("versiones del método · fórmulas de sus analitos", () => {
+  it("cada fórmula nueva, cambiada o quitada es un cambio propio", () => {
+    const c = diferenciasMetodo(
+      { ...FOTO, formulas: { PROT: "(C2*C3)/C1", HUM: "C1-C2", IGUAL: "C1" } },
+      { ...FOTO, formulas: { PROT: "(C2*C3*1.4)/C1", IGUAL: "C1", CEN: "C3/C1" } },
+    );
+    expect(c).toEqual([
+      { campo: "formulas.CEN", etiqueta: "Fórmula de CEN", antes: null, despues: "C3/C1" },
+      { campo: "formulas.HUM", etiqueta: "Fórmula de HUM", antes: "C1-C2", despues: null },
+      { campo: "formulas.PROT", etiqueta: "Fórmula de PROT", antes: "(C2*C3)/C1", despues: "(C2*C3*1.4)/C1" },
+    ]);
+  });
+  it("sin fórmulas en ninguna foto no hay diferencias", () => {
+    expect(diferenciasMetodo(FOTO, { ...FOTO, formulas: {} })).toEqual([]);
+  });
+});
+
 describe("versiones del método · motivo del cambio", () => {
   const cambios = diferenciasMetodo(FOTO, { ...FOTO, nombre: "Otro" });
   it("parámetro: obligatorio por defecto", () => {
