@@ -5,6 +5,8 @@ import CrudTable, { activoBadge, codigoCell } from "../_components/CrudTable";
 import Modal from "@/components/documentos/Modal";
 import { llamar } from "@/lib/laboratorio";
 import { fechaHora } from "@/lib/format";
+import { usePermisos } from "@/lib/permisos";
+import { toast } from "@/components/ui/feedback";
 
 export default function MetodosCatPage() {
   // Método cuyo «Historial de versiones» está abierto (contrato §4.3.3).
@@ -65,7 +67,7 @@ export default function MetodosCatPage() {
           </button>{" "}
           {/* Solo en los métodos de su laboratorio (o todos, con alcance global): F061. */}
           {row.enAlcance !== false && (
-            <button type="button" className="btn outline sm" title="Decimales del resultado (redondeo) y condiciones ambientales en la captura"
+            <button type="button" className="btn outline sm" title="Decimales del resultado (redondeo), condiciones ambientales y reglas de repetibilidad en la captura"
               onClick={() => setReglas({ id: String(row.id), codigo: String(row.codigo ?? "") })}>
               Resultado y condiciones
             </button>
@@ -88,6 +90,7 @@ const ORIGEN: Record<string, string> = {
   edicion: "Tablas maestras › Métodos",
   qc: "Control de calidad › Tipos y criterios",
   margen: "Calidad › Margen de advertencia",
+  resultado: "Métodos › Resultado y condiciones",
   formula: "Tablas maestras › Analitos y Fórmulas de cálculo",
   formula_excel: "Calidad › Fórmulas desde Excel",
 };
@@ -150,30 +153,54 @@ function HistorialVersiones({ metodo, onCerrar }: { metodo: { id: string; codigo
 
 /**
  * Reglas del resultado del método (R7, R8): cuántos decimales tiene el resultado final
- * (p. ej. el brillo en enteros) y si las condiciones ambientales se piden al capturar.
+ * (p. ej. el brillo en enteros), si las condiciones ambientales se piden al capturar y las
+ * reglas de repetibilidad (§4.2.6): diferencia entre duplicados o entre dos lecturas.
  */
+type ReglaForm = { tipo: "duplicados" | "diferencia_campos"; modo: "absoluto" | "relativo"; campoA: string; campoB: string; max: string; unidad: string; texto: string; fuente: string; porConfirmar: boolean };
+const REGLA_VACIA: ReglaForm = { tipo: "duplicados", modo: "absoluto", campoA: "C1", campoB: "C2", max: "", unidad: "", texto: "", fuente: "", porConfirmar: false };
+
 function ReglasResultado({ metodo, onCerrar }: { metodo: { id: string; codigo: string }; onCerrar: () => void }) {
   const [dec, setDec] = useState<string>("");
   const [cond, setCond] = useState<string>("opcional");
+  const [reglas, setReglas] = useState<ReglaForm[]>([]);
+  const [motivo, setMotivo] = useState("");
+  const { puede } = usePermisos();
   const [cargado, setCargado] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [error, setError] = useState("");
+  const cambiarRegla = (i: number, c: Partial<ReglaForm>) => setReglas((rs) => rs.map((r, j) => (j === i ? { ...r, ...c } : r)));
   useEffect(() => {
-    llamar<{ data: { decimales: number | null; condiciones: string } }>("GET", `/cat/metodos/${metodo.id}/reglas-resultado`)
-      .then((r) => { setDec(r.data.decimales == null ? "" : String(r.data.decimales)); setCond(r.data.condiciones); setCargado(true); })
+    llamar<{ data: { decimales: number | null; condiciones: string; reglas?: any[] } }>("GET", `/cat/metodos/${metodo.id}/reglas-resultado`)
+      .then((r) => { setDec(r.data.decimales == null ? "" : String(r.data.decimales)); setCond(r.data.condiciones);
+        setReglas((r.data.reglas ?? []).map((x) => ({ ...REGLA_VACIA, ...x, unidad: x.unidad ?? "", texto: x.texto ?? "", fuente: x.fuente ?? "", max: String(x.max).replace(".", ",") })));
+        setCargado(true);
+      })
       .catch((e) => setError(e.message));
   }, [metodo.id]);
   async function guardar() {
-    setOcupado(true); setError("");
+    setError("");
+    const maximos = reglas.map((r) => (r.max.trim() === "" ? NaN : Number(r.max.replace(",", "."))));
+    const mala = maximos.findIndex((n) => !Number.isFinite(n) || n < 0);
+    if (mala >= 0) return setError(`Regla ${mala + 1}: indique la diferencia máxima (número, 0 o más).`);
+    setOcupado(true);
     try {
-      await llamar("PUT", `/cat/metodos/${metodo.id}/reglas-resultado`, { decimales: dec === "" ? null : Number(dec), condiciones: cond });
+      await llamar("PUT", `/cat/metodos/${metodo.id}/reglas-resultado`, {
+        decimales: dec === "" ? null : Number(dec),
+        condiciones: cond,
+        reglas: reglas.map((r, i) => {
+          const comun = { max: maximos[i], unidad: r.unidad.trim() || null, texto: r.texto.trim() || null, fuente: r.fuente.trim() || null, porConfirmar: r.porConfirmar };
+          return r.tipo === "duplicados" ? { tipo: r.tipo, modo: r.modo, ...comun } : { tipo: r.tipo, campoA: r.campoA.trim(), campoB: r.campoB.trim(), ...comun };
+        }),
+        ...(motivo.trim() ? { motivoCambio: motivo.trim() } : {}),
+      });
+      toast.ok("Cambios guardados.");
       onCerrar();
     } catch (e: any) { setError(e.message); }
     finally { setOcupado(false); }
   }
   return (
-    <Modal titulo={`Resultado y condiciones · ${metodo.codigo}`} onCerrar={onCerrar} ancho={560}
-      acciones={<><button className="btn outline sm" onClick={onCerrar}>Cancelar</button><button className="btn primary sm" disabled={!cargado || ocupado} onClick={guardar}>Guardar</button></>}>
+    <Modal titulo={`Resultado y condiciones · ${metodo.codigo}`} onCerrar={onCerrar} ancho={720}
+      acciones={<><button className="btn outline sm" onClick={onCerrar}>Cancelar</button><button className="btn primary sm" disabled={!cargado || ocupado || !puede("catalogo.gestionar")} onClick={guardar}>Guardar</button></>}>
       {error && <div className="alert warn" role="alert">{error}</div>}
       <div className="field">
         <label htmlFor="rr-dec">Decimales del resultado final</label>
@@ -191,6 +218,46 @@ function ReglasResultado({ metodo, onCerrar }: { metodo: { id: string; codigo: s
           <option value="opcional">Opcionales</option>
           <option value="obligatoria">Obligatorias</option>
         </select>
+      </div>
+      <fieldset style={{ border: "1px solid var(--line)", borderRadius: 6, padding: "8px 10px", margin: "10px 0" }}>
+        <legend style={{ fontSize: 12.5, fontWeight: 600 }}>Reglas de repetibilidad</legend>
+        {reglas.length === 0 && <p style={{ margin: "0 0 6px", fontSize: 12.5, color: "var(--muted)" }}>Sin reglas: las réplicas solo se promedian.</p>}
+        {reglas.map((r, i) => (
+          <div key={i} style={{ borderBottom: "1px solid var(--line)", paddingBottom: 8, marginBottom: 8 }}>
+            <div className="form-grid">
+              <div className="field">
+                <label htmlFor={`rg-tipo-${i}`}>Qué se compara</label>
+                <select id={`rg-tipo-${i}`} value={r.tipo === "duplicados" ? `dup-${r.modo}` : "campos"}
+                  onChange={(e) => cambiarRegla(i, e.target.value === "campos" ? { tipo: "diferencia_campos" } : { tipo: "duplicados", modo: e.target.value === "dup-relativo" ? "relativo" : "absoluto" })}>
+                  <option value="dup-absoluto">Duplicados · diferencia absoluta</option>
+                  <option value="dup-relativo">Duplicados · diferencia en % del promedio</option>
+                  <option value="campos">Dos lecturas del ensayo</option>
+                </select>
+              </div>
+              {r.tipo === "diferencia_campos" && (
+                <>
+                  <div className="field"><label htmlFor={`rg-a-${i}`}>Lectura</label><input id={`rg-a-${i}`} value={r.campoA} maxLength={3} onChange={(e) => cambiarRegla(i, { campoA: e.target.value.toUpperCase() })} /></div>
+                  <div className="field"><label htmlFor={`rg-b-${i}`}>contra</label><input id={`rg-b-${i}`} value={r.campoB} maxLength={3} onChange={(e) => cambiarRegla(i, { campoB: e.target.value.toUpperCase() })} /></div>
+                </>
+              )}
+              <div className="field"><label htmlFor={`rg-m-${i}`}>Diferencia máxima *</label><input id={`rg-m-${i}`} inputMode="decimal" value={r.max} onChange={(e) => cambiarRegla(i, { max: e.target.value })} placeholder="p. ej. 0,38" /></div>
+              <div className="field"><label htmlFor={`rg-u-${i}`}>Unidad</label><input id={`rg-u-${i}`} value={r.unidad} maxLength={20} onChange={(e) => cambiarRegla(i, { unidad: e.target.value })} /></div>
+              <div className="field"><label htmlFor={`rg-f-${i}`}>Documento de origen</label><input id={`rg-f-${i}`} value={r.fuente} maxLength={120} onChange={(e) => cambiarRegla(i, { fuente: e.target.value })} /></div>
+              <div className="field span-2"><label htmlFor={`rg-t-${i}`}>Texto que ve el analista (opcional)</label><input id={`rg-t-${i}`} value={r.texto} maxLength={200} onChange={(e) => cambiarRegla(i, { texto: e.target.value })} /></div>
+            </div>
+            <div style={{ display: "flex", gap: 12, alignItems: "center", marginTop: 4 }}>
+              <label style={{ display: "inline-flex", gap: 6, alignItems: "center", fontSize: 12.5 }}>
+                <input type="checkbox" style={{ width: "auto" }} checked={r.porConfirmar} onChange={(e) => cambiarRegla(i, { porConfirmar: e.target.checked })} />Por confirmar
+              </label>
+              <button type="button" className="btn ghost-danger sm" onClick={() => setReglas((rs) => rs.filter((_, j) => j !== i))}>Quitar regla</button>
+            </div>
+          </div>
+        ))}
+        <button type="button" className="btn outline sm" disabled={!cargado} onClick={() => setReglas((rs) => [...rs, { ...REGLA_VACIA }])}>＋ Agregar regla</button>
+      </fieldset>
+      <div className="field">
+        <label htmlFor="rr-motivo">Motivo del cambio * (queda en el historial de versiones del método)</label>
+        <input id="rr-motivo" value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)} placeholder="p. ej. Repetibilidad de la edición vigente de la norma" />
       </div>
     </Modal>
   );

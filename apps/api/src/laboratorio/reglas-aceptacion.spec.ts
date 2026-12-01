@@ -8,7 +8,7 @@
 import * as fs from "fs";
 import * as path from "path";
 import { calcularCaptura } from "./captura-estandar";
-import { evaluarReglas, leerReglas, modoReglas, textoRegla } from "./reglas-aceptacion";
+import { evaluarReglas, leerReglas, modoReglas, textoRegla, erroresReglas } from "./reglas-aceptacion";
 import { traducirFormula } from "./formula-legado";
 
 const SQL = fs.readFileSync(path.resolve(__dirname, "../../../../packages/db/align_ali_d4_metodos_lqa.sql"), "utf8");
@@ -138,5 +138,22 @@ describe("ALI-D4 · reglas de aceptación", () => {
     expect(modoReglas("IMPEDIR ")).toBe("impedir");
     expect(modoReglas(null)).toBe("avisar");
     expect(modoReglas("otra cosa")).toBe("avisar");
+  });
+});
+
+describe("reglas editadas en pantalla", () => {
+  it("válidas: sin errores", () => {
+    expect(erroresReglas([{ tipo: "duplicados", max: 0.5, modo: "absoluto" }, { tipo: "diferencia_campos", campoA: "C4", campoB: "C3", max: 0.001 }])).toEqual([]);
+  });
+  it("máximo inválido, misma lectura y reglas repetidas", () => {
+    const e = erroresReglas([
+      { tipo: "duplicados", max: -1, modo: "relativo" },
+      { tipo: "duplicados", max: 1, modo: "absoluto" },
+      { tipo: "diferencia_campos", campoA: "C1", campoB: "C1", max: 1 },
+      { tipo: "diferencia_campos", campoA: "C2", campoB: "C3", max: 1 },
+      { tipo: "diferencia_campos", campoA: "C3", campoB: "C2", max: 1 },
+    ]);
+    expect(e).toHaveLength(4);
+    expect(e[0]).toContain("Regla 1");
   });
 });

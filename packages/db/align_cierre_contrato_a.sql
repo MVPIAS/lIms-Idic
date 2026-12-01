@@ -9,7 +9,8 @@ CREATE INDEX IF NOT EXISTS idx_cat_panel_orden ON cat_panel(tenant_id, orden, id
 CREATE INDEX IF NOT EXISTS idx_cat_panel_ensayo ON cat_panel(ensayo_id) WHERE deleted_at IS NULL;
 
 -- §4.3.3 · la foto del método incluye las fórmulas de sus analitos
--- ({código: fórmula}): cambiarlas (a mano o desde Excel) crea revisión.
+-- ({código: fórmula}), el redondeo, las condiciones ambientales y las reglas de
+-- repetibilidad: cambiarlas (en pantalla o desde Excel) crea revisión.
 CREATE OR REPLACE FUNCTION fn_cat_metodo_foto(p_id UUID) RETURNS JSONB
 LANGUAGE sql STABLE AS $$
   SELECT jsonb_build_object(
@@ -29,6 +30,9 @@ LANGUAGE sql STABLE AS $$
            'qcCriterios', m.qc_criterios,
            'margenAdvertenciaPct', m.margen_advertencia_pct,
            'activo', m.activo,
+           'decimalesResultado', m.decimales_resultado,
+           'condicionesAmbientales', m.condiciones_ambientales,
+           'reglasCaptura', m.reglas_captura,
            'formulas', COALESCE((SELECT jsonb_object_agg(a.codigo, a.formula)
                                    FROM cat_analito a
                                   WHERE a.metodo_id = m.id AND a.deleted_at IS NULL

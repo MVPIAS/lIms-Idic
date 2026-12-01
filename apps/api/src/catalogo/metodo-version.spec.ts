@@ -47,6 +47,13 @@ describe("versiones del método · fórmulas de sus analitos", () => {
       { campo: "formulas.PROT", etiqueta: "Fórmula de PROT", antes: "(C2*C3)/C1", despues: "(C2*C3*1.4)/C1" },
     ]);
   });
+  it("un cambio en las reglas de repetibilidad se lee con su límite", () => {
+    const r = (max: number) => [{ tipo: "duplicados", modo: "absoluto", max, unidad: "%", texto: "Duplicados PRUEBA" }];
+    expect(diferenciasMetodo({ ...FOTO, reglasCaptura: r(0.38) }, { ...FOTO, reglasCaptura: r(0.5) })).toEqual([
+      { campo: "reglasCaptura", etiqueta: "Reglas de repetibilidad", antes: "Duplicados PRUEBA [absoluto, máx. 0,38 %]", despues: "Duplicados PRUEBA [absoluto, máx. 0,5 %]" },
+    ]);
+    expect(diferenciasMetodo({ ...FOTO, reglasCaptura: null }, { ...FOTO, reglasCaptura: [] })).toEqual([]);
+  });
   it("sin fórmulas en ninguna foto no hay diferencias", () => {
     expect(diferenciasMetodo(FOTO, { ...FOTO, formulas: {} })).toEqual([]);
   });
