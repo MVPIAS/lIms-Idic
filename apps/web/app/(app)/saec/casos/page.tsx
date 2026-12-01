@@ -210,9 +210,9 @@ function DetalleCaso({ id, onCambio }: { id: string; onCambio: () => void }) {
           {(c.evidencias ?? []).map((e: any) => (
             <tr key={e.id}>
               <td><Link className="codigo" href={`/saec/evidencias/${e.id}` as any}>{e.codigo}</Link>{e.nue && <small style={{ display: "block" }}>NUE {e.nue}</small>}</td>
-              <td>{e.tipo}</td>
+              <td>{({ vainilla: "Vaina", proyectil: "Proyectil", arma: "Arma", explosivo: "Explosivo", otro: "Otro" } as Record<string, string>)[e.tipo] ?? e.tipo}</td>
               <td>{e.descripcion ?? "—"}</td>
-              <td>{e.estado}</td>
+              <td>{({ ingresada: "Ingresada", en_analisis: "En análisis", analizada: "Analizada", almacenada: "Almacenada", prestada: "Prestada", devuelta: "Devuelta", destruida: "Destruida" } as Record<string, string>)[e.estado] ?? e.estado}</td>
             </tr>
           ))}
           {!(c.evidencias ?? []).length && <tr><td colSpan={4} style={{ color: "var(--muted)" }}>Sin evidencias. Se asocian al registrarlas desde el oficio (SAEC › Nueva evidencia).</td></tr>}

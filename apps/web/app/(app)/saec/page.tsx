@@ -15,7 +15,7 @@ const auth = () => ({
 // RF-K02.3 · tipificación del elemento.
 const TIPOS: { key: string; label: string; pill: string }[] = [
   { key: "arma", label: "Arma", pill: "red" },
-  { key: "vainilla", label: "Vainilla", pill: "amber" },
+  { key: "vainilla", label: "Vaina", pill: "amber" },
   { key: "proyectil", label: "Proyectil", pill: "blue" },
   { key: "explosivo", label: "Explosivo", pill: "teal" },
   { key: "otro", label: "Otro", pill: "gray" },
@@ -217,7 +217,7 @@ function SaecEvidencias() {
     <div>
       <h1 className="page">SAEC · Evidencias y elementos</h1>
       <p className="subtitle">
-        Banco de evidencias forenses: casos, elementos (armas, vainillas, proyectiles, explosivos), cadena de custodia,
+        Banco de evidencias forenses: casos, elementos (armas, vainas, proyectiles, explosivos), cadena de custodia,
         préstamos e importación de resultados balísticos desde IBIS/Forensic.
       </p>
       {error && <div className="alert warn">{error}</div>}

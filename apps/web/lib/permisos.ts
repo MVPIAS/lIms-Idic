@@ -38,7 +38,7 @@ export const PERFIL_INFO: Record<Perfil, { etiqueta: string; descripcion: string
   COMERCIAL: { etiqueta: "Comercial", descripcion: "Atiende clientes, prepara cotizaciones y da seguimiento a las solicitudes." },
   PLANIFICACION: { etiqueta: "Planificación", descripcion: "Registra y distribuye las órdenes de trabajo entre laboratorios." },
   FINANZAS: { etiqueta: "Finanzas", descripcion: "Factura los servicios terminados y controla pagos y cobranza." },
-  ABASTECIMIENTO: { etiqueta: "Abastecimiento", descripcion: "Gestiona proveedores, solicitudes de adquisición, órdenes de compra y consumibles." },
+  ABASTECIMIENTO: { etiqueta: "Abastecimiento", descripcion: "Gestiona proveedores, solicitudes de adquisición y stock de consumibles." },
   CALIDAD: { etiqueta: "Calidad", descripcion: "Vigila el control de calidad, equipos, calibraciones y custodia." },
   ADMIN: { etiqueta: "Administración del sistema", descripcion: "Gestiona usuarios, roles, estructura y parámetros del sistema." },
   LECTOR: { etiqueta: "Consulta", descripcion: "Consulta información y reportes, sin modificar datos." },

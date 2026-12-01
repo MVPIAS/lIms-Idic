@@ -35,6 +35,8 @@ export interface CampoForm {
   tipo?: TipoCampo;
   /** opciones fijas para tipo "select". */
   opciones?: string[];
+  /** texto visible de cada opción fija (por defecto, el propio valor). */
+  etiquetasOpciones?: Record<string, string>;
   /**
    * endpoint (path relativo con query, sin barra inicial) del que cargar las
    * opciones de un "select". El valor guardado es el `codigo` de cada fila (no el
@@ -829,7 +831,7 @@ export default function CrudTable({
                   ) : c.tipo === "select" ? (
                     <select id={inputId} required={c.requerido} disabled={deshabilitado} value={form[c.campo] ?? ""} onChange={(e) => setForm({ ...form, [c.campo]: e.target.value })}>
                       <option value="">—</option>
-                      {c.opciones?.map((o) => <option key={o} value={o}>{o}</option>)}
+                      {c.opciones?.map((o) => <option key={o} value={o}>{c.etiquetasOpciones?.[o] ?? o}</option>)}
                     </select>
                   ) : c.tipo === "textarea" ? (
                     <textarea id={inputId} rows={3} required={c.requerido} disabled={deshabilitado}

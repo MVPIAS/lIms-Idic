@@ -175,7 +175,7 @@ export default function EnsayosArma({ d, onCambio }: { d: ExpedienteD11; onCambi
                       <td>{e.analito.replace(/^(AD|DD)\s*-\s*/i, "")}</td>
                       <td>{control(e)}</td>
                       <td>{e.estado}</td>
-                      <td>{e.veredicto ?? "—"}</td>
+                      <td>{e.veredicto ? String(e.veredicto).charAt(0).toUpperCase() + String(e.veredicto).slice(1).replace(/_/g, " ") : "—"}</td>
                     </tr>
                   ))}
                 </tbody>

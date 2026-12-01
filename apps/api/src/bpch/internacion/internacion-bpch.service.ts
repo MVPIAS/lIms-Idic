@@ -228,6 +228,7 @@ export class InternacionBpchService {
     if (f.pendiente === "analisis") where.push(`i.estado IN ('registrada', 'antecedentes_pendientes')`);
     if (f.pendiente === "inspeccion")
       where.push(`i.estado = 'ot_generada' AND o.estado NOT IN ('cerrada', 'anulada')
+                  AND NOT EXISTS (SELECT 1 FROM unidad ud WHERE ud.id = i.unidad_inspeccion_id AND ud.codigo = 'D11')
                   AND NOT EXISTS (SELECT 1 FROM muestra m WHERE m.ot_id = o.id AND m.deleted_at IS NULL)`);
     if (f.q) {
       const q = p(`%${f.q}%`);

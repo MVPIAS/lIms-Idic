@@ -381,6 +381,7 @@ export class BandejaService {
           `SELECT count(*) AS n FROM bpch_internacion i JOIN orden_trabajo o ON o.id = i.ot_id
             WHERE i.tenant_id = COALESCE($1::uuid, i.tenant_id) AND i.estado = 'ot_generada' AND o.estado NOT IN ${OT_TERMINADA}
               AND ($2::uuid[] IS NULL OR i.unidad_inspeccion_id = ANY($2::uuid[]))
+              AND NOT EXISTS (SELECT 1 FROM unidad ud WHERE ud.id = i.unidad_inspeccion_id AND ud.codigo = 'D11')
               AND NOT EXISTS (SELECT 1 FROM muestra m WHERE m.ot_id = o.id AND m.deleted_at IS NULL)`,
           tenant,
           unidades,

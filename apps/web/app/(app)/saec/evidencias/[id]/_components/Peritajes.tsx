@@ -44,7 +44,7 @@ export default function Peritajes({ evidenciaId, peritajes, onCambio }: { eviden
     try {
       const p = await pedir<any>("POST", `/evidencias/${evidenciaId}/peritaje`, { tipo: f.tipo, resultado: f.resultado, conclusiones: f.conclusiones.trim() });
       if (archivo) await subirPlanilla(`/evidencias/${evidenciaId}/peritajes/${p.id}/adjuntos`, archivo);
-      toast.ok("Peritaje registrado. La evidencia queda analizada.");
+      toast.ok("Peritaje registrado.");
       setF({ ...VACIO });
       setArchivo(null);
       setAbierto(false);

@@ -234,7 +234,7 @@ export default function EvidenciaFichaPage() {
             <Dato lab="Serie" val={e.arma.serie_borrada ? "(limada)" : e.arma.serie} />
             <Dato lab="Tipo" val={e.arma.tipo} />
             <Dato lab="Marca / modelo" val={[e.arma.marca, e.arma.modelo].filter(Boolean).join(" ")} />
-            <Dato lab="Estado registral" val={e.arma.estado_registral} />
+            <Dato lab="Estado registral" val={e.arma.estado_registral ? ({ en_tramite: "En trámite", no_inscrita: "No inscrita" } as Record<string, string>)[e.arma.estado_registral] ?? String(e.arma.estado_registral).charAt(0).toUpperCase() + String(e.arma.estado_registral).slice(1).replace(/_/g, " ") : null} />
             <Dato lab="Inscripción DGMN" val={e.arma.inscripcion_dgmn} />
             <Dato lab="Propietario" val={e.arma.propietario_registrado} />
           </div>

@@ -3,6 +3,8 @@
 import CrudTable from "@/components/CrudTable";
 import { rut } from "@/lib/format";
 
+const ESTADO_PROVEEDOR: Record<string, string> = { habilitado: "Habilitado", en_evaluacion: "En evaluación", inhabilitado: "Inhabilitado" };
+
 export default function ProveedoresPage() {
   return (
     <CrudTable
@@ -11,7 +13,7 @@ export default function ProveedoresPage() {
       subtitulo="Maestro de proveedores para insumos y servicios externos (p. ej. calibraciones de Metrología)."
       columnas={[
         // Código correlativo PROV-NNN: lo asigna el sistema al registrar el proveedor.
-        { campo: "codigo", titulo: "Código", render: (v) => <span className="codigo">{({ habilitado: "Habilitado", en_evaluacion: "En evaluación", inhabilitado: "Inhabilitado" } as Record<string, string>)[v] ?? v ?? "—"}</span> },
+        { campo: "codigo", titulo: "Código", render: (v) => <span className="codigo">{ESTADO_PROVEEDOR[v] ?? v ?? "—"}</span> },
         { campo: "rut", titulo: "RUT", render: (v) => <span className="codigo">{rut(v)}</span> },
         { campo: "razonSocial", titulo: "Razón social" },
         { campo: "rubro", titulo: "Rubro" },
@@ -24,7 +26,7 @@ export default function ProveedoresPage() {
         { campo: "contacto", label: "Contacto" },
         { campo: "email", label: "Email", tipo: "email" },
         { campo: "condicionPago", label: "Condición de pago" },
-        { campo: "estado", label: "Estado", tipo: "select", opciones: ["habilitado", "en_evaluacion", "inhabilitado"] },
+        { campo: "estado", label: "Estado", tipo: "select", opciones: Object.keys(ESTADO_PROVEEDOR), etiquetasOpciones: ESTADO_PROVEEDOR },
       ]}
     />
   );

@@ -141,7 +141,7 @@ export default function InformeFijoPage() {
             (r?.data ?? []).map((c: any) => ({ valor: c.id, texto: [c.codigo, c.nombre ?? c.descripcion].filter(Boolean).join(" · ") })),
           ),
         )
-        .catch(() => setCcs([]));
+        .catch(() => setFiltros((x) => x?.filter((y) => y !== "centroCosto") ?? x));
     if (filtros.includes("estado"))
       llamar<Opcion[]>("GET", `/zona-informes/${clave}/estados`)
         .then(setEstados)

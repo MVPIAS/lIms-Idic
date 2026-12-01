@@ -243,7 +243,7 @@ export default function SaecArmasPage() {
       value: (r) => r.ibis_resultado ?? "",
       render: (r) =>
         r.ibis_resultado
-          ? <span className={`pill ${r.ibis_resultado === "concluyente" ? "green" : "gray"}`}>{r.ibis_resultado}{Number(r.ibis_hits) > 0 ? ` · ${r.ibis_hits} hit(s)` : ""}</span>
+          ? <span className={`pill ${r.ibis_resultado === "concluyente" ? "green" : "gray"}`}>{String(r.ibis_resultado).charAt(0).toUpperCase() + String(r.ibis_resultado).slice(1).replace(/_/g, " ")}{Number(r.ibis_hits) > 0 ? ` · ${r.ibis_hits} hit(s)` : ""}</span>
           : <span style={{ color: "var(--muted)" }}>pendiente</span>,
     },
     {
