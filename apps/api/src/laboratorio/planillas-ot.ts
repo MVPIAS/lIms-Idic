@@ -62,6 +62,7 @@ import {
   consolidarOt, estimacionDeCotizacion, semaforo } from "./costos-reales";
 import { categoriasHh, consumosValorizados, planillasDeOt, tarifaDeEquipo, tarifasVigentes, umbralesSemaforo } from "./costo-real-datos";
 import { hoyCl } from "../ot/plazos";
+import { pasosDeEnsayosIniciados } from "../common/circuito-version";
 
 const tenantDe = (req: any): string => req?.user?.tenantId;
 
@@ -218,6 +219,8 @@ export class PlanillaCalculosService {
     const campos: Record<string, { nombre: string; unidad: string | null }[]> = {};
     for (const p of pasos) (campos[p.cat_metodo_id] ??= []).push({ nombre: p.nombre, unidad: p.unidad });
 
+    const iniciados = await pasosDeEnsayosIniciados(this.prisma, ids);
+
     const num = (v: any) => (v == null ? null : Number(v));
     const ensayos: EnsayoPlanilla[] = filas.map((f) => {
       const cat = (f.espec_catalogo ?? null) as Record<string, any> | null;
@@ -232,7 +235,7 @@ export class PlanillaCalculosService {
         unidad: f.unidad,
         estado: f.estado,
         veredicto: f.veredicto,
-        campos: f.cat_metodo_id ? campos[f.cat_metodo_id] ?? [] : [],
+        campos: iniciados.get(f.id)?.pasos.map((p) => ({ nombre: p.nombre, unidad: p.unidad })) ?? (f.cat_metodo_id ? campos[f.cat_metodo_id] ?? [] : []),
         lecturas: Array.isArray(f.lecturas) ? f.lecturas : [],
         replicas: Array.isArray(f.replicas) ? f.replicas.map(Number) : [],
         variables: f.variables && typeof f.variables === "object" ? f.variables : {},

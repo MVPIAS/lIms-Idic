@@ -330,14 +330,14 @@ async function main() {
     afirmar(emite.alternativo?.rol.codigo === "METROLOGO" && emite.responsables.some((r) => r.via === "alternativo"), `paso ${JSON.stringify(emite).slice(0, 200)}`);
     const reglas = await ok(U.admin, "GET", "/firmas-matriz?tipoDocumento=CERTIFICADO_CALIBRACION");
     const regla = reglas.data.find((r) => r.rolAlternativoId);
-    await exigir(403, U.calidad, "PATCH", `/firmas-matriz/${regla.id}`, { rolAlternativoId: null });
+    await exigir(403, U.calidad, "PATCH", `/firmas-matriz/${regla.id}`, { rolAlternativoId: null, motivo: "PRUEBA de verificación" });
     try {
-      await ok(U.admin, "PATCH", `/firmas-matriz/${regla.id}`, { rolAlternativoId: null });
+      await ok(U.admin, "PATCH", `/firmas-matriz/${regla.id}`, { rolAlternativoId: null, motivo: "PRUEBA de verificación" });
       const sin = await ok(U.admin, "GET", `/firmas-matriz/resolver?tipoDocumento=CERTIFICADO_CALIBRACION&unidadId=${lmt.id}`);
       const p = sin.pasos[sin.pasos.length - 1];
       afirmar(!p.alternativo && !p.responsables.some((r) => r.via === "alternativo"), "quitarlo no lo quitó");
     } finally {
-      await ok(U.admin, "PATCH", `/firmas-matriz/${regla.id}`, { rolAlternativoId: regla.rolAlternativoId, nivelUnidadAlternativo: "MISMA" });
+      await ok(U.admin, "PATCH", `/firmas-matriz/${regla.id}`, { rolAlternativoId: regla.rolAlternativoId, nivelUnidadAlternativo: "MISMA", motivo: "PRUEBA de verificación" });
     }
     return `alternativo ${emite.alternativo.rol.nombre} (${emite.responsables.filter((r) => r.via === "alternativo").length} personas) · quitado y repuesto`;
   });

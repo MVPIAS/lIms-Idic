@@ -282,9 +282,9 @@ export const adminApi = {
 
   // Matriz de firmas
   firmas: (f: { tipoDocumento?: string; unidadId?: string } = {}) => get<any>(`/firmas-matriz${qs(f)}`).then((x) => lista<ReglaFirma>(x)),
-  crearFirma: (d: ReglaInput) => post<ReglaFirma>("/firmas-matriz", d),
-  actualizarFirma: (id: string, d: ReglaInput) => patch<ReglaFirma>(`/firmas-matriz/${id}`, d),
-  eliminarFirma: (id: string) => del<void>(`/firmas-matriz/${id}`),
+  /** Cambios de la matriz en una sola operación con su motivo: deja una versión por cadena. */
+  cambiosFirmas: (d: { motivo: string; crear?: ReglaInput[]; actualizar?: { id: string; datos: ReglaInput }[]; eliminar?: string[] }) =>
+    post<{ ok: boolean }>("/firmas-matriz/cambios", d),
   resolverFirmas: (tipoDocumento: string, unidadId: string) =>
     get<any>(`/firmas-matriz/resolver${qs({ tipoDocumento, unidadId })}`).then((x) => adaptarResolver(x)),
 

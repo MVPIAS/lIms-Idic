@@ -411,7 +411,7 @@ async function main() {
 const MARCA_PRUEBA = "Prueba revisión r3";
 async function limpiarReglasPrueba() {
   const reglas = (await ok("demo.admin", "GET", "/firmas-matriz?tipoDocumento=CERTIFICADO_CALIBRACION")).data ?? [];
-  for (const r of reglas.filter((x) => (x.descripcion ?? "").startsWith(MARCA_PRUEBA))) await ok("demo.admin", "DELETE", `/firmas-matriz/${r.id}`);
+  for (const r of reglas.filter((x) => (x.descripcion ?? "").startsWith(MARCA_PRUEBA))) await ok("demo.admin", "DELETE", `/firmas-matriz/${r.id}`, { motivo: "PRUEBA de verificación" });
 }
 
 async function revisionR3(C) {
@@ -430,8 +430,8 @@ async function revisionR3(C) {
     });
     C.reglasR3 = [];
     try {
-      C.reglasR3.push(await ok("demo.admin", "POST", "/firmas-matriz", regla(jl, 1)));
-      C.reglasR3.push(await ok("demo.admin", "POST", "/firmas-matriz", regla(jd, 2)));
+      C.reglasR3.push(await ok("demo.admin", "POST", "/firmas-matriz", { ...regla(jl, 1), motivo: "PRUEBA de verificación" }));
+      C.reglasR3.push(await ok("demo.admin", "POST", "/firmas-matriz", { ...regla(jd, 2), motivo: "PRUEBA de verificación" }));
       const r = await ok(METRO, "POST", "/metrologia/calibraciones", {
         procesoCodigo: "ITM03", fecha: "2026-07-24", instrumento: { item: "Pesas (prueba matriz sin ELABORA)" }, patronIds: [C.pF1.id, C.p500.id], motor: { datos: C.datosM, opciones: {} },
         otInstrumentoId: await itemRecibido(C, { item: "Pesas (prueba matriz sin ELABORA)" }, { fechaOt: C.controlM.fechaOt, fechaRecepcion: C.controlM.fechaRecepcion }),
@@ -450,7 +450,7 @@ async function revisionR3(C) {
       afirmar(circ.pasos.find((x) => x.orden === 1)?.firma?.accion === "FIRMA", "el paso 1 muestra la firma del metrólogo como la del jefe");
       return "ELABORA aparte · firma el jefe del LMT (paso 1) · pendiente el departamento (paso 2)";
     } finally {
-      for (const x of C.reglasR3) await llamar("demo.admin", "DELETE", `/firmas-matriz/${x.id}`);
+      for (const x of C.reglasR3) await llamar("demo.admin", "DELETE", `/firmas-matriz/${x.id}`, { motivo: "PRUEBA de verificación" });
     }
   });
 
@@ -462,6 +462,7 @@ async function revisionR3(C) {
     let creada = null;
     try {
       creada = await ok("demo.admin", "POST", "/firmas-matriz", {
+        motivo: "PRUEBA de verificación",
         tipoDocumento: "CERTIFICADO_CALIBRACION", unidadId: d0.unidad_id, orden: 1, accion: "ELABORA", rolId: metro.rolId, nivelUnidad: metro.nivelUnidad,
         obligatorio: true, activo: true, descripcion: `${MARCA_PRUEBA}: solo el metrólogo`,
       });
@@ -475,7 +476,7 @@ async function revisionR3(C) {
       afirmar(d.estado === "borrador" && d.firmas.length === 0, `estado ${d.estado}`);
       return msg(e).slice(0, 90) + "…";
     } finally {
-      if (creada) await llamar("demo.admin", "DELETE", `/firmas-matriz/${creada.id}`);
+      if (creada) await llamar("demo.admin", "DELETE", `/firmas-matriz/${creada.id}`, { motivo: "PRUEBA de verificación" });
     }
   });
 }

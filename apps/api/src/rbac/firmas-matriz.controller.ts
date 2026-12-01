@@ -7,6 +7,7 @@ import {
   Injectable,
   NotFoundException,
   Param,
+  ParseIntPipe,
   ParseUUIDPipe,
   Patch,
   Post,
@@ -20,6 +21,7 @@ import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
 import { PermisoGuard } from "../auth/permiso.guard";
 import { RequierePermiso } from "../auth/permisos.decorator";
+import { claveFirmas, compararVersiones, exigirMotivoCircuito, versionVigente, versionarCircuito, versionesCircuito, type PasoFoto } from "../common/circuito-version";
 import { AlcanceService } from "./alcance.service";
 import { ReglaFirma, ResolucionFirmas, resolverFirmas } from "./firmas-resolver";
 import { ACCIONES_FIRMA, NIVELES_UNIDAD_FIRMA, TIPOS_DOCUMENTO } from "./rbac.constants";
@@ -46,6 +48,15 @@ const ReglaUpdate = ReglaBase.partial().extend({
   nivelUnidad: z.enum(NIVELES_UNIDAD_FIRMA).optional(),
   obligatorio: z.boolean().optional(),
   activo: z.boolean().optional(),
+});
+
+type ReglaCreateDto = z.infer<typeof ReglaCreate>;
+type ReglaUpdateDto = z.infer<typeof ReglaUpdate>;
+const CambiosBody = z.object({
+  motivo: z.string(),
+  crear: z.array(ReglaCreate).max(99).default([]),
+  actualizar: z.array(z.object({ id: z.string().uuid(), datos: ReglaUpdate })).max(99).default([]),
+  eliminar: z.array(z.string().uuid()).max(99).default([]),
 });
 
 const INCLUDE_REGLA = {
@@ -127,6 +138,39 @@ export class FirmasMatrizService {
       })),
     });
   }
+
+  /** Versión vigente de la cadena que aplica (tipo de documento y unidad de la regla; null = general). */
+  versionVigente(tipoDocumento: string, unidadReglaId: string | null, tenantId: string): Promise<string | null> {
+    return versionVigente(this.prisma, tenantId, "FIRMAS", claveFirmas(tipoDocumento, unidadReglaId));
+  }
+
+  /** Reglas de una versión guardada, para resolver un circuito ya iniciado (opción `reglasFijas`). */
+  async reglasDeVersion(versionId: string): Promise<ReglaFirma[]> {
+    const [v] = await this.prisma.$queryRawUnsafe<{ clave: string; instantanea: PasoFoto[] }[]>(
+      `SELECT clave, instantanea FROM circuito_version WHERE id = $1::uuid AND tipo = 'FIRMAS'`,
+      versionId,
+    );
+    if (!v) return [];
+    const [tipoDocumento, unidad] = v.clave.split("|");
+    const ids = [...new Set(v.instantanea.map((p) => String(p.rolId)))];
+    const roles = await this.prisma.rol.findMany({ where: { id: { in: ids } }, select: { id: true, codigo: true, nombre: true, nivel: true, alcance: true, aliasDe: true } });
+    return v.instantanea.map((p, i) => ({
+      id: `${versionId}:${i + 1}`,
+      tipoDocumento,
+      unidadId: unidad === "GENERAL" ? null : unidad,
+      orden: Number(p.orden),
+      accion: String(p.accion),
+      rolId: String(p.rolId),
+      nivelUnidad: String(p.nivelUnidad),
+      unidadDestinoId: (p.unidadDestinoId as string) ?? null,
+      obligatorio: p.obligatorio !== false,
+      activo: p.activo !== false,
+      descripcion: (p.descripcion as string) ?? null,
+      rol: roles.find((r) => r.id === p.rolId) ?? { id: String(p.rolId), codigo: String(p.rol), nombre: String(p.rolNombre ?? p.rol) },
+      rolAlternativoId: (p.rolAlternativoId as string) ?? null,
+      nivelUnidadAlternativo: (p.nivelUnidadAlternativo as string) ?? null,
+    })) as ReglaFirma[];
+  }
 }
 
 /**
@@ -182,62 +226,57 @@ export class FirmasMatrizController {
     return { data, meta: { total: data.length } };
   }
 
+  /** Historial de versiones de una cadena (tipo de documento y unidad; sin unidad = regla general). */
+  @Get("versiones")
+  @RequierePermiso("admin.firmas")
+  async versiones(@Query("tipoDocumento") tipoDocumento: string, @Query("unidadId") unidadId: string | undefined, @Req() req: any) {
+    return { data: await versionesCircuito(this.prisma, this.tenant(req), "FIRMAS", this.clave(tipoDocumento, unidadId)) };
+  }
+
+  @Get("versiones/comparar")
+  @RequierePermiso("admin.firmas")
+  async comparar(
+    @Query("tipoDocumento") tipoDocumento: string,
+    @Query("unidadId") unidadId: string | undefined,
+    @Query("a", ParseIntPipe) a: number,
+    @Query("b", ParseIntPipe) b: number,
+    @Req() req: any,
+  ) {
+    return compararVersiones(this.prisma, this.tenant(req), "FIRMAS", this.clave(tipoDocumento, unidadId), a, b);
+  }
+
+  /**
+   * Aplica varios cambios de la matriz en una sola transacción y con un solo
+   * motivo: deja UNA versión por cadena modificada (contrato §4.5.2).
+   */
+  @Post("cambios")
+  @RequierePermiso("admin.firmas")
+  async cambios(@Body() body: unknown, @Req() req: any) {
+    const dto = CambiosBody.parse(body);
+    if (!dto.crear.length && !dto.actualizar.length && !dto.eliminar.length) throw new BadRequestException("No hay cambios que aplicar.");
+    const r = await this.aplicar(req, dto.motivo, dto);
+    return { ok: true, versiones: r.versiones, data: await this.conAlternativo(r.reglas) };
+  }
+
   @Post()
   @RequierePermiso("admin.firmas")
   async crear(@Body() body: unknown, @Req() req: any) {
-    const dto = ReglaCreate.parse(body);
-    const tenantId = tenantDe(req) ?? (await this.prisma.tenant.findFirst())?.id;
-    if (!tenantId) throw new BadRequestException("No hay tenant");
-    await this.validarRefs(dto, tenantId);
-    if (dto.rolAlternativoId && !(await this.prisma.rol.findFirst({ where: { id: dto.rolAlternativoId, tenantId } })))
-      throw new BadRequestException("rolAlternativoId no existe");
-    return this.prisma.flujoFirma.create({
-      data: {
-        tenantId,
-        tipoDocumento: dto.tipoDocumento,
-        unidadId: dto.unidadId ?? null,
-        orden: dto.orden,
-        accion: dto.accion,
-        rolId: dto.rolId,
-        nivelUnidad: dto.nivelUnidad,
-        unidadDestinoId: dto.unidadDestinoId ?? null,
-        obligatorio: dto.obligatorio,
-        activo: dto.activo,
-        descripcion: dto.descripcion ?? null,
-        rolAlternativoId: dto.rolAlternativoId ?? null,
-        nivelUnidadAlternativo: dto.rolAlternativoId ? dto.nivelUnidadAlternativo ?? "MISMA" : null,
-        ...(dto.rolAlternativoId !== undefined ? { alternativoConfiguradoAt: new Date() } : {}),
-      },
-      include: INCLUDE_REGLA,
-    }).then(async (r) => (await this.conAlternativo([r]))[0]);
+    const r = await this.aplicar(req, (body as any)?.motivo, { crear: [ReglaCreate.parse(body)], actualizar: [], eliminar: [] });
+    return (await this.conAlternativo(r.reglas))[0];
   }
 
   @Patch(":id")
   @RequierePermiso("admin.firmas")
   async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
-    const dto = ReglaUpdate.parse(body);
-    const actual = await this.cargar(id, tenantDe(req));
-    const nivel = dto.nivelUnidad ?? actual.nivelUnidad;
-    const destino = dto.unidadDestinoId !== undefined ? dto.unidadDestinoId : actual.unidadDestinoId;
-    if (nivel === "FIJA" && !destino) throw new BadRequestException("nivelUnidad FIJA requiere unidadDestinoId");
-    await this.validarRefs(dto, actual.tenantId);
-    if (dto.rolAlternativoId && !(await this.prisma.rol.findFirst({ where: { id: dto.rolAlternativoId, tenantId: actual.tenantId } })))
-      throw new BadRequestException("rolAlternativoId no existe");
-    // Fijar o quitar el alternativo deja constancia de cuándo: reaplicar los SQL ya no lo repone.
-    const alt =
-      dto.rolAlternativoId !== undefined || dto.nivelUnidadAlternativo !== undefined
-        ? {
-            alternativoConfiguradoAt: new Date(),
-            ...(dto.rolAlternativoId === null ? { nivelUnidadAlternativo: null } : {}),
-            ...(dto.rolAlternativoId && !dto.nivelUnidadAlternativo && !actual.nivelUnidadAlternativo ? { nivelUnidadAlternativo: "MISMA" } : {}),
-          }
-        : {};
-    const r = await this.prisma.flujoFirma.update({
-      where: { id },
-      data: { ...dto, ...alt, updatedAt: new Date() },
-      include: INCLUDE_REGLA,
-    });
-    return (await this.conAlternativo([r]))[0];
+    const r = await this.aplicar(req, (body as any)?.motivo, { crear: [], actualizar: [{ id, datos: ReglaUpdate.parse(body) }], eliminar: [] });
+    return (await this.conAlternativo(r.reglas))[0];
+  }
+
+  @Delete(":id")
+  @RequierePermiso("admin.firmas")
+  async eliminar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    await this.aplicar(req, (body as any)?.motivo, { crear: [], actualizar: [], eliminar: [id] });
+    return { ok: true, id };
   }
 
   /** Añade a cada regla su rol alternativo ({ id, codigo, nombre } o null). */
@@ -247,12 +286,87 @@ export class FirmasMatrizController {
     return reglas.map((r) => ({ ...r, rolAlternativo: roles.find((x) => x.id === r.rolAlternativoId) ?? null }));
   }
 
-  @Delete(":id")
-  @RequierePermiso("admin.firmas")
-  async eliminar(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
-    await this.cargar(id, tenantDe(req));
-    await this.prisma.flujoFirma.delete({ where: { id } });
-    return { ok: true, id };
+  private tenant(req: any): string {
+    const t = tenantDe(req);
+    if (!t) throw new BadRequestException("No hay tenant");
+    return t;
+  }
+
+  private clave(tipoDocumento: string, unidadId: string | undefined): string {
+    const tipo = z.enum(TIPOS_DOCUMENTO).safeParse(tipoDocumento);
+    if (!tipo.success) throw new BadRequestException(`tipoDocumento inválido. Valores: ${TIPOS_DOCUMENTO.join(", ")}`);
+    if (unidadId && !z.string().uuid().safeParse(unidadId).success) throw new BadRequestException("unidadId debe ser uuid");
+    return claveFirmas(tipo.data, unidadId || null);
+  }
+
+  private async aplicar(req: any, motivoTxt: unknown, d: { crear: ReglaCreateDto[]; actualizar: { id: string; datos: ReglaUpdateDto }[]; eliminar: string[] }) {
+    const motivo = exigirMotivoCircuito(motivoTxt);
+    const tenantId = tenantDe(req) ?? (await this.prisma.tenant.findFirst())?.id;
+    if (!tenantId) throw new BadRequestException("No hay tenant");
+    const actuales = new Map<string, Awaited<ReturnType<FirmasMatrizController["cargar"]>>>();
+    for (const id of [...d.actualizar.map((x) => x.id), ...d.eliminar]) actuales.set(id, await this.cargar(id, tenantId));
+    for (const dto of [...d.crear, ...d.actualizar.map((x) => x.datos)]) {
+      await this.validarRefs(dto, tenantId);
+      if (dto.rolAlternativoId && !(await this.prisma.rol.findFirst({ where: { id: dto.rolAlternativoId, tenantId } })))
+        throw new BadRequestException("rolAlternativoId no existe");
+    }
+    for (const { id, datos } of d.actualizar) {
+      const actual = actuales.get(id)!;
+      const destino = datos.unidadDestinoId !== undefined ? datos.unidadDestinoId : actual.unidadDestinoId;
+      if ((datos.nivelUnidad ?? actual.nivelUnidad) === "FIJA" && !destino) throw new BadRequestException("nivelUnidad FIJA requiere unidadDestinoId");
+    }
+    return this.prisma.$transaction(async (tx) => {
+      const reglas: any[] = [];
+      const claves = new Set<string>();
+      for (const id of d.eliminar) {
+        const a = actuales.get(id)!;
+        claves.add(claveFirmas(a.tipoDocumento, a.unidadId));
+        await tx.flujoFirma.delete({ where: { id } });
+      }
+      for (const { id, datos } of d.actualizar) {
+        const actual = actuales.get(id)!;
+        // Fijar o quitar el alternativo deja constancia de cuándo: reaplicar los SQL ya no lo repone.
+        const alt =
+          datos.rolAlternativoId !== undefined || datos.nivelUnidadAlternativo !== undefined
+            ? {
+                alternativoConfiguradoAt: new Date(),
+                ...(datos.rolAlternativoId === null ? { nivelUnidadAlternativo: null } : {}),
+                ...(datos.rolAlternativoId && !datos.nivelUnidadAlternativo && !actual.nivelUnidadAlternativo ? { nivelUnidadAlternativo: "MISMA" } : {}),
+              }
+            : {};
+        const r = await tx.flujoFirma.update({ where: { id }, data: { ...datos, ...alt, updatedAt: new Date() }, include: INCLUDE_REGLA });
+        claves.add(claveFirmas(actual.tipoDocumento, actual.unidadId)).add(claveFirmas(r.tipoDocumento, r.unidadId));
+        reglas.push(r);
+      }
+      for (const dto of d.crear) {
+        const r = await tx.flujoFirma.create({
+          data: {
+            tenantId,
+            tipoDocumento: dto.tipoDocumento,
+            unidadId: dto.unidadId ?? null,
+            orden: dto.orden,
+            accion: dto.accion,
+            rolId: dto.rolId,
+            nivelUnidad: dto.nivelUnidad,
+            unidadDestinoId: dto.unidadDestinoId ?? null,
+            obligatorio: dto.obligatorio,
+            activo: dto.activo,
+            descripcion: dto.descripcion ?? null,
+            rolAlternativoId: dto.rolAlternativoId ?? null,
+            nivelUnidadAlternativo: dto.rolAlternativoId ? dto.nivelUnidadAlternativo ?? "MISMA" : null,
+            ...(dto.rolAlternativoId !== undefined ? { alternativoConfiguradoAt: new Date() } : {}),
+          },
+          include: INCLUDE_REGLA,
+        });
+        claves.add(claveFirmas(r.tipoDocumento, r.unidadId));
+        reglas.push(r);
+      }
+      const versiones: { clave: string; numero: number | null }[] = [];
+      // Orden fijo de las claves: dos cambios a la vez no se bloquean entre sí.
+      for (const clave of [...claves].sort())
+        versiones.push({ clave, numero: await versionarCircuito(tx, { tenantId, tipo: "FIRMAS", clave, motivo, usuarioId: req?.user?.sub }) });
+      return { reglas, versiones };
+    });
   }
 
   private async cargar(id: string, tenantId?: string) {

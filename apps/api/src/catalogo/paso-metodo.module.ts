@@ -1,8 +1,16 @@
 import { RecursoDeLaboratorio } from "../rbac/alcance-catalogo.guard";
 import {
+  BadRequestException,
+  Body,
   Controller,
+  Delete,
   Get,
   Module,
+  Param,
+  ParseIntPipe,
+  ParseUUIDPipe,
+  Patch,
+  Post,
   Query,
   Req,
   UseGuards,
@@ -12,10 +20,11 @@ import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
+import { compararVersiones, exigirMotivoCircuito, versionarCircuito, versionesCircuito } from "../common/circuito-version";
 import { BaseCrudService } from "../common/base-crud.service";
 import { BaseCrudController } from "../common/base-crud.controller";
 import { PermisoGuard } from "../auth/permiso.guard";
-import { RequierePermisoCrud } from "../auth/permisos.decorator";
+import { RequierePermiso, RequierePermisoCrud } from "../auth/permisos.decorator";
 
 /**
  * =============================================================================
@@ -35,6 +44,11 @@ import { RequierePermisoCrud } from "../auth/permisos.decorator";
  *   POST /pasos-metodo               · crear paso
  *   PATCH/pasos-metodo/:id           · editar paso (incl. instruccion libre)
  *   DELETE /pasos-metodo/:id         · eliminar (soft delete)
+ *   POST /pasos-metodo/reordenar     · { catMetodoId, pasos: [{ id, orden }], motivo }
+ *   GET  /pasos-metodo/versiones?catMetodoId= y /pasos-metodo/versiones/comparar?…&a=&b=
+ *
+ * Todo cambio pide `motivo` y deja una versión numerada del método (contrato
+ * §4.5.2, common/circuito-version.ts): los ensayos ya capturados siguen con la suya.
  *
  * Permisos, igual que el resto del catálogo v2: se LEE con `muestra.ver` (roles
  * operativos, para consultarlos en el wizard de O/T) y se GESTIONA/escribe con
@@ -60,7 +74,34 @@ export class PasoMetodoService extends BaseCrudService {
       softDelete: true,
     });
   }
+
+  /** Aplica el cambio y deja la versión de los pasos del método en la misma transacción. */
+  async conVersion<T>(tenantId: string, catMetodoIds: string[], motivo: string, usuarioId: string | null | undefined, cambio: (tx: any) => Promise<T>): Promise<T> {
+    return this.prisma.$transaction(async (tx) => {
+      const r = await cambio(tx);
+      for (const clave of [...new Set(catMetodoIds)].sort()) await versionarCircuito(tx, { tenantId, tipo: "PASOS_METODO", clave, motivo, usuarioId });
+      return r;
+    });
+  }
+
+  versiones(tenantId: string, catMetodoId: string) {
+    return versionesCircuito(this.prisma, tenantId, "PASOS_METODO", catMetodoId);
+  }
+
+  comparar(tenantId: string, catMetodoId: string, a: number, b: number) {
+    return compararVersiones(this.prisma, tenantId, "PASOS_METODO", catMetodoId, a, b);
+  }
 }
+
+const ReordenarBody = z.object({
+  catMetodoId: z.string().uuid(),
+  pasos: z.array(z.object({ id: z.string().uuid(), orden: z.number().int().min(0).max(9999) })).min(1).max(200),
+});
+const uuid = (v: unknown): string => {
+  const r = z.string().uuid().safeParse(v);
+  if (!r.success) throw new BadRequestException("Indique el método (catMetodoId).");
+  return r.data;
+};
 
 const PasoMetodoCreate = z.object({
   catMetodoId: z.string().uuid(),
@@ -73,6 +114,8 @@ const PasoMetodoCreate = z.object({
   obligatorio: z.boolean().default(true),
   activo: z.boolean().default(true),
 });
+
+const PasoMetodoUpdate = PasoMetodoCreate.partial();
 
 /** Tenant del usuario autenticado (lo inyecta JwtStrategy en req.user). */
 function tenantDe(req: any): string | undefined {
@@ -89,7 +132,7 @@ export class PasoMetodoController extends BaseCrudController {
   protected createSchema = PasoMetodoCreate;
   // En update, catMetodoId no es reasignable desde el form (se omite en la UI),
   // pero se admite parcial por si acaso; BaseCrudService nunca toca el tenant.
-  protected updateSchema = PasoMetodoCreate.partial();
+  protected updateSchema = PasoMetodoUpdate;
   constructor(protected svc: PasoMetodoService) {
     super();
   }
@@ -116,6 +159,60 @@ export class PasoMetodoController extends BaseCrudController {
       { page: parseInt(page), limit: parseInt(limit), search, where },
       tenantDe(req),
     );
+  }
+
+  @Get("versiones")
+  @ApiOperation({ summary: "Versiones de los pasos de un método, con lo que cambió en cada una" })
+  async versiones(@Query("catMetodoId") catMetodoId: string, @Req() req: any) {
+    return { data: await this.svc.versiones(tenantDe(req) ?? "", uuid(catMetodoId)) };
+  }
+
+  @Get("versiones/comparar")
+  @ApiOperation({ summary: "Comparación entre dos versiones de los pasos de un método" })
+  comparar(@Query("catMetodoId") catMetodoId: string, @Query("a", ParseIntPipe) a: number, @Query("b", ParseIntPipe) b: number, @Req() req: any) {
+    return this.svc.comparar(tenantDe(req) ?? "", uuid(catMetodoId), a, b);
+  }
+
+  @Post()
+  override async crear(@Body() body: unknown, @Req() req: any) {
+    const dto = PasoMetodoCreate.parse(body);
+    const motivo = exigirMotivoCircuito((body as any)?.motivo);
+    const tenantId = tenantDe(req) ?? "";
+    return this.svc.conVersion(tenantId, [dto.catMetodoId], motivo, req?.user?.sub, (tx) => tx.pasoMetodo.create({ data: { ...dto, tenantId } }));
+  }
+
+  /** Cambia el orden de varios pasos del método a la vez (una sola versión). */
+  @Post("reordenar")
+  @RequierePermiso("catalogo.gestionar")
+  @ApiOperation({ summary: "Reordena los pasos de un método" })
+  async reordenar(@Body() body: unknown, @Req() req: any) {
+    const dto = ReordenarBody.parse(body);
+    const motivo = exigirMotivoCircuito((body as any)?.motivo);
+    const tenantId = tenantDe(req) ?? "";
+    return this.svc.conVersion(tenantId, [dto.catMetodoId], motivo, req?.user?.sub, async (tx) => {
+      for (const p of dto.pasos)
+        await tx.pasoMetodo.updateMany({ where: { id: p.id, tenantId, catMetodoId: dto.catMetodoId, deletedAt: null }, data: { orden: p.orden } });
+      return { ok: true };
+    });
+  }
+
+  @Patch(":id")
+  override async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    const dto = PasoMetodoUpdate.parse(body);
+    const motivo = exigirMotivoCircuito((body as any)?.motivo);
+    const tenantId = tenantDe(req) ?? "";
+    const actual: any = await this.svc.detalle(id, tenantId);
+    return this.svc.conVersion(tenantId, [actual.catMetodoId, dto.catMetodoId ?? actual.catMetodoId], motivo, req?.user?.sub, (tx) =>
+      tx.pasoMetodo.update({ where: { id }, data: dto }),
+    );
+  }
+
+  @Delete(":id")
+  override async eliminar(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    const motivo = exigirMotivoCircuito(req?.body?.motivo);
+    const tenantId = tenantDe(req) ?? "";
+    const actual: any = await this.svc.detalle(id, tenantId);
+    return this.svc.conVersion(tenantId, [actual.catMetodoId], motivo, req?.user?.sub, (tx) => tx.pasoMetodo.update({ where: { id }, data: { deletedAt: new Date() } }));
   }
 }
 

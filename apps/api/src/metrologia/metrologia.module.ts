@@ -1099,8 +1099,10 @@ export class MetrologiaController {
     const sinRevisor = cal.reemplaza_id || cal.reemplaza_numero ? motivoReemisionSinRevisor(c.pasos, req.user.sub) : null;
     if (sinRevisor) throw new ConflictException(sinRevisor);
     const yo = await firmanteDe(req.user.sub);
+    const versionFirmas = cal.unidad_id ? await this.versionMatriz(t, cal.unidad_id) : null;
     await this.transicion(id, "ENVIAR", cal.estado, req, null, `enviado_at = now(), enviado_by = $4::uuid, devuelto_motivo = NULL`, [], async (tx) => {
       await tx.$executeRawUnsafe(`DELETE FROM met_calibracion_firma WHERE calibracion_id = $1::uuid`, id);
+      await tx.$executeRawUnsafe(`UPDATE met_calibracion SET firmas_version_id = $2::uuid WHERE id = $1::uuid`, id, versionFirmas);
       await tx.$executeRawUnsafe(
         `INSERT INTO met_calibracion_firma (calibracion_id, orden, accion, rol_codigo, rol_nombre, unidad_codigo, usuario_id, nombre, grado, cargo, via)
          VALUES ($1::uuid, $2, 'ELABORA', $3, $4, $5, $6::uuid, $7, $8, $9, 'registro')`,
@@ -1566,11 +1568,16 @@ export class MetrologiaController {
   private async circuito(t: string, cal: any, cache?: Map<string, PasoFirmaCal[] | null>): Promise<Circuito> {
     let pasos: PasoFirmaCal[] | null = null;
     let errorMatriz: string | null = null;
+    // En circuito: sigue con la versión de la matriz con que se envió (contrato §4.5.2).
+    const versionId: string | null = !["en_revision", "en_firma"].includes(estadoDe(cal.estado)) ? null
+      : cal.__firmasVersion !== undefined ? cal.__firmasVersion
+      : (await prisma.$queryRawUnsafe<{ v: string | null }[]>(`SELECT firmas_version_id AS v FROM met_calibracion WHERE id = $1::uuid`, cal.id))[0]?.v ?? null;
     if (cal.unidad_id) {
-      if (cache?.has(cal.unidad_id)) pasos = cache.get(cal.unidad_id)!;
+      const clave = `${cal.unidad_id}|${versionId ?? ""}`;
+      if (cache?.has(clave)) pasos = cache.get(clave)!;
       else {
         try {
-          const r = await this.matriz.resolver(TIPO_DOC, cal.unidad_id, t);
+          const r = await this.matriz.resolver(TIPO_DOC, cal.unidad_id, t, versionId ? { reglasFijas: await this.matriz.reglasDeVersion(versionId) } : {});
           pasos = r.origen === "SIN_REGLAS" || !r.pasos.length ? null : (r.pasos as any[]).map((p) => ({
             orden: p.orden, accion: p.accion, obligatorio: p.obligatorio, descripcion: p.descripcion,
             rol: { codigo: p.rol.codigo, nombre: p.rol.nombre }, unidad: p.unidad ? { codigo: p.unidad.codigo } : null,
@@ -1582,7 +1589,7 @@ export class MetrologiaController {
           pasos = [];
           errorMatriz = String(e?.message ?? e).slice(0, 200);
         }
-        cache?.set(cal.unidad_id, pasos);
+        cache?.set(clave, pasos);
       }
     }
     const firmas = cal.__firmas ?? await prisma.$queryRawUnsafe<any[]>(
@@ -1592,6 +1599,12 @@ export class MetrologiaController {
     const p = pasos ? pasoPendiente(pasos, hechas) : { elabora: null, jefes: [], actual: null, ultimo: true };
     if (pasos && !pasos.length && !errorMatriz) errorMatriz = "la matriz no devolvió pasos";
     return { pasos, firmas, actual: p.actual, ultimo: p.ultimo, jefes: p.jefes, elabora: p.elabora, errorMatriz };
+  }
+
+  /** Versión vigente de la cadena de la matriz que aplica a la unidad (null si no hay). */
+  private async versionMatriz(t: string, unidadId: string): Promise<string | null> {
+    const r = await this.matriz.resolver(TIPO_DOC, unidadId, t).catch(() => null);
+    return r ? this.matriz.versionVigente(TIPO_DOC, r.unidadRegla?.id ?? null, t) : null;
   }
 
   /** Contexto de reglas de varias calibraciones (matriz por unidad en caché, firmas y registro en una consulta). */
@@ -1604,11 +1617,14 @@ export class MetrologiaController {
     const firmas = ids.length ? await prisma.$queryRawUnsafe<any[]>(
       `SELECT calibracion_id, orden, accion, rol_codigo, rol_nombre, unidad_codigo, usuario_id, nombre, grado, cargo, via, firmado_at
          FROM met_calibracion_firma WHERE calibracion_id = ANY($1::uuid[]) ORDER BY orden`, ids) : [];
+    const versiones = new Map<string, string | null>(
+      (ids.length ? await prisma.$queryRawUnsafe<{ id: string; v: string | null }[]>(`SELECT id, firmas_version_id AS v FROM met_calibracion WHERE id = ANY($1::uuid[])`, ids) : []).map((x) => [x.id, x.v]),
+    );
     const out = [];
     for (const cal of cals) {
       const e = estadoDe(cal.estado);
       const propias = firmas.filter((f) => f.calibracion_id === cal.id).map(({ calibracion_id, ...f }) => f);
-      const c = await this.circuito(t, { ...cal, __firmas: propias }, cache);
+      const c = await this.circuito(t, { ...cal, __firmas: propias, __firmasVersion: versiones.get(cal.id) ?? null }, cache);
       const enCircuito = e === "en_revision" || e === "en_firma";
       const hechas: FirmaHecha[] = propias.map((f: any) => ({ orden: f.orden, usuarioId: f.usuario_id, accion: f.accion }));
       // ¿El usuario es responsable del paso pendiente solo como alternativo (metrólogo que emite)?

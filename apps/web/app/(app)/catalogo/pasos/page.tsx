@@ -12,6 +12,8 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { errorMensaje } from "@/lib/apiError";
+import HistorialCircuito from "@/components/ui/HistorialCircuito";
+import { usePedirMotivo } from "@/components/ui/PedirMotivo";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "/api";
 
@@ -75,6 +77,8 @@ export default function PasosMetodoPage() {
   // --- formulario alta/edición ---
   const [form, setForm] = useState<Partial<Paso> | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
+
+  const { pedirMotivo, dialogo } = usePedirMotivo();
 
   const buscarMetodos = useCallback(async () => {
     setCargandoMet(true);
@@ -155,6 +159,9 @@ export default function PasosMetodoPage() {
     if (form.unidad) payload.unidad = form.unidad;
     if (form.formato) payload.formato = form.formato;
     if (form.instruccion) payload.instruccion = form.instruccion;
+    const motivo = await pedirMotivo(editId ? "Cambiar el paso" : "Agregar un paso");
+    if (!motivo) return;
+    payload.motivo = motivo;
     try {
       if (editId) await apiFetch(`pasos-metodo/${editId}`, { method: "PATCH", body: JSON.stringify(payload) });
       else await apiFetch("pasos-metodo", { method: "POST", body: JSON.stringify(payload) });
@@ -167,9 +174,10 @@ export default function PasosMetodoPage() {
 
   async function eliminar(p: Paso) {
     if (!metodo) return;
-    if (!confirm(`¿Eliminar el paso "${p.nombre}"?`)) return;
+    const motivo = await pedirMotivo(`Eliminar el paso «${p.nombre}»`);
+    if (!motivo) return;
     try {
-      await apiFetch(`pasos-metodo/${p.id}`, { method: "DELETE" });
+      await apiFetch(`pasos-metodo/${p.id}`, { method: "DELETE", body: JSON.stringify({ motivo }) });
       if (editId === p.id) cerrar();
       await cargarPasos(metodo);
     } catch (e: any) {
@@ -184,9 +192,13 @@ export default function PasosMetodoPage() {
     if (otro < 0 || otro >= pasos.length) return;
     const a = pasos[idx];
     const b = pasos[otro];
+    const motivo = await pedirMotivo(`Mover el paso «${a.nombre}»`);
+    if (!motivo) return;
     try {
-      await apiFetch(`pasos-metodo/${a.id}`, { method: "PATCH", body: JSON.stringify({ orden: b.orden }) });
-      await apiFetch(`pasos-metodo/${b.id}`, { method: "PATCH", body: JSON.stringify({ orden: a.orden }) });
+      await apiFetch("pasos-metodo/reordenar", {
+        method: "POST",
+        body: JSON.stringify({ catMetodoId: metodo.id, motivo, pasos: [{ id: a.id, orden: b.orden }, { id: b.id, orden: a.orden }] }),
+      });
       await cargarPasos(metodo);
     } catch (e: any) {
       setError(e.message);
@@ -198,9 +210,11 @@ export default function PasosMetodoPage() {
       <h1 className="page">Pasos / campos por método</h1>
       <p className="subtitle">
         Definición editable de los pasos que el analista captura para cada método (StarLIMS ANALFIELDS).
-        Elige un método y gestiona sus pasos: nombre, tipo, unidad, formato, instrucción y si es obligatorio.
+        Elige un método y gestiona sus pasos: nombre, tipo, unidad, formato, instrucción y si es obligatorio. Cada cambio pide motivo
+        y deja una versión; los ensayos ya capturados siguen con los pasos con que se iniciaron.
       </p>
       {error && <div className="alert warn">{error}</div>}
+      {dialogo}
 
       {/* 1 · Selección de método */}
       <div className="card">
@@ -343,6 +357,7 @@ export default function PasosMetodoPage() {
               </tbody>
             </table>
           </div>
+          <HistorialCircuito ruta={`/pasos-metodo/versiones?catMetodoId=${metodo.id}`} recarga={pasos} />
         </div>
       )}
     </div>

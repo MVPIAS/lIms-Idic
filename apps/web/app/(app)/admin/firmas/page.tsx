@@ -17,6 +17,8 @@ import {
   AdminGuard, CabeceraAdmin, Campo, EstadoError, EstadoVacio, IconoUnidad, Skeleton, SkeletonLineas,
   useCarga, useConfirm, useToast,
 } from "@/components/admin/ui";
+import HistorialCircuito from "@/components/ui/HistorialCircuito";
+import { usePedirMotivo } from "@/components/ui/PedirMotivo";
 import { SelectorUnidad } from "@/components/admin/Selectores";
 
 export default function FirmasPage() {
@@ -77,7 +79,7 @@ function Firmas() {
   return (
     <div>
       <CabeceraAdmin icono="✍" titulo="Matriz de firmas"
-        subtitulo="Define, para cada tipo de documento, quién lo revisa, aprueba, firma y oficializa, y en qué orden. El sistema busca a las personas según la estructura y los jefes de cada unidad." />
+        subtitulo="Define, para cada tipo de documento, quién lo revisa, aprueba, firma y oficializa, y en qué orden. El sistema busca a las personas según la estructura y los jefes de cada unidad. Cada cambio pide motivo y deja una versión; los documentos ya emitidos conservan sus pasos." />
 
       {/* Tipos de documento */}
       <div className="flex gap-1 flex-wrap mb-3" role="tablist" aria-label="Tipo de documento">
@@ -103,6 +105,7 @@ function Firmas() {
                     )}
                   </p>
                   <EditorCadena reglas={general} tipo={tipo} unidadId={null} roles={listaRoles} onCambio={recargar} />
+                  <HistorialCircuito ruta={`/firmas-matriz/versiones?tipoDocumento=${tipo}`} recarga={reglas.data} />
                 </>
               )}
             </div>
@@ -159,13 +162,16 @@ function EditorCadena({ reglas, tipo, unidadId, roles, onCambio }: {
   const [editId, setEditId] = useState<string | null>(null);
   const [agregando, setAgregando] = useState(false);
   const [ocupado, setOcupado] = useState(false);
+  const { pedirMotivo, dialogo } = usePedirMotivo();
 
   async function mover(i: number, dir: -1 | 1) {
     const a = reglas[i], b = reglas[i + dir];
     if (!a || !b) return;
+    const motivo = await pedirMotivo(`Mover el paso ${a.orden}`);
+    if (!motivo) return;
     setOcupado(true);
     try {
-      await Promise.all([adminApi.actualizarFirma(a.id, { orden: b.orden }), adminApi.actualizarFirma(b.id, { orden: a.orden })]);
+      await adminApi.cambiosFirmas({ motivo, actualizar: [{ id: a.id, datos: { orden: b.orden } }, { id: b.id, datos: { orden: a.orden } }] });
       await onCambio();
     } catch (e) { toast.error(e); } finally { setOcupado(false); }
   }
@@ -175,17 +181,20 @@ function EditorCadena({ reglas, tipo, unidadId, roles, onCambio }: {
       mensaje: <>Se quitará «{ACCION_FIRMA[r.accion]?.label} · {r.rol?.nombre}» de la cadena. Los pasos siguientes se renumeran.</>,
     });
     if (!ok) return;
+    const motivo = await pedirMotivo(`Quitar el paso ${r.orden}`);
+    if (!motivo) return;
     setOcupado(true);
     try {
-      await adminApi.eliminarFirma(r.id);
       const siguientes = reglas.filter((x) => x.orden > r.orden);
-      await Promise.all(siguientes.map((x) => adminApi.actualizarFirma(x.id, { orden: x.orden - 1 })));
+      await adminApi.cambiosFirmas({ motivo, eliminar: [r.id], actualizar: siguientes.map((x) => ({ id: x.id, datos: { orden: x.orden - 1 } })) });
       toast.ok("Paso quitado.");
       await onCambio();
     } catch (e) { toast.error(e); } finally { setOcupado(false); }
   }
   async function guardar(r: ReglaFirma | null, f: PasoForm) {
     if (!f.rolId) { toast.error("Elige el rol que realiza el paso."); return false; }
+    const motivo = await pedirMotivo(r ? `Cambiar el paso ${r.orden}` : "Agregar un paso");
+    if (!motivo) return false;
     setOcupado(true);
     try {
       const datos = {
@@ -195,8 +204,8 @@ function EditorCadena({ reglas, tipo, unidadId, roles, onCambio }: {
       };
       // Solo se envía el alternativo si cambió (así queda constancia de cuándo se fijó o quitó).
       const mismoAlt = r && (r.rolAlternativoId ?? "") === f.rolAlternativoId && (!f.rolAlternativoId || (r.nivelUnidadAlternativo ?? "MISMA") === f.nivelUnidadAlternativo);
-      if (r) await adminApi.actualizarFirma(r.id, mismoAlt ? { accion: f.accion, rolId: f.rolId, nivelUnidad: f.nivelUnidad, obligatorio: f.obligatorio } : datos);
-      else await adminApi.crearFirma({ ...datos, ...(f.rolAlternativoId ? {} : { rolAlternativoId: undefined, nivelUnidadAlternativo: undefined }), tipoDocumento: tipo, unidadId, orden: (reglas[reglas.length - 1]?.orden ?? 0) + 1, activo: true });
+      if (r) await adminApi.cambiosFirmas({ motivo, actualizar: [{ id: r.id, datos: mismoAlt ? { accion: f.accion, rolId: f.rolId, nivelUnidad: f.nivelUnidad, obligatorio: f.obligatorio } : datos }] });
+      else await adminApi.cambiosFirmas({ motivo, crear: [{ ...datos, ...(f.rolAlternativoId ? {} : { rolAlternativoId: undefined, nivelUnidadAlternativo: undefined }), tipoDocumento: tipo, unidadId, orden: (reglas[reglas.length - 1]?.orden ?? 0) + 1, activo: true }] });
       toast.ok(r ? "Paso actualizado." : "Paso agregado.");
       setEditId(null); setAgregando(false);
       await onCambio();
@@ -205,6 +214,8 @@ function EditorCadena({ reglas, tipo, unidadId, roles, onCambio }: {
   }
 
   return (
+    <>
+    {dialogo}
     <div className={`flex gap-2 overflow-x-auto pb-2 items-stretch ${ocupado ? "opacity-60 pointer-events-none" : ""}`}>
       {reglas.length === 0 && !agregando && (
         <div className="text-[12px] text-[var(--muted)] self-center pr-2">Sin pasos.</div>
@@ -231,6 +242,7 @@ function EditorCadena({ reglas, tipo, unidadId, roles, onCambio }: {
         </button>
       )}
     </div>
+    </>
   );
 }
 
@@ -327,20 +339,24 @@ function Excepcion({ unidad, unidadId, reglas, tipo, roles, onCambio }: {
   const toast = useToast();
   const confirmar = useConfirm();
   const [abierta, setAbierta] = useState(false);
+  const { pedirMotivo, dialogo } = usePedirMotivo();
   async function eliminar() {
     const ok = await confirmar({
       titulo: `¿Eliminar la excepción de ${unidad?.codigo ?? "la unidad"}?`, peligro: true, confirmar: "Eliminar excepción",
       mensaje: <>Se borrarán sus {reglas.length} paso(s) y {unidad?.codigo ?? "la unidad"} volverá a usar la regla general de «{TIPO_DOCUMENTO[tipo].label}».</>,
     });
     if (!ok) return;
+    const motivo = await pedirMotivo(`Eliminar la excepción de ${unidad?.codigo ?? "la unidad"}`);
+    if (!motivo) return;
     try {
-      await Promise.all(reglas.map((r) => adminApi.eliminarFirma(r.id)));
+      await adminApi.cambiosFirmas({ motivo, eliminar: reglas.map((r) => r.id) });
       toast.ok("Excepción eliminada.");
       await onCambio();
     } catch (e) { toast.error(e); }
   }
   return (
     <div className="rounded-lg border border-[var(--line)] bg-[#fafcfd]">
+      {dialogo}
       <div className="flex items-center gap-2 p-2 cursor-pointer" onClick={() => setAbierta((a) => !a)}>
         <span className="text-[10px] text-[var(--muted)] w-4" aria-hidden>{abierta ? "▼" : "▶"}</span>
         {unidad && <IconoUnidad tipo={unidad.tipo} size={24} />}
@@ -354,6 +370,7 @@ function Excepcion({ unidad, unidadId, reglas, tipo, roles, onCambio }: {
       {abierta && (
         <div className="px-2 pb-2">
           <EditorCadena reglas={reglas} tipo={tipo} unidadId={unidadId} roles={roles} onCambio={onCambio} />
+          <HistorialCircuito ruta={`/firmas-matriz/versiones?tipoDocumento=${tipo}&unidadId=${unidadId}`} recarga={reglas} />
         </div>
       )}
     </div>
@@ -368,23 +385,26 @@ function NuevaExcepcion({ tipo, unidades, ocupadas, general, roles, onCambio }: 
   const [unidadId, setUnidadId] = useState<string | null>(null);
   const [copiar, setCopiar] = useState(true);
   const [ocupado, setOcupado] = useState(false);
+  const { pedirMotivo, dialogo } = usePedirMotivo();
   const puedeCopiar = general.length > 0;
   const usarCopia = copiar && puedeCopiar;
 
   async function crear(primerPaso?: PasoForm): Promise<boolean> {
     if (!unidadId) { toast.error("Elige la unidad."); return false; }
     if (!usarCopia && !primerPaso?.rolId) { toast.error("Elige el rol del primer paso."); return false; }
+    const motivo = await pedirMotivo("Crear la excepción de la unidad");
+    if (!motivo) return false;
     setOcupado(true);
     try {
       if (usarCopia) {
-        // secuencial para conservar el orden
-        for (const g of general) {
-          await adminApi.crearFirma({ tipoDocumento: tipo, unidadId, orden: g.orden, accion: g.accion, rolId: g.rolId, nivelUnidad: g.nivelUnidad, obligatorio: g.obligatorio, activo: true, ...(g.rolAlternativoId ? { rolAlternativoId: g.rolAlternativoId, nivelUnidadAlternativo: g.nivelUnidadAlternativo ?? "MISMA" } : {}) });
-        }
+        await adminApi.cambiosFirmas({
+          motivo,
+          crear: general.map((g) => ({ tipoDocumento: tipo, unidadId, orden: g.orden, accion: g.accion, rolId: g.rolId, nivelUnidad: g.nivelUnidad, obligatorio: g.obligatorio, activo: true, ...(g.rolAlternativoId ? { rolAlternativoId: g.rolAlternativoId, nivelUnidadAlternativo: g.nivelUnidadAlternativo ?? "MISMA" } : {}) })),
+        });
         toast.ok("Excepción creada a partir de la regla general. Ábrela para ajustar sus pasos.");
       } else if (primerPaso) {
         const { rolAlternativoId: alt, nivelUnidadAlternativo: nivelAlt, ...base } = primerPaso;
-        await adminApi.crearFirma({ ...base, ...(alt ? { rolAlternativoId: alt, nivelUnidadAlternativo: nivelAlt } : {}), tipoDocumento: tipo, unidadId, orden: 1, activo: true });
+        await adminApi.cambiosFirmas({ motivo, crear: [{ ...base, ...(alt ? { rolAlternativoId: alt, nivelUnidadAlternativo: nivelAlt } : {}), tipoDocumento: tipo, unidadId, orden: 1, activo: true }] });
         toast.ok("Excepción creada. Ábrela para agregarle más pasos.");
       }
       setAbierto(false); setUnidadId(null); setCopiar(true);
@@ -396,6 +416,7 @@ function NuevaExcepcion({ tipo, unidades, ocupadas, general, roles, onCambio }: 
   if (!abierto) return <button className="btn accent sm mt-3" onClick={() => { setAbierto(true); setCopiar(puedeCopiar); }}>＋ Nueva excepción</button>;
   return (
     <div className={`mt-3 rounded-lg border-2 border-[var(--accent)] p-3 bg-white ${ocupado ? "opacity-60 pointer-events-none" : ""}`}>
+      {dialogo}
       <div className="grid gap-3 sm:grid-cols-[1fr_auto] items-end">
         <Campo label="Unidad con firma distinta">
           <SelectorUnidad unidades={unidades} value={unidadId} onChange={setUnidadId} excluir={ocupadas} ariaLabel="Unidad de la excepción" />

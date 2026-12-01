@@ -57,3 +57,7 @@ ON CONFLICT DO NOTHING;
 -- Va aquí porque este fichero es siempre el último.
 -- -----------------------------------------------------------------------------
 SELECT plantilla_sincronizar_versiones();
+
+-- Versiones de los circuitos (align_cierre_contrato.sql): lo que un SQL posterior haya cambiado
+-- en la matriz de firmas o en los pasos por método queda como versión nueva (origen «instalacion»).
+SELECT fn_circuito_sincronizar();

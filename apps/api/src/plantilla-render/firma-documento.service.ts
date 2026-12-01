@@ -78,7 +78,11 @@ export class FirmaDocumentoService {
       },
     });
     if (!cert) throw new NotFoundException(`Documento ${id} no encontrado`);
-    return cert;
+    const [v] = await this.prisma.$queryRawUnsafe<{ numero: number; fecha: Date }[]>(
+      `SELECT v.numero, v.created_at AS fecha FROM certificado c JOIN circuito_version v ON v.id = c.firmas_version_id WHERE c.id = $1::uuid`,
+      id,
+    );
+    return { ...cert, firmasVersion: v ? { numero: Number(v.numero), fecha: v.fecha } : null };
   }
 
   /** Vista del documento para la pantalla: estado, pasos, paso actual y qué puede hacer el usuario. */
@@ -117,6 +121,7 @@ export class FirmaDocumentoService {
       id: cert.id,
       numero: cert.numero ?? cert.codigo,
       version: cert.version,
+      firmasVersion: cert.firmasVersion,
       reemplazaId: cert.reemplazaId,
       tipo: cert.tipo,
       tipoDocumento: cert.tipoDocumento,

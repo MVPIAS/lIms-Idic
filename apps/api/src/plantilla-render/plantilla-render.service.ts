@@ -1387,6 +1387,8 @@ export class PlantillaRenderService {
     let pasos: PasoNuevo[] = [];
     let pasosOmitidos: { orden: number; accion: string; rolNombre: string; unidadCodigo: string | null; motivo: string }[] = [];
     const otInterna = esOtInterna(ot.origenTrabajo);
+    // Unidad de la regla aplicada (null = general): con ella se sabe la versión de la matriz.
+    let unidadReglaFirmas: string | null = null;
     if (!unidadDoc) {
       if (!coberturaIncompleta)
         faltantes.push(
@@ -1397,6 +1399,7 @@ export class PlantillaRenderService {
       const res = await this.matriz.resolver(tipoDocumento, unidadDoc, ot.tenantId, { otInterna });
       const r = pasosDesdeMatriz(res);
       pasos = r.pasos;
+      unidadReglaFirmas = res.unidadRegla?.id ?? null;
       pasosOmitidos = (res.omitidos ?? []).map((p) => ({
         orden: p.orden,
         accion: p.accion,
@@ -1492,6 +1495,7 @@ export class PlantillaRenderService {
       plantilla,
       resultados: { total: resultados.length, aprobados: resultados.filter((r) => r.estado === "aprobado").length },
       pasos,
+      unidadReglaFirmas,
       otInterna,
       pasosOmitidos,
     };
@@ -1847,6 +1851,11 @@ export class PlantillaRenderService {
           responsables: p.responsables as any,
         })),
       });
+
+      // Versión de la matriz de firmas con que se inicia su circuito (align_cierre_contrato.sql).
+      const versionFirmas = await this.matriz.versionVigente(cond.tipoDocumento, cond.unidadReglaFirmas, tenantId);
+      if (versionFirmas)
+        await tx.$executeRaw`UPDATE certificado SET firmas_version_id = ${versionFirmas}::uuid WHERE id = ${cert.id}::uuid`;
 
       // Reemisión desde un documento devuelto: el devuelto queda anulado; la
       // nueva versión apunta a él por reemplaza_id.

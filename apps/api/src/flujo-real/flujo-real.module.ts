@@ -43,6 +43,7 @@ import { EVALUACIONES, evaluacionDe, planEdicion, sinCondicion, tipoDatoDe, vere
 import { calcularCaptura, CapturaError, variablesDeCaptura } from "../laboratorio/captura-estandar";
 import { condicionesSegunMetodo, explicacionFactor, leerReglasResultado } from "../laboratorio/reglas-resultado";
 import { evaluarReglas, leerReglas, modoReglas, textoRegla, type AvisoAceptacion, type ModoReglas } from "../laboratorio/reglas-aceptacion";
+import { pasosDeEnsayosIniciados, type PasoDeVersion } from "../common/circuito-version";
 import { leerCondicion2, leerPlanClases } from "../laboratorio/requisito-compuesto";
 import { aplicarEtAMuestra } from "../especificacion-tecnica/aplicar-et";
 import { erroresAsignacion } from "../especificacion-tecnica/reglas-et";
@@ -691,13 +692,14 @@ export class PuenteAnalisisService {
   }
 
   /** Reglas de aceptación y valores por defecto de las lecturas del método (ALI-D4). */
-  private async capturaDelMetodo(catMetodoId: string | null) {
+  private async capturaDelMetodo(catMetodoId: string | null, resultadoId?: string) {
     if (!catMetodoId) return { reglas: [], camposDefecto: null as Record<string, number> | null };
     const [m] = await this.prisma.$queryRawUnsafe<{ reglas_captura: unknown }[]>(
       `SELECT reglas_captura FROM cat_metodo WHERE id = $1::uuid`,
       catMetodoId,
     );
-    const pasos = await this.prisma.$queryRawUnsafe<{ valor_defecto: string | number | null }[]>(
+    const iniciado = resultadoId ? (await pasosDeEnsayosIniciados(this.prisma, [resultadoId])).get(resultadoId) : undefined;
+    const pasos = iniciado?.pasos ?? await this.prisma.$queryRawUnsafe<{ valor_defecto: string | number | null }[]>(
       `SELECT valor_defecto FROM paso_metodo WHERE cat_metodo_id = $1::uuid AND activo AND deleted_at IS NULL ORDER BY orden, created_at`,
       catMetodoId,
     );
@@ -1064,7 +1066,7 @@ export class PuenteAnalisisService {
     if (cond.errores.length) throw new BadRequestException(cond.errores.join(" "));
 
     let calc;
-    const metodoCaptura = variante ? null : await this.capturaDelMetodo(resultado.catMetodoId ?? null);
+    const metodoCaptura = variante ? null : await this.capturaDelMetodo(resultado.catMetodoId ?? null, resultado.id);
     if (variante) {
       // Valor ya decidido por el formulario especializado (su dato primario queda en su registro).
       const r = variante.registro;
@@ -1456,15 +1458,15 @@ export class PuenteAnalisisService {
       : [];
     type CampoCaptura = { nombre: string; unidad: string | null; valorDefecto: number | null; simbolo: string | null; porConfirmar: boolean; instruccion: string | null };
     const camposPorMetodo: Record<string, CampoCaptura[]> = {};
-    for (const p of pasos)
-      (camposPorMetodo[p.cat_metodo_id] ??= []).push({
-        nombre: p.nombre,
-        unidad: p.unidad,
-        valorDefecto: p.valor_defecto != null && Number.isFinite(Number(p.valor_defecto)) ? Number(p.valor_defecto) : null,
-        simbolo: p.simbolo ?? null,
-        porConfirmar: !!p.por_confirmar,
-        instruccion: p.instruccion ?? null,
-      });
+    const campoCaptura = (p: PasoDeVersion): CampoCaptura => ({
+      nombre: p.nombre,
+      unidad: p.unidad,
+      valorDefecto: p.valor_defecto != null && Number.isFinite(Number(p.valor_defecto)) ? Number(p.valor_defecto) : null,
+      simbolo: p.simbolo ?? null,
+      porConfirmar: !!p.por_confirmar,
+      instruccion: p.instruccion ?? null,
+    });
+    for (const p of pasos) (camposPorMetodo[p.cat_metodo_id] ??= []).push(campoCaptura(p));
     // Reglas de aceptación y nota de la captura del método (ALI-D4) y avisos aceptados al guardar.
     const metodosCaptura = metodoIds.length
       ? await this.prisma.$queryRawUnsafe<{ id: string; reglas_captura: unknown; nota_captura: string | null; decimales_resultado: number | null; condiciones_ambientales: string | null }[]>(
@@ -1476,6 +1478,10 @@ export class PuenteAnalisisService {
       metodosCaptura.map((m) => [m.id, { reglas: leerReglas(m.reglas_captura), nota: m.nota_captura ?? null, resultado: leerReglasResultado(m) }]),
     );
     const idsResultado = resultados.map((r) => r.id);
+    // Ensayos capturados con una versión anterior de los pasos del método: conservan los suyos (§4.5.2).
+    const iniciados = new Map(
+      [...(await pasosDeEnsayosIniciados(this.prisma, idsResultado))].map(([rid, v]) => [rid, { numero: v.numero, campos: v.pasos.map(campoCaptura) }]),
+    );
     const avisosFilas = idsResultado.length
       ? await this.prisma.$queryRawUnsafe<{ id: string; avisos_aceptacion: unknown }[]>(
           `SELECT id, avisos_aceptacion FROM resultado WHERE id = ANY($1::uuid[]) AND avisos_aceptacion IS NOT NULL`,
@@ -1548,7 +1554,9 @@ export class PuenteAnalisisService {
           nCampos: t.nCampos,
           formulaLegado: cat.formulaLegado ?? null,
           formulaMotivo: cat.formulaMotivo ?? (r.formula && !t.expr ? t.motivo ?? null : null),
-          campos: r.catMetodoId ? camposPorMetodo[r.catMetodoId] ?? [] : [],
+          campos: iniciados.get(r.id)?.campos ?? (r.catMetodoId ? camposPorMetodo[r.catMetodoId] ?? [] : []),
+          // Versión (anterior a la vigente) de los pasos del método con que se inició; null = la vigente.
+          pasosVersion: iniciados.get(r.id)?.numero ?? null,
           reglasAceptacion: r.catMetodoId
             ? (capturaMetodo.get(r.catMetodoId)?.reglas ?? []).map((g) => ({ ...g, texto: textoRegla(g) }))
             : [],

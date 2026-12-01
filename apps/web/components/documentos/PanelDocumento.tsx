@@ -257,6 +257,11 @@ export default function PanelDocumento({
       )}
 
       {/* Pasos de firma */}
+      {doc.firmasVersion && (
+        <p style={{ margin: "10px 0 0", fontSize: 11.5, color: "var(--muted)" }}>
+          Circuito iniciado con la versión {doc.firmasVersion.numero} de la matriz de firmas: los cambios posteriores no lo modifican.
+        </p>
+      )}
       <table className="data" style={{ marginTop: 12 }}>
         <thead>
           <tr><th>#</th><th>Acción</th><th>Rol · unidad</th><th>Responsables</th><th>Estado</th></tr>
