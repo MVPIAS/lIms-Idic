@@ -1111,7 +1111,7 @@ export class OtController {
     // Verifica existencia + pertenencia al tenant antes de actualizar.
     const actual = await this.prisma.ordenTrabajo.findFirst({
       where: { id, ...(tenantId ? { tenantId } : {}) },
-      select: { id: true, flujoInstanciaId: true, estado: true, unidadPrincipal: true },
+      select: { id: true, flujoInstanciaId: true, estado: true, unidadPrincipal: true, tenantId: true, fechaCompromiso: true },
     });
     if (!actual) throw new NotFoundException(`OT ${id} no encontrada`);
     await this.alcance.exigirUnidad(req, actual.unidadPrincipal, `la OT ${id}`);
@@ -1161,6 +1161,17 @@ export class OtController {
       },
       include: { cliente: true, unidad: SELECT_UNIDAD },
     });
+
+    // Historial de la OT: el cambio del compromiso (indicador «modificación de plazos»).
+    const compromisoAntes = actual.fechaCompromiso?.toISOString().slice(0, 10) ?? null;
+    if (fechaCompromiso !== undefined && (fechaCompromiso ?? null) !== compromisoAntes)
+      await this.prisma.$executeRawUnsafe(
+        `INSERT INTO ot_historial (tenant_id, ot_id, tipo, detalle, usuario_id) VALUES ($1::uuid, $2::uuid, 'fecha_compromiso', $3::jsonb, $4::uuid)`,
+        actual.tenantId,
+        id,
+        JSON.stringify({ desde: compromisoAntes, hacia: fechaCompromiso ?? null, motivo: null }),
+        req.user?.sub ?? null,
+      );
 
     if (!versionId) return ot;
     return this.instanciarYEnlazar(id, versionId, tenantId ?? DEV_TENANT, req);

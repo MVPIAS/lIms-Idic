@@ -60,7 +60,7 @@ export default function ReportesPage() {
     <div>
       <h1 className="page">Reportes e indicadores</h1>
       <p className="subtitle">
-        Indicadores de gestión (KPIs, §4.5.3), tendencias en tiempo real e históricas (§4.5.7) y exportación de datos a CSV con filtros (§4.6.6 / §4.6.7).
+        Indicadores de gestión, tendencias y exportación de datos a Excel o CSV con filtros.
         Todos los reportes son de solo lectura y respetan el rango de fechas seleccionado.
         {listo && !unidadGlobal && " Las cifras corresponden a los laboratorios de su alcance."}
       </p>
@@ -293,6 +293,45 @@ function Plazos({ rango }: { rango: string }) {
           </tbody>
         </table>
       </div>
+      <PlazosModificados rango={rango} />
+    </div>
+  );
+}
+
+/** Modificación de plazos: OT que cambiaron su compromiso en el período, por laboratorio y con su motivo. */
+function PlazosModificados({ rango }: { rango: string }) {
+  const { data, error, loading } = useReporte("/reportes/plazos-modificados", rango);
+  if (loading || error) return <Estado error={error} loading={loading} />;
+  return (
+    <div className="card card--table" style={{ marginTop: 12 }}>
+      <h2 style={{ padding: "0 4px" }}>Modificación de plazos</h2>
+      <p className="subtitle" style={{ padding: "0 4px" }}>OT a las que se les cambió la fecha de compromiso en el período (por la fecha del cambio). La primera fecha fijada no cuenta.</p>
+      <table className="data">
+        <thead><tr><th>Laboratorio</th><th className="num">OT con cambio</th><th className="num">Cambios</th><th className="num">Postergaciones</th><th className="num">Adelantos</th><th className="num">Sin motivo</th><th className="num">Días prom.</th></tr></thead>
+        <tbody>
+          {data.porLaboratorio.map((m: any) => (
+            <tr key={m.laboratorio}>
+              <td>{m.laboratorio}</td><td className="num">{num(m.ot)}</td><td className="num">{num(m.cambios)}</td><td className="num">{num(m.postergaciones)}</td>
+              <td className="num">{num(m.adelantos)}</td><td className="num">{num(m.sinMotivo)}</td><td className="num">{m.diasPromedio == null ? "—" : num(m.diasPromedio, 1)}</td>
+            </tr>
+          ))}
+          {data.porLaboratorio.length === 0 && <tr><td colSpan={7} style={{ textAlign: "center", color: "var(--muted)", padding: 16 }}>Ninguna OT cambió su fecha de compromiso en el período.</td></tr>}
+        </tbody>
+      </table>
+      {data.cambios.length > 0 && (
+        <table className="data" style={{ marginTop: 10 }}>
+          <thead><tr><th>OT</th><th>Laboratorio</th><th>Cambio</th><th>Compromiso anterior</th><th>Compromiso nuevo</th><th>Motivo</th><th>Quién</th></tr></thead>
+          <tbody>
+            {data.cambios.slice(0, 200).map((c: any, i: number) => (
+              <tr key={i}>
+                <td className="codigo">{c.ot}</td><td>{c.laboratorio}</td><td>{fecha(c.fecha)}</td><td>{fecha(c.desde)}</td><td>{fecha(c.hacia)}</td>
+                <td>{c.motivo?.trim() || <span style={{ color: "var(--muted)" }}>Sin motivo</span>}</td><td>{c.usuario ?? "—"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+      {data.cambios.length > 200 && <p className="subtitle" style={{ padding: "0 4px" }}>Se muestran los 200 cambios más recientes de {num(data.cambios.length)}; todos están en el Excel de «Gestión».</p>}
     </div>
   );
 }

@@ -1,4 +1,4 @@
-import { hojasGestion, otPorLaboratorioEstado, plazosPorLaboratorio } from "./gestion";
+import { hojasGestion, modificacionesPorLaboratorio, otPorLaboratorioEstado, plazosPorLaboratorio } from "./gestion";
 
 describe("reporte de gestión (EP-00 9.4)", () => {
   it("cumplimiento de plazo, ciclo y atraso promedio por laboratorio", () => {
@@ -25,11 +25,27 @@ describe("reporte de gestión (EP-00 9.4)", () => {
       { laboratorio: "LQC", porEstado: { cerrada: 3, en_analisis: 1 }, total: 4 },
     ]);
   });
+  it("modificación de plazos: OT distintas, postergaciones, adelantos y cambios sin motivo", () => {
+    const c = (ot: string, laboratorio: string, desde: string, hacia: string, motivo: string | null) => ({ ot, laboratorio, fecha: "2026-12-01", desde, hacia, motivo, usuario: null });
+    expect(
+      modificacionesPorLaboratorio([
+        c("OT-1", "LQC", "2026-12-10", "2026-12-15", "Equipo en calibración"),
+        c("OT-1", "LQC", "2026-12-15", "2026-12-20", " "),
+        c("OT-2", "LQC", "2026-12-10", "2026-12-08", "Cliente lo pide"),
+        c("OT-3", "LPN", "2026-12-10", "2026-12-11", null),
+      ]),
+    ).toEqual([
+      { laboratorio: "LPN", ot: 1, cambios: 1, postergaciones: 1, adelantos: 0, sinMotivo: 1, diasPromedio: 1 },
+      { laboratorio: "LQC", ot: 2, cambios: 3, postergaciones: 2, adelantos: 1, sinMotivo: 1, diasPromedio: 2.7 },
+    ]);
+    expect(modificacionesPorLaboratorio([])).toEqual([]);
+  });
   it("el Excel lleva una hoja por sección con encabezados", () => {
     const h = hojasGestion({
       rango: { desde: "2026-01-01", hasta: null },
       otPorEstado: { estados: ["cerrada"], filas: [{ laboratorio: "LQC", porEstado: { cerrada: 1 }, total: 1 }] },
       plazos: [],
+      plazosModificados: { porLaboratorio: [], cambios: [{ ot: "OT-1", laboratorio: "LQC", fecha: "2026-12-01", desde: "2026-12-10", hacia: "2026-12-15", motivo: "PRUEBA", usuario: null }] },
       facturacionCentroCosto: [{ centroCosto: "CC1", nombre: "LQC", facturas: 1, neto: 100, total: 119, pagado: 119, saldo: 0 }],
       sinCobro: [],
       encuestas: [{ laboratorio: "LQC", registradas: 1, pendientes: 0, promedio: 6.5 }],
@@ -38,6 +54,7 @@ describe("reporte de gestión (EP-00 9.4)", () => {
     expect(h.map((x) => x.nombre)).toContain("Facturación por centro de costo");
     expect(h[0].filas[0]).toEqual(["Laboratorio", "Cerrada", "Total"]);
     expect(h.find((x) => x.nombre === "Cotización-OT-factura")!.filas[1]).toEqual(["2026-00001", "OT-1", "LQC", "Cerrada", "F-1", "pagada", 119]);
+    expect(h.find((x) => x.nombre === "Cambios de compromiso")!.filas[1]).toEqual(["OT-1", "LQC", "2026-12-01", "2026-12-10", "2026-12-15", 5, "PRUEBA", null]);
     expect(h.find((x) => x.nombre === "Período")!.filas[1][0]).toBe("Período: 2026-01-01 a hoy");
   });
 });

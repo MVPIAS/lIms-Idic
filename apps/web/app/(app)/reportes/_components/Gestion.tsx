@@ -92,6 +92,13 @@ export default function Gestion({ rango }: { rango: string }) {
         [1, 2, 3, 4, 5, 6, 7, 8],
       )}
       {tabla(
+        "Modificación de plazos",
+        ["Laboratorio", "OT con cambio", "Cambios", "Postergaciones", "Adelantos", "Sin motivo", "Días prom."],
+        d.plazosModificados.porLaboratorio.map((m: any) => [m.laboratorio, m.ot, m.cambios, m.postergaciones, m.adelantos, m.sinMotivo, n1(m.diasPromedio)]),
+        "Ninguna OT cambió su fecha de compromiso en el período.",
+        [1, 2, 3, 4, 5, 6],
+      )}
+      {tabla(
         "Facturación por centro de costo",
         ["Centro de costo", "Nombre", "Facturas", "Neto", "Total", "Pagado", "Saldo"],
         d.facturacionCentroCosto.map((f: any) => [f.centroCosto, f.nombre ?? "—", f.facturas, clp(f.neto), clp(f.total), clp(f.pagado), clp(f.saldo)]),

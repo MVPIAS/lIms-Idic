@@ -70,6 +70,57 @@ export function plazosPorLaboratorio(filas: FilaPlazo[]): PlazoLaboratorio[] {
     .sort((a, b) => a.laboratorio.localeCompare(b.laboratorio));
 }
 
+/** Cambio de la fecha de compromiso de una OT (historial de la OT). */
+export interface CambioPlazo {
+  ot: string;
+  laboratorio: string;
+  /** AAAA-MM-DD */
+  fecha: string;
+  desde: string;
+  hacia: string;
+  motivo: string | null;
+  usuario: string | null;
+}
+
+export interface ModificacionPlazos {
+  laboratorio: string;
+  /** OT distintas a las que se les cambió el compromiso en el período. */
+  ot: number;
+  cambios: number;
+  postergaciones: number;
+  adelantos: number;
+  sinMotivo: number;
+  /** Promedio de días corridos que se movió cada compromiso (positivo = se postergó). */
+  diasPromedio: number | null;
+}
+
+/** Días corridos que se movió el compromiso (positivo = se postergó). */
+export const diasMovidos = (c: Pick<CambioPlazo, "desde" | "hacia">) =>
+  Math.round((Date.parse(`${c.hacia}T00:00:00Z`) - Date.parse(`${c.desde}T00:00:00Z`)) / 86_400_000);
+
+/**
+ * Indicador «modificación de plazos» (contrato §4.5.3): OT que cambiaron su
+ * compromiso, por laboratorio. La primera fecha fijada no es una modificación.
+ */
+export function modificacionesPorLaboratorio(cambios: CambioPlazo[]): ModificacionPlazos[] {
+  const por = new Map<string, CambioPlazo[]>();
+  for (const c of cambios) por.set(c.laboratorio, [...(por.get(c.laboratorio) ?? []), c]);
+  return [...por.entries()]
+    .map(([laboratorio, cs]) => {
+      const dias = cs.map(diasMovidos);
+      return {
+        laboratorio,
+        ot: new Set(cs.map((c) => c.ot)).size,
+        cambios: cs.length,
+        postergaciones: dias.filter((d) => d > 0).length,
+        adelantos: dias.filter((d) => d < 0).length,
+        sinMotivo: cs.filter((c) => !c.motivo?.trim()).length,
+        diasPromedio: r1(dias.reduce((a, b) => a + b, 0) / dias.length),
+      };
+    })
+    .sort((a, b) => a.laboratorio.localeCompare(b.laboratorio));
+}
+
 /** Tabla cruzada laboratorio × estado de las OT. */
 export function otPorLaboratorioEstado(filas: { laboratorio: string; estado: string; total: number }[]) {
   const estados = [...new Set(filas.map((f) => f.estado))].sort();
@@ -88,6 +139,7 @@ export interface ReporteGestion {
   rango: { desde: string | null; hasta: string | null };
   otPorEstado: ReturnType<typeof otPorLaboratorioEstado>;
   plazos: PlazoLaboratorio[];
+  plazosModificados: { porLaboratorio: ModificacionPlazos[]; cambios: CambioPlazo[] };
   facturacionCentroCosto: { centroCosto: string; nombre: string | null; facturas: number; neto: number; total: number; pagado: number; saldo: number }[];
   sinCobro: { laboratorio: string; ot: number; costoEstimado: number }[];
   encuestas: { laboratorio: string; registradas: number; pendientes: number; promedio: number | null }[];
@@ -107,6 +159,20 @@ export function hojasGestion(r: ReporteGestion): Hoja[] {
       filas: [
         ["Laboratorio", "OT cerradas", "Con compromiso", "Dentro de plazo", "Fuera de plazo", "% dentro", "Ciclo promedio (días)", "Atraso promedio (días)", "Vencidas abiertas"],
         ...r.plazos.map((p) => [p.laboratorio, p.cerradas, p.conCompromiso, p.dentro, p.fuera, p.pctDentro, p.cicloPromedio, p.atrasoPromedio, p.vencidasAbiertas]),
+      ],
+    },
+    {
+      nombre: "Modificación de plazos",
+      filas: [
+        ["Laboratorio", "OT con cambio", "Cambios", "Postergaciones", "Adelantos", "Sin motivo", "Días promedio"],
+        ...r.plazosModificados.porLaboratorio.map((m) => [m.laboratorio, m.ot, m.cambios, m.postergaciones, m.adelantos, m.sinMotivo, m.diasPromedio]),
+      ],
+    },
+    {
+      nombre: "Cambios de compromiso",
+      filas: [
+        ["OT", "Laboratorio", "Fecha del cambio", "Compromiso anterior", "Compromiso nuevo", "Días", "Motivo", "Quién"],
+        ...r.plazosModificados.cambios.map((c) => [c.ot, c.laboratorio, c.fecha, c.desde, c.hacia, diasMovidos(c), c.motivo, c.usuario]),
       ],
     },
     {

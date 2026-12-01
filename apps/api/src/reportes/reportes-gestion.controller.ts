@@ -16,8 +16,8 @@ import { PrismaService } from "../common/prisma.service";
 import { AlcanceService } from "../rbac/alcance.service";
 import { condicionAlcance } from "./alcance-reportes";
 import { libroXlsx } from "../common/xlsx-escritura";
-import { hojasGestion, otPorLaboratorioEstado, plazosPorLaboratorio, type ReporteGestion } from "./gestion";
-import { SQL_ZONA } from "../common/fecha-chile";
+import { hojasGestion, modificacionesPorLaboratorio, otPorLaboratorioEstado, plazosPorLaboratorio, type CambioPlazo, type ReporteGestion } from "./gestion";
+import { SQL_ZONA, sqlDia } from "../common/fecha-chile";
 
 const FECHA = /^\d{4}-\d{2}-\d{2}$/;
 const n = (x: unknown) => (x === null || x === undefined ? 0 : Number(x));
@@ -135,6 +135,7 @@ export class ReportesGestionController {
 
     return {
       rango: { desde: desde ?? null, hasta: hasta ?? null },
+      plazosModificados: await this.plazosModificados(req, desde, hasta),
       otPorEstado: otPorLaboratorioEstado(estados.map((e) => ({ ...e, total: n(e.total) }))),
       plazos: plazosPorLaboratorio(
         plazos.map((p) => ({
@@ -164,6 +165,37 @@ export class ReportesGestionController {
         total: x.total === null || x.total === undefined ? null : Number(x.total),
       })),
     };
+  }
+
+  /**
+   * Modificación de plazos (contrato §4.5.3): cambios de la fecha de compromiso en
+   * el período (día de Chile del cambio), desde el historial de la OT.
+   */
+  async plazosModificados(req: any, desde?: string, hasta?: string) {
+    const t = req?.user?.tenantId;
+    if (!t) throw new NotFoundException("Tenant no resuelto en el token");
+    const args: unknown[] = [t];
+    const dia = sqlDia("h.created_at");
+    const cond = this.rango(dia, desde, hasta, args) + condicionAlcance("orden_trabajo", "o", await this.alcance.filtroUnidades(req), args);
+    const cambios = await this.prisma.$queryRawUnsafe<CambioPlazo[]>(
+      `SELECT o.codigo AS ot, COALESCE(u.codigo, 'Sin laboratorio') AS laboratorio, to_char(${dia}, 'YYYY-MM-DD') AS fecha,
+              h.detalle->>'desde' AS desde, h.detalle->>'hacia' AS hacia, h.detalle->>'motivo' AS motivo, us.nombre_completo AS usuario
+         FROM ot_historial h
+         JOIN orden_trabajo o ON o.id = h.ot_id
+         LEFT JOIN unidad u ON u.id = o.unidad_principal
+         LEFT JOIN usuario us ON us.id = h.usuario_id
+        WHERE o.tenant_id = $1::uuid AND h.tipo = 'fecha_compromiso'
+          AND h.detalle->>'desde' IS NOT NULL AND h.detalle->>'hacia' IS NOT NULL AND h.detalle->>'desde' <> h.detalle->>'hacia' ${cond}
+        ORDER BY h.created_at DESC LIMIT 5000`,
+      ...args,
+    );
+    return { porLaboratorio: modificacionesPorLaboratorio(cambios), cambios };
+  }
+
+  @Get("plazos-modificados")
+  @RequierePermiso("reporte.ver")
+  modificacionPlazos(@Req() req: any, @Query("desde") desde?: string, @Query("hasta") hasta?: string) {
+    return this.plazosModificados(req, desde, hasta);
   }
 
   @Get("gestion")
