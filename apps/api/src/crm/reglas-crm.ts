@@ -30,6 +30,13 @@ export function etapaPorCotizacion(evento: "creada" | "aceptada" | "anulada"): {
 
 /* ------------------------------------------ historial del cliente (§4.1.2) --- */
 
+/** Qué es cada adjunto de una cotización en «Documentos» del cliente. */
+export const ETIQUETA_ADJUNTO_COTIZACION: Record<string, string> = {
+  solicitud: "Solicitud del cliente",
+  antecedente: "Antecedente",
+  aceptacion: "Documento de aceptación",
+};
+
 export const TIPOS_INTERACCION = ["llamada", "reunion", "correo", "visita", "nota"] as const;
 export type TipoInteraccion = (typeof TIPOS_INTERACCION)[number];
 export const ETIQUETA_INTERACCION: Record<TipoInteraccion, string> = {

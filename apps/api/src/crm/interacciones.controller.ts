@@ -35,7 +35,7 @@ import { AlcanceService } from "../rbac/alcance.service";
 import { AvisosService } from "../avisos/avisos.service";
 import { instanteDeHoraChile } from "../common/fecha-chile";
 import { accedeACorreos, ambitoCorreoDe, filtroAlcanceCorreo } from "../mensajeria/alcance-correo";
-import { ETIQUETA_INTERACCION, TIPOS_INTERACCION, erroresInteraccion, lineaTiempo, oportunidadEnAlcance, type HitoCliente } from "./reglas-crm";
+import { ETIQUETA_ADJUNTO_COTIZACION, ETIQUETA_INTERACCION, TIPOS_INTERACCION, erroresInteraccion, lineaTiempo, oportunidadEnAlcance, type HitoCliente } from "./reglas-crm";
 
 const vacio = (v: unknown) => (v === "" ? null : v);
 
@@ -238,6 +238,31 @@ export class InteraccionesController {
             subtipo: "gestor",
             responsable: d.autor,
             ruta: "/documentos",
+          })),
+        );
+      }
+      // Adjuntos de sus cotizaciones (solicitud, antecedentes y aceptación), con el mismo permiso que la cotización.
+      if (puede("cotizacion.ver")) {
+        const f = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT a.id, a.clase, a.nombre, a.created_at, u.nombre_completo AS autor, c.id AS cotizacion_id, c.codigo
+             FROM registro_adjunto a
+             JOIN cotizacion c ON c.id = a.entidad_id AND c.tenant_id = a.tenant_id
+             LEFT JOIN usuario u ON u.id = a.subido_por
+            WHERE a.tenant_id = $1::uuid AND a.entidad = 'cotizacion' AND a.deleted_at IS NULL AND c.cliente_id = $2::uuid
+            ORDER BY a.created_at DESC LIMIT 500`,
+          tenantId,
+          id,
+        );
+        docs.push(
+          ...f.map((d) => ({
+            clase: "documento" as const,
+            id: d.id,
+            fecha: iso(d.created_at),
+            titulo: `${ETIQUETA_ADJUNTO_COTIZACION[d.clase] ?? "Adjunto"}: ${d.nombre}`,
+            detalle: `Adjunto de la cotización ${d.codigo}`,
+            subtipo: "cotizacion",
+            responsable: d.autor,
+            ruta: `/cotizaciones/${d.cotizacion_id}`,
           })),
         );
       }
