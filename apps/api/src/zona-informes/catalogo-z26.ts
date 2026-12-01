@@ -39,6 +39,9 @@ const SEL_FACTURA = (ot: string, cot: string) => `(SELECT string_agg(COALESCE(fz
   (SELECT MIN(fz.fecha_emision) ${FACT(ot, cot)}) AS fecha_factura,
   (SELECT SUM(fz.total) ${FACT(ot, cot)}) AS monto_factura`;
 
+/** OT de la cotización: la aceptación la enlaza en la OT (orden_trabajo.cotizacion_id). */
+const OT_DE_COT = `COALESCE(cot.ot_id, (SELECT oz.id FROM orden_trabajo oz WHERE oz.cotizacion_id = cot.id AND oz.estado <> 'anulada' ORDER BY oz.created_at LIMIT 1))`;
+
 /** Costo real registrado en las planillas de la OT (todas las de sus laboratorios). */
 const COSTO_REAL_OT = (ot: string) =>
   `(SELECT SUM(lz.total) FROM ot_costo_real crz JOIN ot_costo_real_linea lz ON lz.planilla_id = crz.id WHERE crz.ot_id = ${ot})`;
@@ -299,9 +302,9 @@ export const INFORMES_Z26: InformeZ26[] = [
       COALESCE(${LAB}, ${CC}) AS laboratorio, cot.created_at AS creacion, COALESCE(cot.solicitud_fecha, cot.fecha_emision) AS solicitud,
       COALESCE(cot.aceptacion_fecha, cot.aceptada_at::date) AS aceptacion, cot.plazo_entrega_dias AS plazo, cot.estado AS estado,
       ${DETALLE_COT} AS detalle, cot.neto AS precio, ${ANALISTA_SVT} AS analista,
-      (SELECT ox.codigo FROM orden_trabajo ox WHERE ox.id = cot.ot_id) AS ot, (SELECT ox.estado FROM orden_trabajo ox WHERE ox.id = cot.ot_id) AS estado_ot,
-      EXISTS (SELECT 1 FROM orden_interna oiz WHERE oiz.ot_id = cot.ot_id AND oiz.deleted_at IS NULL) AS considera_oi,
-      ${SEL_FACTURA("cot.ot_id", "cot.id")}`,
+      (SELECT ox.codigo FROM orden_trabajo ox WHERE ox.id = ${OT_DE_COT}) AS ot, (SELECT ox.estado FROM orden_trabajo ox WHERE ox.id = ${OT_DE_COT}) AS estado_ot,
+      EXISTS (SELECT 1 FROM orden_interna oiz WHERE oiz.ot_id = ${OT_DE_COT} AND oiz.deleted_at IS NULL) AS considera_oi,
+      ${SEL_FACTURA(OT_DE_COT, "cot.id")}`,
     orden: "cot.created_at DESC, cot.codigo",
   },
   // ---------------------------------------------------------------- 02 · OT externas e interlaboratorio

@@ -8,6 +8,7 @@ import {
   siguienteVersion,
 } from "./reapertura";
 import { validarTransicion } from "../common/estados";
+import { cambiaSolicitud } from "./cotizacion-extra";
 
 describe("COM-02 · Reabrir cotización", () => {
   it("auditoría: tras el valor final, una cotización firmada vuelve a firma (la firma anterior va al historial)", () => {
@@ -15,6 +16,14 @@ describe("COM-02 · Reabrir cotización", () => {
     expect(requiereNuevaFirma("r1", null)).toBe(false);
     expect(requiereNuevaFirma("r1", "pendiente")).toBe(false);
     expect(requiereNuevaFirma("historico", "firmada")).toBe(false);
+  });
+
+  it("«Corregir líneas» reenvía los datos de la solicitud sin cambios: no cuenta como corrección de la solicitud", () => {
+    const guardada = { solicitanteContactoId: null, solicitanteNombre: "Contacto PRUEBA", solicitudMedio: "correo" as const, solicitudNumero: null, solicitudFecha: "2026-11-20" };
+    expect(cambiaSolicitud({ ...guardada, solicitudNumero: "" }, guardada)).toBe(false);
+    expect(cambiaSolicitud({ solicitanteNombre: "Otro PRUEBA" }, guardada)).toBe(true);
+    expect(cambiaSolicitud({ solicitudFecha: null }, guardada)).toBe(true);
+    expect(cambiaSolicitud({ solicitudMedio: null, solicitudNumero: null }, null)).toBe(false);
   });
 
   it("solo se pide sobre una Aceptada, sin otra en curso y con motivo", () => {

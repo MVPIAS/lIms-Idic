@@ -721,7 +721,7 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
         tipo: "multiple",
         nombre: "Laboratorios cuyo cierre exige la planilla de costos reales cerrada",
         opcionesDe: "laboratorios",
-        ayuda: "La planilla del laboratorio responsable de la OT (pestaña «Costos»).",
+        ayuda: "La planilla del laboratorio responsable de la OT («Resultados» › «Planilla de costos reales» de la OT).",
         porDefecto: "LQC",
       },
       exige_tres_cierres: {

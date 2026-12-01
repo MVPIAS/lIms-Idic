@@ -606,7 +606,7 @@ export const INFORMES: InformeFijo[] = [
       { clave: "total", titulo: "Total", tipo: "monto", total: true },
     ],
     select: `cot.codigo AS cotizacion, cot.fecha_emision AS emision, c.razon_social AS cliente, ${CC} AS centro_costo, cot.estado AS estado,
-      COALESCE(cot.valida_hasta, cot.expira_at) AS valida_hasta, (SELECT ox.codigo FROM orden_trabajo ox WHERE ox.id = cot.ot_id) AS ot, cot.total AS total`,
+      COALESCE(cot.valida_hasta, cot.expira_at) AS valida_hasta, (SELECT string_agg(ox.codigo, ', ' ORDER BY ox.codigo) FROM orden_trabajo ox WHERE (ox.cotizacion_id = cot.id OR ox.id = cot.ot_id) AND ox.estado <> 'anulada') AS ot, cot.total AS total`,
     orden: "cot.fecha_emision DESC NULLS LAST, cot.codigo",
   },
   {
@@ -735,7 +735,7 @@ export const INFORMES: InformeFijo[] = [
     select: `c.razon_social AS cliente, c.rut AS rut, COALESCE(f.numero, f.codigo) AS factura, f.fecha_emision AS emision,
       f.fecha_vencimiento AS vencimiento, CASE WHEN f.fecha_vencimiento IS NULL THEN NULL ELSE GREATEST(0, ${HOY} - f.fecha_vencimiento) END AS dias_vencida,
       f.total AS total, f.saldo AS saldo`,
-    donde: `COALESCE(f.saldo, 0) > 0 AND f.estado <> 'anulada'`,
+    donde: `COALESCE(f.saldo, 0) > 0 AND f.estado NOT IN ('anulada', 'pendiente')`,
     orden: "c.razon_social, f.fecha_vencimiento",
   },
   {

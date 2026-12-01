@@ -202,16 +202,17 @@ function FacturasContenido() {
   }
 
   async function anular(f: any) {
+    const boleta = f.tipoDocumento === "boleta";
     const ok = await confirmar({
-      titulo: `¿Anular la factura ${f.numero}?`,
+      titulo: `¿Anular la ${boleta ? "boleta" : "factura"} ${f.numero}?`,
       mensaje: "Queda en estado «anulada», con saldo $ 0, y se conserva en el historial. Si tiene pagos, emita una nota de crédito. Para volver a cobrar la OT, use «Refacturar OT» en la factura anulada.",
-      confirmarTexto: "Anular factura",
+      confirmarTexto: boleta ? "Anular boleta" : "Anular factura",
       peligro: true,
     });
     if (!ok) return;
     try {
       await api.update("facturas", f.id, { estado: "anulada" });
-      toast.ok(`Factura ${f.numero} anulada.`);
+      toast.ok(`${boleta ? "Boleta" : "Factura"} ${f.numero} anulada.`);
       cargar();
     } catch (e: any) {
       toast.error(e.message);

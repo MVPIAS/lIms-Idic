@@ -77,6 +77,15 @@ export async function guardarDatosSolicitud(db: Db, cotizacionId: string, d: Dat
   await db.$executeRawUnsafe(`UPDATE cotizacion SET ${sets.join(", ")} WHERE id = $${vals.length}::uuid`, ...vals);
 }
 
+/**
+ * ¿Lo enviado cambia los datos de la solicitud guardados? El formulario manda
+ * siempre el bloque completo, también al corregir las líneas de una Reabierta.
+ */
+export function cambiaSolicitud(d: DatosSolicitud, actual: DatosSolicitud | null | undefined): boolean {
+  const v = (x: unknown) => String(x ?? "").trim();
+  return (Object.keys(CAMPOS) as (keyof DatosSolicitud)[]).some((k) => d[k] !== undefined && v(d[k]) !== v(actual?.[k]));
+}
+
 /** Datos de la solicitud para la ficha de la cotización. */
 export async function leerDatosSolicitud(db: Db, cotizacionId: string) {
   const f = await db.$queryRawUnsafe<any[]>(

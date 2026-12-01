@@ -56,7 +56,7 @@ import {
   requiereNuevaFirma,
   siguienteVersion as siguienteVersionReapertura,
 } from "./reapertura";
-import { validarOportunidad, enlazarOportunidad, ganarOportunidadDeCotizacion, guardarDatosSolicitud, leerDatosSolicitud, type DatosSolicitud } from "./cotizacion-extra";
+import { validarOportunidad, enlazarOportunidad, ganarOportunidadDeCotizacion, cambiaSolicitud, guardarDatosSolicitud, leerDatosSolicitud, type DatosSolicitud } from "./cotizacion-extra";
 import { claveEnsayoMuestra, normalizarMuestras, validarLineasMuestras, type MuestraEntrada } from "./muestras-cotizacion";
 import {
   copiarProyectoCotizacion,
@@ -1053,7 +1053,7 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
         throw new BadRequestException("La reapertura la autoriza el Jefe DCO y se cierra registrando el valor final (POST /cotizaciones/:id/reapertura…).");
       validarTransicion("cotizacion", actual.estado, estado);
     }
-    if (solicitud) {
+    if (solicitud && cambiaSolicitud(solicitud, await leerDatosSolicitud(this.prisma, id))) {
       if (actual.estado !== ESTADO_ABIERTA) throw new ConflictException("Solo se corrigen los datos de la solicitud de una cotización Abierta.");
       await guardarDatosSolicitud(this.prisma, id, solicitud);
     }
@@ -1205,7 +1205,8 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
       await guardarS1();
       await guardarMuestraDeLineas(this.prisma, id, resto.lineas.map((l, i) => ({ orden: i + 1, muestraN: l.muestraN ?? null })));
       const despues = lineas.map((l: any, i: number) => ({ ...l, muestraN: resto.lineas![i]?.muestraN ?? null }));
-      if (lineasCambiaron(actual.lineas as any[], despues)) await this.invalidarVbPorCambio(actual.tenantId, id, usuarioId);
+      // Reabierta (COM-02): el V°B° es el de la versión aceptada y no se repite (esRefirmaReapertura).
+      if (!reabierta && lineasCambiaron(actual.lineas as any[], despues)) await this.invalidarVbPorCambio(actual.tenantId, id, usuarioId);
       return r;
     }
     const r = await this.prisma.cotizacion.update({ where: { id }, data: upd, include: { lineas: true, cliente: true } });

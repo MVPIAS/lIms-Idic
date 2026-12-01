@@ -158,7 +158,7 @@ export default function OficioPage() {
       </div>
 
       <div className="card">
-        <h2>Circuito de firmas (matriz OFICIO)</h2>
+        <h2>Circuito de firmas</h2>
         {o.pasos.length === 0 ? (
           <p className="subtitle" style={{ margin: 0 }}>El circuito se resuelve con la matriz de firmas al enviar el oficio a firmas.</p>
         ) : (

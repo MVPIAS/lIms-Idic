@@ -119,8 +119,8 @@ export function faltantesPlanillaCostos(p: { exige: boolean; laboratorio: string
   const lab = p.laboratorio ?? "el laboratorio responsable";
   return [
     p.estadoPlanilla
-      ? `La planilla de costos reales de ${lab} está en borrador: ciérrela en la pestaña «Costos» de la OT (IDIC-PG03: la OT se cierra con la Hoja de Costos Reales).`
-      : `Falta la planilla de costos reales de ${lab}: complétela y ciérrela en la pestaña «Costos» de la OT (IDIC-PG03: la OT se cierra con la Hoja de Costos Reales).`,
+      ? `La planilla de costos reales de ${lab} está en borrador: ciérrela en «Resultados» › «Planilla de costos reales» de la OT (IDIC-PG03: la OT se cierra con la Hoja de Costos Reales).`
+      : `Falta la planilla de costos reales de ${lab}: complétela y ciérrela en «Resultados» › «Planilla de costos reales» de la OT (IDIC-PG03: la OT se cierra con la Hoja de Costos Reales).`,
   ];
 }
 

@@ -34,7 +34,7 @@ export default function CentrosCostoPage() {
         { campo: "nombre", titulo: "Nombre" },
         { campo: "tipo", titulo: "Tipo", render: (v) => <span className="pill gray">{TIPO_LABEL[v] ?? v ?? "Laboratorio"}</span> },
         { campo: "laboratorio", titulo: "Laboratorio", render: (v) => (v ? <span className="tag">{v}</span> : "—") },
-        { campo: "validezParticularDias", titulo: "Validez particulares", render: (v) => (v ? `${v} días` : "general (45)") },
+        { campo: "validezParticularDias", titulo: "Validez particulares", render: (v) => (v ? `${v} días` : "la general") },
         { campo: "condicionesBase", titulo: "Texto base", render: (v) => (v ? <span className="pill teal">definido</span> : "—") },
         { campo: "activo", titulo: "Estado", render: activoBadge },
       ]}
@@ -43,7 +43,7 @@ export default function CentrosCostoPage() {
         { campo: "nombre", label: "Nombre", requerido: true },
         { campo: "tipo", label: "Tipo", tipo: "select", opciones: ["laboratorio", "sucursal_bpch", "delegacion_bpch"] },
         { campo: "laboratorio", label: "Laboratorio (sigla)" },
-        { campo: "validezParticularDias", label: "Validez cotización a particulares (días; vacío = 45)", tipo: "entero" },
+        { campo: "validezParticularDias", label: "Validez cotización a particulares (días; vacío = la general)", tipo: "entero" },
         { campo: "condicionesBase", label: "Texto base de condiciones adicionales (máx. 2000)", tipo: "textarea" },
       ]}
       prepararCrear={(d) => ({

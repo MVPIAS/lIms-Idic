@@ -124,6 +124,7 @@ export const TEXTO_EVENTO: Record<string, string> = {
   precio_manual: "Puso precio manual a ensayos sin precio",
   ensayos_laboratorio: "El laboratorio agregó ensayos a la cotización",
   vb_invalidado: "Cambió las líneas después del V°B°: se vuelve a pedir el V°B° del costeo",
+  desde_precotizacion: "Creó la cotización desde una pre-cotización",
   aceptada: "Registró la aceptación del cliente y generó la OT",
   anulada: "Anuló la cotización",
   reapertura_solicitada: "Pidió reabrir la cotización (ajuste del valor)",
