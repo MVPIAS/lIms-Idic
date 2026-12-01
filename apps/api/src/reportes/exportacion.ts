@@ -69,6 +69,12 @@ const ETIQUETAS: Record<string, string> = {
   accion: "Acción",
   entidad: "Entidad",
   proyecto: "Proyecto",
+  ot: "OT",
+  cliente: "Cliente",
+  laboratorio: "Laboratorio responsable",
+  ensayo: "Ensayo",
+  ensayos: "Ensayos",
+  metodos: "Métodos",
 };
 
 /** Excepciones por entidad cuando el mismo nombre técnico significa otra cosa. */

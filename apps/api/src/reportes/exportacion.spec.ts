@@ -1,3 +1,4 @@
+import { ENTIDADES } from "./reportes.module";
 import { etiquetaCampo, etiquetasCampos, LIMITE_EXPORTACION, puedeEditarPlantilla, puedeExportar } from "./exportacion";
 
 describe("exportador · etiquetas legibles de columnas (§4.6.6)", () => {
@@ -33,5 +34,13 @@ describe("exportador · permisos", () => {
     expect(puedeEditarPlantilla({ sub: "u2", roles: ["ADMIN"] }, "u1")).toBe(true);
     expect(puedeEditarPlantilla({ sub: "u2", roles: ["SUPERADMIN"] }, "u1")).toBe(true);
     expect(puedeEditarPlantilla({}, null)).toBe(false);
+  });
+});
+
+describe("exportaciones «Muestras» y «Resultados» (§4.6.6)", () => {
+  it("llevan OT, cliente, laboratorio, muestra, ensayo y método, con su etiqueta", () => {
+    expect(Object.keys(ENTIDADES.muestra.columnas)).toEqual(expect.arrayContaining(["ot", "cliente", "laboratorio", "codigo", "ensayos", "metodos"]));
+    expect(Object.keys(ENTIDADES.resultado.columnas)).toEqual(expect.arrayContaining(["ot", "cliente", "laboratorio", "muestra", "ensayo", "metodo"]));
+    expect(etiquetasCampos("resultado", ["ot", "cliente", "laboratorio", "muestra", "ensayo", "metodo"])).toEqual(["OT", "Cliente", "Laboratorio responsable", "Muestra", "Ensayo", "Método"]);
   });
 });

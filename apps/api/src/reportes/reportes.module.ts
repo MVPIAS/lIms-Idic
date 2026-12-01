@@ -70,6 +70,9 @@ interface EntidadDef {
   permiso?: string;
 }
 
+/** OT de un resultado: la suya o la de su muestra (mismo criterio que alcance-reportes.ts). */
+const OT_DE_RESULTADO = "COALESCE(resultado.ot_id, (SELECT m.ot_id FROM muestra m WHERE m.id = resultado.muestra_id))";
+
 /**
  * Whitelist por entidad. Es la ÚNICA fuente de nombres de columna que llegan al
  * texto SQL; el parámetro `campos` del cliente se valida contra estas claves y
@@ -78,7 +81,7 @@ interface EntidadDef {
  * orden_trabajo y cotizacion NO tienen columna deleted_at en el schema Prisma;
  * muestra, resultado y certificado sí.
  */
-const ENTIDADES: Record<string, EntidadDef> = {
+export const ENTIDADES: Record<string, EntidadDef> = {
   ot: {
     tabla: "orden_trabajo",
     fechaCol: "created_at",
@@ -108,8 +111,15 @@ const ENTIDADES: Record<string, EntidadDef> = {
     fechaCol: "created_at",
     softDelete: true,
     columnas: {
+      ot: "(SELECT o.codigo FROM orden_trabajo o WHERE o.id = muestra.ot_id)",
+      cliente: "(SELECT c.razon_social FROM orden_trabajo o JOIN cliente c ON c.id = o.cliente_id WHERE o.id = muestra.ot_id)",
+      laboratorio: "(SELECT u.codigo FROM orden_trabajo o JOIN unidad u ON u.id = o.unidad_principal WHERE o.id = muestra.ot_id)",
       codigo: "codigo",
       nombre: "nombre",
+      // Ensayos pedidos a la muestra (nombre del catálogo) y sus métodos, sin repetir.
+      ensayos:
+        "(SELECT string_agg(DISTINCT COALESCE(ca.nombre, a.nombre), '; ') FROM resultado r LEFT JOIN cat_analito ca ON ca.id = r.cat_analito_id LEFT JOIN analito a ON a.id = r.analito_id WHERE r.muestra_id = muestra.id AND r.deleted_at IS NULL)",
+      metodos: "(SELECT string_agg(DISTINCT cm.codigo || ' · ' || cm.nombre, '; ') FROM resultado r JOIN cat_metodo cm ON cm.id = r.cat_metodo_id WHERE r.muestra_id = muestra.id AND r.deleted_at IS NULL)",
       estado: "estado",
       ubicacion: "ubicacion",
       codigo_barras: "codigo_barras",
@@ -121,6 +131,12 @@ const ENTIDADES: Record<string, EntidadDef> = {
     fechaCol: "fecha",
     softDelete: true,
     columnas: {
+      ot: `(SELECT o.codigo FROM orden_trabajo o WHERE o.id = ${OT_DE_RESULTADO})`,
+      cliente: `(SELECT c.razon_social FROM orden_trabajo o JOIN cliente c ON c.id = o.cliente_id WHERE o.id = ${OT_DE_RESULTADO})`,
+      laboratorio: `(SELECT u.codigo FROM orden_trabajo o JOIN unidad u ON u.id = o.unidad_principal WHERE o.id = ${OT_DE_RESULTADO})`,
+      muestra: "(SELECT m.codigo FROM muestra m WHERE m.id = resultado.muestra_id)",
+      ensayo: "COALESCE((SELECT ca.nombre FROM cat_analito ca WHERE ca.id = resultado.cat_analito_id), (SELECT a.nombre FROM analito a WHERE a.id = resultado.analito_id))",
+      metodo: "(SELECT cm.codigo || ' · ' || cm.nombre FROM cat_metodo cm WHERE cm.id = resultado.cat_metodo_id)",
       veredicto: "veredicto",
       estado: "estado",
       valor_numerico: "valor_numerico",
