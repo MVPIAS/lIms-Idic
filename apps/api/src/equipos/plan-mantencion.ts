@@ -57,6 +57,13 @@ export function estadoPlazo(fecha: string | null | undefined, hoy: string, diasA
   return "al_dia";
 }
 
+/** ¿La calibración va en el calendario? La del rango y, siempre, la vencida antes de él que sigue pendiente. */
+export function calibracionEnCalendario(proxima: string | null | undefined, desde: string, hasta: string, hoy: string): boolean {
+  if (!proxima) return false;
+  if (diasEntre(proxima, hasta) < 0) return false;
+  return diasEntre(desde, proxima) >= 0 || estadoPlazo(proxima, hoy) === "vencido";
+}
+
 /** Fechas programadas de un plan dentro de [desde, hasta], a partir de su próxima fecha (máx. 400). */
 export function ocurrencias(proxima: string, frecuenciaDias: number, desde: string, hasta: string): string[] {
   const out: string[] = [];

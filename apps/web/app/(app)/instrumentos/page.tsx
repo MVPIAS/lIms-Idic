@@ -661,7 +661,7 @@ function Dispositivos({ meta }: { meta: Meta }) {
     <>
       <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginBottom: 10, flexWrap: "wrap", alignItems: "center" }}>
         <span className="subtitle" style={{ margin: 0, flex: 1 }}>
-          Equipos conectados por puerto serie (RS-232) o Ethernet. En el PC del equipo se instala el «agente de instrumentos» (carpeta tools/agente-instrumentos del LIMS) con el token del dispositivo; sus lecturas llegan a «Lecturas pendientes».
+          Equipos conectados por puerto serie (RS-232) o Ethernet. En el PC del equipo se instala el «agente de instrumentos» (lo entrega el administrador del LIMS) con el token del dispositivo; sus lecturas llegan a «Lecturas pendientes».
         </span>
         <button type="button" className="btn primary sm" disabled={!activos.length} onClick={() => { setNuevo((x) => !x); setCreado(null); }}>
           {nuevo ? "Cerrar" : "+ Conectar dispositivo"}
