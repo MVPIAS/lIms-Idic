@@ -143,6 +143,23 @@ const CrearCustodiaSchema = z.object({
   porcion: z.preprocess(emptyToNull, z.enum(["muestra", "excedente"]).nullable().optional()),
 });
 
+/** Datos del eslabón «Recepción» con que nace la cadena de custodia, tomados de la recepción de la muestra. */
+export function eslabonRecepcion(
+  m: { id: string; ubicacion?: string | null; sello_numero?: string | null; sello_integro?: boolean | null; recepcionada_at?: Date | string | null; recepcionada_por?: string | null },
+  usuarioId: string | null,
+) {
+  return {
+    muestraId: m.id,
+    evento: "recepcion" as const,
+    aUsuarioId: m.recepcionada_por ?? usuarioId,
+    fecha: m.recepcionada_at ? new Date(m.recepcionada_at).toISOString() : null,
+    motivo: "Recepción de la muestra.",
+    ubicacionDestino: m.ubicacion?.slice(0, 120) ?? null,
+    selloNumero: m.sello_numero?.slice(0, 40) ?? null,
+    selloIntegro: m.sello_integro ?? null,
+  };
+}
+
 /**
  * B-034 · ¿El eslabón dispone de la muestra? La devolución del EXCEDENTE del lote
  * es una porción aparte: no dispone de la muestra ni de la contramuestra, que
@@ -553,6 +570,44 @@ export class EquiposService {
     return { data, meta: { total: data.length } };
   }
 
+  /**
+   * Ensayos en que se informó el equipo. `unidadIds` null = todos; si no, los de las OT
+   * de esas unidades y los que esos laboratorios ejecutaron por una orden interna.
+   */
+  async usosDeEquipo(equipoId: string, tenantId: string, o: { page: number; limit: number; unidadIds: string[] | null }) {
+    const desde = `
+         FROM resultado r
+         JOIN muestra m ON m.id = r.muestra_id
+         JOIN orden_trabajo o ON o.id = COALESCE(r.ot_id, m.ot_id)
+         LEFT JOIN LATERAL lims_lab_de_resultado(r.id) l ON TRUE
+        WHERE r.equipo_id = $1::uuid AND o.tenant_id = $2::uuid AND r.deleted_at IS NULL
+          AND ($3::uuid[] IS NULL OR o.unidad_principal = ANY($3::uuid[]) OR l.unidad_id = ANY($3::uuid[]))`;
+    const [t] = await this.prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n ${desde}`, equipoId, tenantId, o.unidadIds);
+    const data = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT r.id, o.id AS "otId", o.codigo AS "otCodigo", m.codigo AS "muestraCodigo", m.nombre AS "muestraNombre",
+              COALESCE(r.fecha_ensayo, r.capturado_at, r.fecha) AS fecha, r.estado, r.veredicto,
+              cm.codigo AS "metodoCodigo", cm.nombre AS "metodoNombre", ca.nombre AS analito,
+              u.nombre_completo AS analista, ul.codigo AS laboratorio
+         FROM (SELECT r.id, l.unidad_id AS lab ${desde}) x
+         JOIN resultado r ON r.id = x.id
+         JOIN muestra m ON m.id = r.muestra_id
+         JOIN orden_trabajo o ON o.id = COALESCE(r.ot_id, m.ot_id)
+         LEFT JOIN cat_metodo cm ON cm.id = r.cat_metodo_id
+         LEFT JOIN cat_analito ca ON ca.id = r.cat_analito_id
+         LEFT JOIN usuario u ON u.id = COALESCE(r.capturado_por, r.analista_id)
+         LEFT JOIN unidad ul ON ul.id = COALESCE(x.lab, o.unidad_principal)
+        ORDER BY COALESCE(r.fecha_ensayo, r.capturado_at, r.fecha) DESC, r.id
+        LIMIT $4 OFFSET $5`,
+      equipoId,
+      tenantId,
+      o.unidadIds,
+      o.limit,
+      (o.page - 1) * o.limit,
+    );
+    const total = t?.n ?? 0;
+    return { data, meta: { page: o.page, limit: o.limit, total, totalPages: Math.ceil(total / o.limit) } };
+  }
+
   async listarCalibraciones(
     tenantId: string,
     opts: { page: number; limit: number; equipoId?: string; unidadIds?: string[] | null },
@@ -703,6 +758,8 @@ export class EquiposService {
     tenantId: string,
     usuarioId: string | null,
     d: z.infer<typeof CrearCustodiaSchema>,
+    /** soloPrimero: no hace nada si la muestra ya tiene eslabones (recepción idempotente). */
+    opciones: { soloPrimero?: boolean } = {},
   ) {
     const eDev = erroresDevolucion(d);
     if (eDev.length) throw new BadRequestException(eDev.join(" "));
@@ -736,6 +793,7 @@ export class EquiposService {
         d.muestraId,
         tenantId,
       );
+      if (opciones.soloPrimero && prev.length) return null;
       const hashPrev: string | null = prev[0]?.hash_registro ?? null;
 
       const evento = d.evento ?? "transferencia";
@@ -805,6 +863,29 @@ export class EquiposService {
 
       return rows[0];
     });
+  }
+
+  /**
+   * Contrato 4.2.1 · la recepción abre la cadena de custodia: primer eslabón de cada
+   * muestra que aún no tiene ninguno (idempotente: corregir la recepción no agrega otro).
+   */
+  async eslabonesRecepcion(tenantId: string, usuarioId: string | null, muestraIds: string[]): Promise<number> {
+    if (!muestraIds.length) return 0;
+    const filas = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT m.id, m.ubicacion, m.sello_numero, m.sello_integro, m.recepcionada_at, m.recepcionada_por
+         FROM muestra m
+        WHERE m.id = ANY($1::uuid[]) AND m.tenant_id = $2::uuid AND m.deleted_at IS NULL
+          AND NOT EXISTS (SELECT 1 FROM muestra_custodia c WHERE c.muestra_id = m.id AND c.deleted_at IS NULL)
+        ORDER BY m.codigo`,
+      muestraIds,
+      tenantId,
+    );
+    let n = 0;
+    for (const m of filas) {
+      const r = await this.crearCustodia(tenantId, usuarioId, eslabonRecepcion(m, usuarioId) as any, { soloPrimero: true });
+      if (r) n++;
+    }
+    return n;
   }
 
   /** Trazabilidad completa de una muestra, en orden cronológico (RF-C02.1). */
@@ -985,6 +1066,13 @@ export class EquipoController {
   async apto(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
     await exigirEquipoEnAlcance(this.alcance, req, await this.svc.cargarEquipo(id, this.svc.tenantId(req)), false);
     return this.svc.evaluarApto(id, this.svc.tenantId(req));
+  }
+
+  /** Contrato 4.4.2 · en qué ensayos y OT se usó el equipo, del más reciente al más antiguo (solo los de su alcance). */
+  @Get(":id/usos")
+  async usos(@Param("id", ParseUUIDPipe) id: string, @Query("page") page = "1", @Query("limit") limit = "20", @Req() req: any) {
+    await exigirEquipoEnAlcance(this.alcance, req, await this.svc.cargarEquipo(id, this.svc.tenantId(req)), false);
+    return this.svc.usosDeEquipo(id, this.svc.tenantId(req), { ...pag(page, limit, 100, 20), unidadIds: await this.alcance.filtroUnidades(req, "equipo.ver") });
   }
 
   @Get(":id/calibraciones")

@@ -2,7 +2,9 @@
 
 import { URL_PERSONAS, etiquetaPersona } from "@/lib/personas";
 import { useEffect, useMemo, useState } from "react";
-import { fecha as fechaFmt, hoyISO } from "@/lib/format";
+import Link from "next/link";
+import { api, type Paginado } from "@/lib/api";
+import { fecha as fechaFmt, fechaHora, hoyISO } from "@/lib/format";
 import { validarFormulario } from "@/lib/validate";
 import DataTable, { type DataColumn } from "@/components/DataTable";
 import { ESTADOS_EQUIPO, ESTADO_EQUIPO_META } from "@/lib/equipos";
@@ -693,6 +695,8 @@ export default function EquiposPage() {
             </form>
           )}
 
+          <UsosEquipo key={detalle.id} equipoId={detalle.id} />
+
           <h3 style={{ fontSize: 12.5, margin: "12px 0 6px" }}>Historial de calibraciones</h3>
           <table className="data">
             <thead>
@@ -738,3 +742,58 @@ export default function EquiposPage() {
     </div>
   );
 }
+
+/**
+ * Contrato 4.4.2 · en qué ensayos y OT se usó el equipo (el que se informó al capturar),
+ * del más reciente al más antiguo y solo lo que está en el alcance del usuario.
+ */
+function UsosEquipo({ equipoId }: { equipoId: string }) {
+  const [page, setPage] = useState(1);
+  const [r, setR] = useState<Paginado<any> | null>(null);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    let vivo = true;
+    api.getRaw<Paginado<any>>(`equipos/${equipoId}/usos?page=${page}&limit=15`)
+      .then((x) => { if (vivo) { setR(x); setError(""); } })
+      .catch((e) => { if (vivo) setError(e.message); });
+    return () => { vivo = false; };
+  }, [equipoId, page]);
+  return (
+    <>
+      <h3 style={{ fontSize: 12.5, margin: "12px 0 6px" }}>Uso en ensayos{r ? ` (${r.meta.total})` : ""}</h3>
+      {error && <div className="alert warn">No se pudo cargar el uso del equipo: {error}</div>}
+      <div style={{ overflowX: "auto" }}>
+        <table className="data">
+          <thead>
+            <tr><th>Fecha</th><th>OT</th><th>Muestra</th><th>Ensayo</th><th>Laboratorio</th><th>Analista</th><th>Estado</th></tr>
+          </thead>
+          <tbody>
+            {(r?.data ?? []).map((u) => (
+              <tr key={u.id}>
+                <td style={{ whiteSpace: "nowrap" }}>{fechaHora(u.fecha)}</td>
+                <td><Link href={`/ot/${u.otId}` as any} className="codigo">{u.otCodigo}</Link></td>
+                <td><span className="codigo">{u.muestraCodigo}</span> {u.muestraNombre ?? ""}</td>
+                <td>{[u.metodoCodigo, u.metodoNombre].filter(Boolean).join(" · ") || "—"}{u.analito && u.analito !== u.metodoNombre ? ` — ${u.analito}` : ""}</td>
+                <td>{u.laboratorio ?? "—"}</td>
+                <td>{u.analista ?? "—"}</td>
+                <td>{ESTADO_USO[u.estado] ?? u.estado ?? "—"}</td>
+              </tr>
+            ))}
+            {r && !r.data.length && (
+              <tr><td colSpan={7} style={{ textAlign: "center", color: "var(--muted)", padding: 14 }}>Aún no se ha informado este equipo en ningún ensayo de su alcance.</td></tr>
+            )}
+          </tbody>
+        </table>
+      </div>
+      {r && r.meta.totalPages > 1 && (
+        <div style={{ display: "flex", alignItems: "center", gap: 8, marginTop: 8, fontSize: 12.5 }}>
+          <button type="button" className="btn outline sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>← Anterior</button>
+          <span className="subtitle" style={{ margin: 0 }}>Página {r.meta.page} de {r.meta.totalPages}</span>
+          <button type="button" className="btn outline sm" disabled={page >= r.meta.totalPages} onClick={() => setPage((p) => p + 1)}>Siguiente →</button>
+        </div>
+      )}
+    </>
+  );
+}
+
+const ESTADO_USO: Record<string, string> = { pendiente: "Pendiente", capturado: "Capturado", revisado: "Revisado", aprobado: "Aprobado", devuelto: "Devuelto" };
