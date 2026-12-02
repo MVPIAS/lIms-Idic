@@ -185,19 +185,25 @@ export default function PasosMetodoPage() {
     }
   }
 
-  /** Reordena: intercambia el `orden` con el paso adyacente en la lista visible. */
+  /**
+   * Reordena: intercambia el paso con el adyacente en la lista visible. Se renumeran
+   * todos los pasos (1, 2, 3…) según su posición: muchos métodos cargados traen varios
+   * pasos con el mismo `orden`, y solo intercambiar esos dos valores no cambiaba nada.
+   */
   async function mover(idx: number, dir: -1 | 1) {
     if (!metodo) return;
     const otro = idx + dir;
     if (otro < 0 || otro >= pasos.length) return;
     const a = pasos[idx];
-    const b = pasos[otro];
     const motivo = await pedirMotivo(`Mover el paso «${a.nombre}»`);
     if (!motivo) return;
+    const nuevos = pasos.map((p, i) => ({ id: p.id, orden: i + 1 }));
+    nuevos[idx].orden = otro + 1;
+    nuevos[otro].orden = idx + 1;
     try {
       await apiFetch("pasos-metodo/reordenar", {
         method: "POST",
-        body: JSON.stringify({ catMetodoId: metodo.id, motivo, pasos: [{ id: a.id, orden: b.orden }, { id: b.id, orden: a.orden }] }),
+        body: JSON.stringify({ catMetodoId: metodo.id, motivo, pasos: nuevos }),
       });
       await cargarPasos(metodo);
     } catch (e: any) {
