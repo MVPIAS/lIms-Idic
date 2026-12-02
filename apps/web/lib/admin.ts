@@ -28,7 +28,8 @@ export type TipoDocumento =
   | "SOLICITUD_ADQUISICION" | "OFICIO" | "OFICIO_COTIZACION" | "CERTIFICADO_RESISTENCIA_BALISTICA" | "INFORME_RECHAZO"
   | "CERTIFICADO_ARMA" | "INFORME_INCUMPLIMIENTO_ARMA" | "CERTIFICADO_EVIDENCIA" | "INFORME_PERICIAL" | "NOTA_NO_CONFORMIDAD";
 export type AccionFirma = "ELABORA" | "REVISA" | "APRUEBA" | "FIRMA" | "OFICIALIZA" | "VB";
-export type NivelUnidad = "MISMA" | "SECCION" | "DEPARTAMENTO" | "DIRECCION" | "CALIDAD" | "COMERCIAL";
+/** «FIJA» = una unidad concreta (unidadDestino), p. ej. la Sección Ventas firma toda cotización. No se ofrece al crear pasos. */
+export type NivelUnidad = "MISMA" | "SECCION" | "DEPARTAMENTO" | "DIRECCION" | "CALIDAD" | "COMERCIAL" | "FIJA";
 
 export interface Unidad {
   id: string;
@@ -97,6 +98,9 @@ export interface ReglaFirma {
   rolId: string;
   rol: { codigo: string; nombre: string };
   nivelUnidad: NivelUnidad;
+  /** Solo con nivelUnidad «FIJA»: la unidad que firma siempre. */
+  unidadDestinoId?: string | null;
+  unidadDestino?: { id: string; codigo: string; nombre: string; tipo?: TipoUnidad } | null;
   obligatorio: boolean;
   activo: boolean;
   /** Responsable alternativo: otro rol que también puede firmar el paso (p. ej. el metrólogo que emite). */
@@ -401,7 +405,10 @@ export const NIVELES_UNIDAD: { value: NivelUnidad; label: string; frase: string 
   { value: "CALIDAD", label: "Gestión de Calidad", frase: "de Gestión de Calidad" },
   { value: "COMERCIAL", label: "Comercial", frase: "del Depto. Comercial" },
 ];
-export const NIVEL_UNIDAD = Object.fromEntries(NIVELES_UNIDAD.map((n) => [n.value, n])) as Record<NivelUnidad, (typeof NIVELES_UNIDAD)[number]>;
+/** Para mostrar: incluye «FIJA», que no se ofrece en el selector porque exige elegir la unidad concreta. */
+export const NIVEL_UNIDAD = Object.fromEntries(
+  [...NIVELES_UNIDAD, { value: "FIJA" as NivelUnidad, label: "Unidad fija", frase: "de la unidad designada" }].map((n) => [n.value, n]),
+) as Record<NivelUnidad, (typeof NIVELES_UNIDAD)[number]>;
 
 // ───────────────────────────── Helpers de árbol ─────────────────────────────
 

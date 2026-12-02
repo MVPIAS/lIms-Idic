@@ -115,7 +115,12 @@ const PasoMetodoCreate = z.object({
   activo: z.boolean().default(true),
 });
 
-const PasoMetodoUpdate = PasoMetodoCreate.partial();
+// Al editar, null vacía el campo (si no, borrar la unidad o la instrucción no quedaba guardado).
+const PasoMetodoUpdate = PasoMetodoCreate.partial().extend({
+  unidad: z.string().max(40).nullable().optional(),
+  formato: z.string().max(40).nullable().optional(),
+  instruccion: z.string().nullable().optional(),
+});
 
 /** Tenant del usuario autenticado (lo inyecta JwtStrategy en req.user). */
 function tenantDe(req: any): string | undefined {

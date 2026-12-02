@@ -36,10 +36,16 @@ function conArticulo(nombreRol: string) {
   return SIN_ARTICULO.test(nombreRol) ? nombreRol : `el ${nombreRol}`;
 }
 /** «el Jefe de Departamento», «el Analista sénior», «Gestión de Calidad». */
-function quienGeneral(rolNombre: string, nivel: NivelUnidad) {
+function quienGeneral(rolNombre: string, nivel: NivelUnidad, destino?: { codigo: string; nombre: string; tipo?: TipoUnidad } | null) {
   const base = conArticulo(rolNombre);
   if (nivel === "MISMA") return base;
+  if (nivel === "FIJA") {
+    if (!destino || rolNombre.toLowerCase().startsWith(destino.nombre.toLowerCase().slice(0, 8))) return base;
+    const tipo = destino.tipo ?? (/^Departamento/i.test(destino.nombre) ? "DEPARTAMENTO" : "SECCION");
+    return `${base} de ${nombreConArticulo({ nombre: destino.nombre, codigo: destino.codigo, tipo })}`.replace(/ de el /g, " del ");
+  }
   const n = NIVEL_UNIDAD[nivel];
+  if (!n) return base;
   const clave = n.label.split(" ").pop()!.toLowerCase(); // sección, departamento, dirección, calidad, comercial
   return rolNombre.toLowerCase().includes(clave.slice(0, 6)) ? base : `${base} ${n.frase}`;
 }
@@ -101,7 +107,7 @@ function Firmas() {
                 <>
                   <p className="text-[12.5px] mb-3">
                     {general.length === 0 ? <span className="text-[var(--muted)]">Aún no hay pasos definidos para este documento.</span> : (
-                      <>💬 <b>{doc.label}:</b> {fraseCadena(general.map((g) => ({ accion: g.accion, quien: quienGeneral(g.rol?.nombre ?? g.rol?.codigo ?? "?", g.nivelUnidad) })))}.</>
+                      <>💬 <b>{doc.label}:</b> {fraseCadena(general.map((g) => ({ accion: g.accion, quien: quienGeneral(g.rol?.nombre ?? g.rol?.codigo ?? "?", g.nivelUnidad, g.unidadDestino) })))}.</>
                     )}
                   </p>
                   <EditorCadena reglas={general} tipo={tipo} unidadId={null} roles={listaRoles} onCambio={recargar} />
@@ -258,7 +264,7 @@ function TarjetaPaso({ r, primero, ultimo, onIzq, onDer, onEditar, onQuitar }: {
           <span className="font-bold text-[12.5px]" style={{ color: a?.color }}>{a?.icono} {a?.label ?? r.accion}</span>
         </div>
         <div className="font-semibold text-[12.5px] leading-tight">{r.rol?.nombre ?? r.rol?.codigo}</div>
-        <div className="text-[11px] text-[var(--muted)]">{NIVEL_UNIDAD[r.nivelUnidad]?.label ?? r.nivelUnidad}</div>
+        <div className="text-[11px] text-[var(--muted)]">{r.nivelUnidad === "FIJA" && r.unidadDestino ? <>Siempre <span className="codigo">{r.unidadDestino.codigo}</span> · {r.unidadDestino.nombre}</> : (NIVEL_UNIDAD[r.nivelUnidad]?.label ?? r.nivelUnidad)}</div>
         {r.rolAlternativo && (
           <div className="text-[11px] mt-1" title="Responsable alternativo: también puede firmar este paso">
             o bien: <b>{r.rolAlternativo.nombre}</b> ({NIVEL_UNIDAD[r.nivelUnidadAlternativo ?? "MISMA"]?.label ?? r.nivelUnidadAlternativo})
@@ -301,6 +307,7 @@ function FormPaso({ inicial, roles, onGuardar, onCancelar }: {
       </Campo>
       <Campo label="¿De qué unidad?" ayuda="Relativa a la unidad que emite el documento.">
         <select value={f.nivelUnidad} onChange={(e) => setF({ ...f, nivelUnidad: e.target.value as NivelUnidad })}>
+          {f.nivelUnidad === "FIJA" && <option value="FIJA">{NIVEL_UNIDAD.FIJA.label} (se mantiene)</option>}
           {NIVELES_UNIDAD.map((n) => <option key={n.value} value={n.value}>{n.label}</option>)}
         </select>
       </Campo>
@@ -399,7 +406,7 @@ function NuevaExcepcion({ tipo, unidades, ocupadas, general, roles, onCambio }: 
       if (usarCopia) {
         await adminApi.cambiosFirmas({
           motivo,
-          crear: general.map((g) => ({ tipoDocumento: tipo, unidadId, orden: g.orden, accion: g.accion, rolId: g.rolId, nivelUnidad: g.nivelUnidad, obligatorio: g.obligatorio, activo: true, ...(g.rolAlternativoId ? { rolAlternativoId: g.rolAlternativoId, nivelUnidadAlternativo: g.nivelUnidadAlternativo ?? "MISMA" } : {}) })),
+          crear: general.map((g) => ({ tipoDocumento: tipo, unidadId, orden: g.orden, accion: g.accion, rolId: g.rolId, nivelUnidad: g.nivelUnidad, ...(g.unidadDestinoId ? { unidadDestinoId: g.unidadDestinoId } : {}), obligatorio: g.obligatorio, activo: true, ...(g.rolAlternativoId ? { rolAlternativoId: g.rolAlternativoId, nivelUnidadAlternativo: g.nivelUnidadAlternativo ?? "MISMA" } : {}) })),
         });
         toast.ok("Excepción creada a partir de la regla general. Ábrela para ajustar sus pasos.");
       } else if (primerPaso) {

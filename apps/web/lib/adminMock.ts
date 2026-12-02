@@ -288,6 +288,7 @@ function unidadObjetivo(origen: string, nivel: NivelUnidad): Unidad | null {
     case "DIRECCION": return ancestroDeTipo(origen, "DIRECCION");
     case "CALIDAD": return unidades.find((u) => u.codigo === "CAL") ?? null;
     case "COMERCIAL": return unidades.find((u) => u.codigo === "DCOM") ?? null;
+    case "FIJA": return null; // la maqueta no modela unidades fijas
   }
 }
 function resolver(tipo: string, unidadId: string): PasoResuelto[] {

@@ -155,10 +155,12 @@ export default function PasosMetodoPage() {
       obligatorio: !!form.obligatorio,
       activo: form.activo !== false,
     };
-    // opcionales: sólo si tienen valor
-    if (form.unidad) payload.unidad = form.unidad;
-    if (form.formato) payload.formato = form.formato;
-    if (form.instruccion) payload.instruccion = form.instruccion;
+    // opcionales: al crear, solo si tienen valor; al editar, vacío = null para que se borre
+    for (const k of ["unidad", "formato", "instruccion"] as const) {
+      const v = (form[k] ?? "").toString().trim();
+      if (v) payload[k] = v;
+      else if (editId) payload[k] = null;
+    }
     const motivo = await pedirMotivo(editId ? "Cambiar el paso" : "Agregar un paso");
     if (!motivo) return;
     payload.motivo = motivo;
