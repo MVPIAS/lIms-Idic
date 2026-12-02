@@ -25,7 +25,7 @@ import { PrismaService } from "../common/prisma.service";
 import { libroXlsx } from "../common/xlsx-escritura";
 import { hoyCl } from "../ot/plazos";
 import { AlcanceService } from "../rbac/alcance.service";
-import { cumplimiento, dejaFueraDeServicio, diasEntre, erroresEjecucion, etiquetaEstadoEquipo, erroresPlan, estadoPlazo, ocurrencias, siguienteFecha, sumarDias } from "./plan-mantencion";
+import { calibracionEnCalendario, cumplimiento, dejaFueraDeServicio, diasEntre, erroresEjecucion, etiquetaEstadoEquipo, erroresPlan, estadoPlazo, ocurrencias, siguienteFecha, sumarDias } from "./plan-mantencion";
 import { erroresPrograma, motivoProgramaCerrado, periodoPrograma, puedeTransitarPrograma } from "./plan-mantencion";
 
 // ===========================================================================
@@ -385,7 +385,7 @@ export class MantencionService {
     const hoy = hoyCl();
     const eventos: any[] = [];
     for (const e of equipos)
-      if (e.proxima_calibracion && diasEntre(desde, e.proxima_calibracion) >= 0 && diasEntre(e.proxima_calibracion, hasta) >= 0)
+      if (calibracionEnCalendario(e.proxima_calibracion, desde, hasta, hoy))
         eventos.push({ fecha: e.proxima_calibracion, tipo: "calibracion", equipoId: e.id, equipo: `${e.codigo} · ${e.nombre}`, laboratorio: e.laboratorio, detalle: "Calibración", estado: estadoPlazo(e.proxima_calibracion, hoy) });
     for (const p of await this.planes(req, {}))
       for (const f of ocurrencias(p.proximaFecha, p.frecuenciaDias, desde, hasta))

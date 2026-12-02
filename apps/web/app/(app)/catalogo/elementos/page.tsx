@@ -16,8 +16,8 @@ export default function ElementosPage() {
         { key: "activo", label: "Estado", render: activoBadge },
       ]}
       campos={[
-        { name: "subgrupoId", label: "SubGrupo", tipo: "select", requerido: true, opcionesEndpoint: "cat/subgrupos?limit=500" },
-        { name: "familiaId", label: "Familia (opcional)", tipo: "select", opcionesEndpoint: "cat/familias?limit=500" },
+        { name: "subgrupoId", label: "SubGrupo", requerido: true, refRecurso: "cat/subgrupos", refLabel: (r) => [r.cntlroom, r.nombre].filter(Boolean).join(" · ") },
+        { name: "familiaId", label: "Familia (opcional)", refRecurso: "cat/familias", refLabel: (r) => [r.codsucdel, r.nombre].filter(Boolean).join(" · ") },
         { name: "codigo", label: "Código", requerido: true },
         { name: "nombre", label: "Nombre", requerido: true },
         { name: "servgrp", label: "Serv. grupo" },

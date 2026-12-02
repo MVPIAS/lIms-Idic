@@ -92,6 +92,21 @@ export function leerReglas(json: unknown): ReglaAceptacion[] {
   return out;
 }
 
+/** Errores de las reglas que se editan en pantalla (Métodos › Resultado y condiciones). */
+export function erroresReglas(reglas: ReglaAceptacion[]): string[] {
+  const e: string[] = [];
+  const vistas = new Set<string>();
+  reglas.forEach((r, i) => {
+    const n = `Regla ${i + 1}`;
+    if (!Number.isFinite(r.max) || r.max < 0) e.push(`${n}: indique la diferencia máxima (0 o más).`);
+    if (r.tipo === "diferencia_campos" && r.campoA === r.campoB) e.push(`${n}: compare dos lecturas distintas.`);
+    const clave = r.tipo === "duplicados" ? "duplicados" : `${[r.campoA, r.campoB].sort().join("|")}`;
+    if (vistas.has(clave)) e.push(`${n}: ya hay una regla para ${r.tipo === "duplicados" ? "los duplicados" : `${r.campoA} y ${r.campoB}`}.`);
+    vistas.add(clave);
+  });
+  return e;
+}
+
 /** Tolerancia de redondeo: 0,38 − 0,38 no debe avisar por coma flotante. */
 const TOL = 1e-9;
 const fmt = (n: number, dec = 4) => String(Number(n.toFixed(dec))).replace(".", ",");

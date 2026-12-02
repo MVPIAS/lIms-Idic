@@ -1,4 +1,4 @@
-import { cumplimiento, dejaFueraDeServicio, erroresEjecucion, etiquetaEstadoEquipo, erroresPlan, estadoPlazo, ocurrencias, siguienteFecha, sumarDias } from "./plan-mantencion";
+import { cumplimiento, dejaFueraDeServicio, erroresEjecucion, etiquetaEstadoEquipo, erroresPlan, estadoPlazo, ocurrencias, siguienteFecha, sumarDias, calibracionEnCalendario } from "./plan-mantencion";
 
 describe("plan de mantención preventiva (§4.4.3)", () => {
   it("valida el plan y la ejecución", () => {
@@ -50,5 +50,20 @@ describe("estado del equipo en el reporte y tras una mantención", () => {
     expect(dejaFueraDeServicio("no_conforme")).toBe(true);
     expect(dejaFueraDeServicio("conforme_con_obs")).toBe(false);
     expect(dejaFueraDeServicio(null)).toBe(false);
+  });
+});
+
+describe("calendario · calibraciones", () => {
+  it("incluye la del rango y la vencida antigua que sigue pendiente", () => {
+    expect(calibracionEnCalendario("2026-12-15", "2026-12-01", "2027-03-01", "2026-12-01")).toBe(true);
+    expect(calibracionEnCalendario("2026-10-21", "2026-12-01", "2027-03-01", "2026-12-01")).toBe(true);
+    expect(calibracionEnCalendario("2020-01-02", "2026-12-01", "2027-03-01", "2026-12-01")).toBe(true);
+  });
+  it("no incluye la posterior al rango ni la que no tiene fecha", () => {
+    expect(calibracionEnCalendario("2027-06-01", "2026-12-01", "2027-03-01", "2026-12-01")).toBe(false);
+    expect(calibracionEnCalendario(null, "2026-12-01", "2027-03-01", "2026-12-01")).toBe(false);
+  });
+  it("una fecha futura anterior al rango pedido no está vencida: no se muestra", () => {
+    expect(calibracionEnCalendario("2026-12-10", "2027-01-01", "2027-03-01", "2026-12-01")).toBe(false);
   });
 });

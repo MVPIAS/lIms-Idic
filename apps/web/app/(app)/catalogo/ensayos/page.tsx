@@ -27,7 +27,7 @@ export default function EnsayosPage() {
         { name: "codigo", label: "Código", requerido: true },
         { name: "nombre", label: "Nombre", requerido: true, span: 2 },
         { name: "precio", label: "Precio", tipo: "moneda" },
-        { name: "familiaId", label: "Familia (opcional)", tipo: "select", opcionesEndpoint: "cat/familias?limit=500" },
+        { name: "familiaId", label: "Familia (opcional)", refRecurso: "cat/familias", refLabel: (r) => [r.codsucdel, r.nombre].filter(Boolean).join(" · ") },
         { name: "agrupado", label: "Agrupado" },
         { name: "objetivo", label: "Objetivo", tipo: "textarea", span: 3 },
         { name: "instruccionTrabajo", label: "Instrucción de trabajo", tipo: "textarea", span: 3 },

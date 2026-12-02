@@ -25,7 +25,7 @@ export default function ServiciosPrimariosPage() {
         { name: "codigo", label: "Código", requerido: true },
         { name: "descripcion", label: "Descripción", tipo: "textarea", span: 3 },
         { name: "precioClp", label: "Precio (CLP)", tipo: "moneda" },
-        { name: "centroCostoId", label: "Centro de costo", tipo: "select", opcionesEndpoint: "centros-costo?limit=100", span: 2 },
+        { name: "centroCostoId", label: "Centro de costo", refRecurso: "centros-costo", span: 2 },
         { name: "vigenteDesde", label: "Vigente desde", tipo: "date", requerido: true },
         { name: "vigenteHasta", label: "Vigente hasta", tipo: "date" },
         { name: "activo", label: "Activo", tipo: "checkbox" },

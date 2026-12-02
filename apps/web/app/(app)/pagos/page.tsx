@@ -55,9 +55,8 @@ export default function PagosPage() {
       ]}
       campos={[
         {
-          campo: "facturaId", label: "Factura (emitidas o con pago parcial)", tipo: "select", requerido: true, span: 2,
-          opcionesEndpoint: "facturas?estado=por_cobrar&limit=100",
-          opcionesMap: (f: any) => ({ value: String(f.id), label: etiquetaFactura(f) }),
+          campo: "facturaId", label: "Factura (emitidas o con pago parcial)", tipo: "ref", requerido: true, span: 2,
+          refRecurso: "facturas", refParams: { estado: "por_cobrar" }, refLabel: etiquetaFactura,
         },
         { campo: "monto", label: "Monto", tipo: "moneda", requerido: true },
         { campo: "fecha", label: "Fecha del pago", tipo: "date" },

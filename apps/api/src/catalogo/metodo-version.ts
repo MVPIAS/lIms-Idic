@@ -24,6 +24,11 @@
  * Parámetro metodo_version.motivo (obligatorio | opcional).
  */
 import { BadRequestException } from "@nestjs/common";
+import { leerReglas, textoRegla, type ReglaAceptacion } from "../laboratorio/reglas-aceptacion";
+
+/** Regla con su límite, aunque su texto sea libre (dos límites distintos no se ven iguales). */
+const textoReglaCompleto = (r: ReglaAceptacion) =>
+  `${textoRegla(r)} [${r.tipo === "duplicados" ? `${r.modo}, ` : `${r.campoA}−${r.campoB}, `}máx. ${String(r.max).replace(".", ",")}${r.unidad ? ` ${r.unidad}` : ""}${r.porConfirmar ? ", por confirmar" : ""}]`;
 
 type Db = { $queryRawUnsafe: <T = unknown>(q: string, ...p: unknown[]) => Promise<T> };
 
@@ -46,8 +51,13 @@ export const CAMPOS_VERSION: { campo: string; etiqueta: string }[] = [
   { campo: "qcTipos", etiqueta: "QC · tipos de control exigidos" },
   { campo: "qcCriterios", etiqueta: "QC · criterios de aceptación" },
   { campo: "margenAdvertenciaPct", etiqueta: "Margen de advertencia (%)" },
+  { campo: "decimalesResultado", etiqueta: "Decimales del resultado" },
+  { campo: "condicionesAmbientales", etiqueta: "Condiciones ambientales al capturar" },
+  { campo: "reglasCaptura", etiqueta: "Reglas de repetibilidad" },
   { campo: "activo", etiqueta: "Activo" },
 ];
+/** Fórmulas de los analitos del método (foto: {código del analito: fórmula}): cada una es un cambio propio. */
+export const CAMPO_FORMULAS = "formulas";
 
 export interface CambioMetodo {
   campo: string;
@@ -85,9 +95,18 @@ export function diferenciasMetodo(antes: Record<string, unknown> | null | undefi
   const d = despues ?? {};
   const out: CambioMetodo[] = [];
   for (const { campo, etiqueta } of CAMPOS_VERSION) {
-    const va = valorLegible(a[campo]);
-    const vd = valorLegible(d[campo]);
+    const texto = (f: Record<string, unknown>) => (campo === "reglasCaptura" ? leerReglas(f[campo]).map(textoReglaCompleto).join("; ") || null : valorLegible(f[campo]));
+    const va = texto(a);
+    const vd = texto(d);
     if (va !== vd) out.push({ campo, etiqueta, antes: va, despues: vd });
+  }
+  // Las fórmulas se comparan analito por analito, tal como están escritas.
+  const fa = (a[CAMPO_FORMULAS] ?? {}) as Record<string, unknown>;
+  const fd = (d[CAMPO_FORMULAS] ?? {}) as Record<string, unknown>;
+  for (const codigo of [...new Set([...Object.keys(fa), ...Object.keys(fd)])].sort()) {
+    const va = String(fa[codigo] ?? "").trim() || null;
+    const vd = String(fd[codigo] ?? "").trim() || null;
+    if (va !== vd) out.push({ campo: `${CAMPO_FORMULAS}.${codigo}`, etiqueta: `Fórmula de ${codigo}`, antes: va, despues: vd });
   }
   return out;
 }
@@ -137,7 +156,7 @@ export interface OpcionesVersion {
   metodoId: string;
   usuarioId: string | null | undefined;
   motivo: string | null | undefined;
-  /** edicion | qc | margen (el alta usa insertarVersionMetodo) */
+  /** edicion | qc | margen | formula | formula_excel (el alta usa insertarVersionMetodo) */
   origen: string;
   /** false: se registra la revisión aunque falte el motivo (pantallas que aún no lo piden). */
   exigirMotivo?: boolean;

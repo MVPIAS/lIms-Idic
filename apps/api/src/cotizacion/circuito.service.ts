@@ -26,6 +26,7 @@ import {
 } from "./circuito-cotizacion";
 import { exigirMedioEnvioActivo, textoEnFrase } from "../common/medios-envio";
 import { calcularForm05, erroresForm05, erroresPrograma, type Form05Entrada, type ProgramaTrabajo, exigeCosteo, type TipoServicio } from "./form05";
+import { errorPedido, lineaAdmiteCosteo, lineaDeCosteo, motivoNoUsable, netoCosteo, nombreCosteo, valorEnLinea, type CosteoAprobado, type PedidoCosteo } from "./usar-costeo";
 import { numeroFormulario } from "./numeracion-cotizacion";
 import { htmlCotizacion, pdfCotizacion, type FirmasCotizacion } from "./cotizacion-documento";
 import { cuerpoCotizacionVigente } from "./plantilla-cotizacion";
@@ -513,6 +514,98 @@ export class CircuitoCotizacionService {
       omitidas: r.omitidas,
       mensaje: `${r.agregadas} ensayo(s) agregado(s) a la cotización${r.omitidas ? `; ${r.omitidas} ya estaba(n)` : ""}.`,
     };
+  }
+
+  /* --------------------------------------------- valores del costeo (4.1.4) --- */
+
+  private aCosteo(s: FilaSol): CosteoAprobado {
+    return { estado: s.estado, numero: s.numero, unidad: s.unidadCodigo, resultado: s.costeo?.resultado ?? null, plazoEntregaDias: s.plazoEntregaDias };
+  }
+
+  private async contextoCosteo(req: any, solicitudId: string) {
+    const tenantId = this.tenant(req);
+    const s = await this.solicitud(solicitudId, tenantId);
+    await exigirCotizacionEnAlcance(this.prisma, this.alcance, req, s.cotizacionId);
+    const c = await this.cot(s.cotizacionId, tenantId);
+    const cot = await this.cotizaciones.detalle(s.cotizacionId, tenantId);
+    const validez = await this.cotizaciones.calcularValidezPara(tenantId, cot.clienteId, cot.centroCostoId, cot.fechaEmision ?? undefined, (cot as any).tipoClienteCodigo ?? null);
+    const neto = netoCosteo(this.aCosteo(s), {
+      ejercito: validez.reglaPrecio === "EJERCITO",
+      moneda: cot.moneda,
+      dolar: cot.dolarValor != null ? Number(cot.dolarValor) : null,
+    });
+    const bloqueo = motivoNoUsable(this.aCosteo(s), { estado: c.estado, noEditable: motivoNoEditable(c.firmaEstado), precotizacion: esPrecotizacion(c) });
+    return { tenantId, s, c, cot, neto, bloqueo };
+  }
+
+  /** Lo que «Usar valores del costeo» llevaría y lo que la cotización tiene hoy (nada se cambia). */
+  async valoresCosteo(req: any, solicitudId: string) {
+    const { s, cot, neto, bloqueo } = await this.contextoCosteo(req, solicitudId);
+    const nombre = nombreCosteo({ numero: s.numero, unidad: s.unidadCodigo });
+    return {
+      bloqueo,
+      nombre,
+      moneda: cot.moneda,
+      neto,
+      plazoDias: s.plazoEntregaDias,
+      actual: { plazoDias: cot.plazoEntregaDias ?? null, neto: Number(cot.neto ?? 0), total: Number(cot.total ?? 0) },
+      yaAgregado: cot.lineas.some((l: any) => lineaDeCosteo(l, nombre)),
+      lineas: cot.lineas
+        .filter((l: any) => lineaAdmiteCosteo(l))
+        .map((l: any) => ({ id: l.id, orden: l.orden, descripcion: l.descripcion, cantidad: l.cantidad, precioUnitario: Number(l.precioUnitario), origen: l.precioOrigen })),
+    };
+  }
+
+  /**
+   * Contrato 4.1.4 · el ejecutivo lleva a la cotización el neto del FORM05 y el
+   * plazo del FORM06. No invalida el V°B°: los valores son los del costeo aprobado.
+   */
+  async usarValores(req: any, solicitudId: string, p: PedidoCosteo) {
+    const e = errorPedido(p);
+    if (e) throw new BadRequestException(e);
+    const { tenantId, s, cot, neto, bloqueo } = await this.contextoCosteo(req, solicitudId);
+    if (bloqueo) throw new ConflictException(bloqueo);
+    if (p.usarNeto && !neto) throw new BadRequestException("La respuesta del laboratorio no trae un costeo con valor neto (o falta el dólar de la cotización en US$).");
+    if (p.usarPlazo && !s.plazoEntregaDias) throw new BadRequestException("La respuesta del laboratorio no trae plazo de entrega.");
+    const nombre = nombreCosteo({ numero: s.numero, unidad: s.unidadCodigo });
+    const motivo = p.motivo.trim();
+    const antes: Record<string, unknown> = {};
+    const despues: Record<string, unknown> = {};
+    const linea = p.usarNeto && p.lineaId ? cot.lineas.find((l: any) => l.id === p.lineaId) : null;
+    if (p.usarNeto && p.lineaId) {
+      if (!linea) throw new BadRequestException("La línea elegida ya no está en la cotización: vuelva a abrir el diálogo.");
+      if (!lineaAdmiteCosteo(linea as any)) throw new ConflictException("Esa línea toma su precio de la lista o de la ficha: no admite el valor del costeo.");
+    }
+    if (p.usarNeto && !p.lineaId && cot.lineas.some((l: any) => lineaDeCosteo(l, nombre)))
+      throw new ConflictException(`La cotización ya tiene una línea con el ${nombre}: elíjala para actualizar su valor.`);
+    let nueva: any = null;
+    let cambio: { id: string; precioUnitario: number; subtotal: number; precioOrigen: string } | null = null;
+    if (p.usarNeto && neto) {
+      if (linea) {
+        const v = valorEnLinea(neto.valor, Number((linea as any).cantidad) || 1, cot.moneda);
+        if (v.error) throw new BadRequestException(v.error);
+        cambio = { id: (linea as any).id, precioUnitario: v.precioUnitario, subtotal: v.subtotal, precioOrigen: `Costeo ${nombre}: ${motivo}`.slice(0, 300) };
+        antes.linea = { descripcion: (linea as any).descripcion, precioUnitario: Number((linea as any).precioUnitario), origen: (linea as any).precioOrigen ?? null };
+        despues.linea = { descripcion: (linea as any).descripcion, precioUnitario: v.precioUnitario, neto: neto.valor, columna: neto.columna };
+      } else {
+        const orden = cot.lineas.reduce((m: number, l: any) => Math.max(m, Number(l.orden ?? 0)), 0) + 1;
+        nueva = {
+          tipo: "otros", descripcion: `Servicio según costeo ${nombre}`, cantidad: 1, precioUnitario: neto.valor, subtotal: neto.valor,
+          descuentoPct: 0, orden, precioOrigen: `Costeo ${nombre}: ${motivo}`.slice(0, 300),
+        };
+        despues.linea = { descripcion: nueva.descripcion, precioUnitario: neto.valor, neto: neto.valor, columna: neto.columna, nueva: true };
+      }
+    }
+    if (p.usarPlazo) {
+      antes.plazoEntregaDias = cot.plazoEntregaDias ?? null;
+      despues.plazoEntregaDias = s.plazoEntregaDias;
+    }
+    const r = await this.cotizaciones.aplicarCosteo(cot, { nueva, cambio, plazoEntregaDias: p.usarPlazo ? s.plazoEntregaDias : undefined });
+    antes.total = Number(cot.total ?? 0);
+    despues.total = Number(r.total ?? 0);
+    await this.evento(tenantId, s.cotizacionId, "valores_costeo", this.yo(req), motivo, { costeo: nombre, unidad: s.unidadCodigo, moneda: cot.moneda, antes, despues }, solicitudId);
+    const partes = [p.usarNeto ? `el neto del ${nombre}` : null, p.usarPlazo ? `el plazo de ${s.plazoEntregaDias} días hábiles` : null].filter(Boolean);
+    return { ok: true, mensaje: `La cotización tomó ${partes.join(" y ")}. Queda en su bitácora.` };
   }
 
   /** 2.6 · V°B° del laboratorio o del departamento: dar o devolver con comentario. */

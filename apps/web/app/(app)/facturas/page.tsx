@@ -16,6 +16,7 @@
  * Reglas: docs/FLUJO_FIRMA_CIERRE.md y docs/EXPORTACION_FACTURACION.md.
  */
 import { Suspense, useCallback, useEffect, useState } from "react";
+import RefField from "@/components/RefField";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { api } from "@/lib/api";
@@ -68,7 +69,6 @@ function FacturasContenido() {
   const [ficha, setFicha] = useState<any | null>(null);
   const [exenta, setExenta] = useState(false);
   const [lote, setLote] = useState<{ desde: string; hasta: string; estado: string } | null>(null);
-  const [clientes, setClientes] = useState<any[]>([]);
   const [nueva, setNueva] = useState({ numero: "", clienteId: "", descripcion: "", cantidad: "1", precioUnitario: "", ivaPct: "19" });
 
   const cargar = useCallback(async () => {
@@ -236,16 +236,9 @@ function FacturasContenido() {
     }
   }
 
-  async function abrirManual() {
+  function abrirManual() {
     setNueva({ numero: "", clienteId: "", descripcion: "", cantidad: "1", precioUnitario: "", ivaPct: "19" });
     setManual(true);
-    if (!clientes.length) {
-      try {
-        setClientes(((await api.list<any>("clientes", { limit: 100 })) as any).data ?? []);
-      } catch (e: any) {
-        toast.error(e.message);
-      }
-    }
   }
 
   async function crearManual() {
@@ -486,11 +479,9 @@ function FacturasContenido() {
           <div className="form-grid">
             <div className="field"><label>Folio <span className="req">*</span></label><input value={nueva.numero} maxLength={30} onChange={(e) => setNueva({ ...nueva, numero: e.target.value })} /></div>
             <div className="field span-2">
-              <label>Cliente <span className="req">*</span></label>
-              <select value={nueva.clienteId} onChange={(e) => setNueva({ ...nueva, clienteId: e.target.value })}>
-                <option value="">— Seleccione —</option>
-                {clientes.map((c) => <option key={c.id} value={c.id}>{[c.rut, c.razonSocial].filter(Boolean).join(" · ")}</option>)}
-              </select>
+              <label htmlFor="fac-cliente">Cliente <span className="req">*</span></label>
+              <RefField recurso="clientes" inputId="fac-cliente" label="cliente" requerido value={nueva.clienteId}
+                etiqueta={(c) => [c.rut, c.razonSocial].filter(Boolean).join(" · ")} onChange={(v) => setNueva({ ...nueva, clienteId: v })} />
             </div>
             <div className="field span-3"><label>Descripción del servicio <span className="req">*</span></label><input value={nueva.descripcion} onChange={(e) => setNueva({ ...nueva, descripcion: e.target.value })} /></div>
             <div className="field"><label>Cantidad</label><input type="number" min="1" value={nueva.cantidad} onChange={(e) => setNueva({ ...nueva, cantidad: e.target.value })} /></div>

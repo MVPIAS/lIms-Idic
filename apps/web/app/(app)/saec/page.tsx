@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import RefField from "@/components/RefField";
 import Link from "next/link";
 import { fecha } from "@/lib/format";
 import { usePermisos } from "@/lib/permisos";
@@ -71,7 +72,6 @@ function SaecEvidencias() {
   const { puede } = usePermisos();
   const [rows, setRows] = useState<any[]>([]);
   const [casos, setCasos] = useState<any[]>([]);
-  const [clientes, setClientes] = useState<any[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [show, setShow] = useState(false);
@@ -94,14 +94,12 @@ function SaecEvidencias() {
         .then((x) => (x.ok ? x.json() : { data: [] }))
         .then((v) => setVencidos(v.data ?? []))
         .catch(() => setVencidos([]));
-      const [e, c, cl] = await Promise.all([
+      const [e, c] = await Promise.all([
         fetch(`${API}/evidencias?${params}`, { headers: auth() }).then((x) => x.json()),
         fetch(`${API}/saec/casos?limit=200`, { headers: auth() }).then((x) => x.json()),
-        fetch(`${API}/clientes-buscador?limit=200`, { headers: auth() }).then((x) => x.json()).catch(() => ({ data: [] })),
       ]);
       setRows(e.data ?? (Array.isArray(e) ? e : []));
       setCasos(c.data ?? (Array.isArray(c) ? c : []));
-      setClientes(cl.data ?? (Array.isArray(cl) ? cl : []));
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -335,11 +333,9 @@ function SaecEvidencias() {
             <div className="field"><label>Procedencia</label><input placeholder="Incautación, hallazgo…" value={f.procedencia} onChange={(e) => setF({ ...f, procedencia: e.target.value })} /></div>
             <div className="field"><label>Organismo solicitante</label><input placeholder="Fiscalía, PDI, DGMN…" value={f.organismoSolicitante} onChange={(e) => setF({ ...f, organismoSolicitante: e.target.value })} /></div>
             <div className="field">
-              <label>Cliente</label>
-              <select value={f.clienteId} onChange={(e) => setF({ ...f, clienteId: e.target.value })}>
-                <option value="">— sin cliente —</option>
-                {clientes.map((c) => <option key={c.id} value={c.id}>{c.razonSocial ?? c.razon_social ?? c.rut}</option>)}
-              </select>
+              <label htmlFor="ev-cliente">Cliente</label>
+              <RefField recurso="clientes-buscador" inputId="ev-cliente" label="cliente" value={f.clienteId ?? ""}
+                etiqueta={(c) => [c.rut, c.razonSocial].filter(Boolean).join(" · ")} onChange={(v) => setF({ ...f, clienteId: v })} />
             </div>
             {!editId && (
               <div className="field" style={{ gridColumn: "1 / -1" }}>

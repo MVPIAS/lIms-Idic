@@ -594,7 +594,7 @@ function Calendario() {
           <label htmlFor="ca-h">Hasta</label>
           <input id="ca-h" type="date" value={rango.hasta} placeholder="90 días" onChange={(e) => setRango({ ...rango, hasta: e.target.value })} />
         </div>
-        <span style={{ fontSize: 12.5, color: "var(--muted)" }}>Sin «hasta», los próximos 90 días. Lo vencido y aún pendiente aparece al inicio.</span>
+        <span style={{ fontSize: 12.5, color: "var(--muted)" }}>Sin «hasta», los próximos 90 días. Lo vencido y aún pendiente (calibraciones y mantenciones) aparece al inicio, aunque sea anterior a «Desde».</span>
       </section>
       {!datos ? (
         <p>Cargando…</p>

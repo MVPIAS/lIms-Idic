@@ -17,6 +17,8 @@ export interface FiltrosAuditoria {
   accion?: string | string[];
   entidadId?: string;
   entidadCodigo?: string;
+  /** Registros de la OT cuyo código se escribió completo (ids de lo que cuelga de ella). */
+  entidadIds?: string[];
   desde?: Date;
   hasta?: Date;
 }
@@ -48,7 +50,11 @@ export function whereAuditoria(
   if (Array.isArray(f.accion)) and.push({ accion: { in: f.accion } });
   else if (f.accion) and.push({ accion: f.accion });
   if (f.entidadId) and.push({ entidadId: f.entidadId });
-  if (f.entidadCodigo) and.push({ entidadCodigo: { contains: f.entidadCodigo, mode: "insensitive" } });
+  if (f.entidadCodigo) {
+    const porCodigo = { entidadCodigo: { contains: f.entidadCodigo, mode: "insensitive" } };
+    // El código de una OT trae también lo hecho sobre sus muestras, ensayos, custodia, controles y documentos.
+    and.push(f.entidadIds?.length ? { OR: [porCodigo, { entidadId: { in: f.entidadIds } }] } : porCodigo);
+  }
   if (f.desde || f.hasta) {
     and.push({ ocurridoAt: { ...(f.desde ? { gte: f.desde } : {}), ...(f.hasta ? { lte: f.hasta } : {}) } });
   }

@@ -8,9 +8,9 @@
  *     costeo FORM05) y su V°B° (laboratorio y departamento) con quién y cuándo;
  *   · los botones aparecen solo a quien le toca (el servidor lo decide).
  */
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import SelectorLaboratorio from "@/components/SelectorLaboratorio";
-import { fechaDia, fechaHora, money } from "@/lib/format";
+import { fechaDia, fechaHora, money, monto } from "@/lib/format";
 import { confirmar } from "@/components/ui/feedback";
 import Panel from "./Panel";
 import RespuestaLaboratorio, { MontosFinales, type FilaMonto } from "./RespuestaLaboratorio";
@@ -177,7 +177,104 @@ function DialogoVb({ sol, accion, onCerrar, onHecho }: { sol: Solicitud; accion:
   );
 }
 
-function TarjetaSolicitud({ sol, c, puedeRetirar, onResponder, onVb, onRetirar }: {
+type ValoresCosteo = {
+  bloqueo: string | null;
+  nombre: string;
+  moneda: string;
+  neto: { valor: number; columna: "ejercito" | "particular" } | null;
+  plazoDias: number | null;
+  actual: { plazoDias: number | null; neto: number; total: number };
+  yaAgregado: boolean;
+  lineas: { id: string; orden: number | null; descripcion: string | null; cantidad: number; precioUnitario: number; origen: string | null }[];
+};
+
+/** Contrato 4.1.4 · lleva a la cotización el neto del FORM05 y el plazo del FORM06, mostrando antes lo que hay hoy. */
+function DialogoValores({ sol, onCerrar, onHecho }: { sol: Solicitud; onCerrar: () => void; onHecho: (m: string) => void }) {
+  const [v, setV] = useState<ValoresCosteo | null>(null);
+  const [usarNeto, setUsarNeto] = useState(false);
+  const [usarPlazo, setUsarPlazo] = useState(false);
+  const [lineaId, setLineaId] = useState("");
+  const [motivo, setMotivo] = useState("");
+  const [error, setError] = useState("");
+  const [enviando, setEnviando] = useState(false);
+  useEffect(() => {
+    pedir<ValoresCosteo>("GET", `/cotizaciones/solicitudes-laboratorio/${sol.id}/valores`)
+      .then((r) => {
+        setV(r);
+        setUsarNeto(!!r.neto);
+        setUsarPlazo(!!r.plazoDias && r.plazoDias !== r.actual.plazoDias);
+        setLineaId(r.lineas[0]?.id ?? "");
+      })
+      .catch((e) => setError(e.message));
+  }, [sol.id]);
+  async function enviar() {
+    setError("");
+    if (!usarNeto && !usarPlazo) return setError("Elija qué llevar a la cotización: el valor neto, el plazo o ambos.");
+    if (motivo.trim().length < 10) return setError("Indique el motivo (mínimo 10 caracteres).");
+    setEnviando(true);
+    try {
+      const r = await pedir<any>("POST", `/cotizaciones/solicitudes-laboratorio/${sol.id}/usar-valores`, {
+        usarNeto, usarPlazo, lineaId: usarNeto ? lineaId || null : null, motivo: motivo.trim(),
+      });
+      onHecho(r?.mensaje ?? "Valores del costeo aplicados.");
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setEnviando(false);
+    }
+  }
+  const linea = v?.lineas.find((l) => l.id === lineaId);
+  return (
+    <Panel titulo={`Usar valores del costeo · ${sol.numero ?? sol.unidadCodigo}`} onCerrar={onCerrar} ancho={620}>
+      {error && <div className="alert warn" role="alert">{error}</div>}
+      {!v && !error && <p>Cargando…</p>}
+      {v?.bloqueo && <div className="alert warn">{v.bloqueo}</div>}
+      {v && !v.bloqueo && (
+        <>
+          <table className="data" style={{ marginBottom: 10 }}>
+            <thead><tr><th>Llevar</th><th>Valor</th><th className="num">En la cotización</th><th className="num">Del costeo</th></tr></thead>
+            <tbody>
+              <tr>
+                <td><input type="checkbox" aria-label="Llevar el neto" style={{ width: "auto" }} disabled={!v.neto} checked={usarNeto} onChange={(e) => setUsarNeto(e.target.checked)} /></td>
+                <td>Neto del FORM05{v.neto ? ` (${v.neto.columna === "ejercito" ? "precio Ejército" : "precio particular sin IVA"})` : ""}</td>
+                <td className="num">{linea ? monto(linea.precioUnitario * linea.cantidad, v.moneda) : "sin línea"}</td>
+                <td className="num"><b>{v.neto ? monto(v.neto.valor, v.moneda) : "—"}</b></td>
+              </tr>
+              <tr>
+                <td><input type="checkbox" aria-label="Llevar el plazo" style={{ width: "auto" }} disabled={!v.plazoDias} checked={usarPlazo} onChange={(e) => setUsarPlazo(e.target.checked)} /></td>
+                <td>Plazo de entrega del FORM06</td>
+                <td className="num">{v.actual.plazoDias ? `${v.actual.plazoDias} días hábiles` : "Sin plazo"}</td>
+                <td className="num"><b>{v.plazoDias ? `${v.plazoDias} días hábiles` : "—"}</b></td>
+              </tr>
+            </tbody>
+          </table>
+          {usarNeto && (
+            <div className="field">
+              <label htmlFor="uv-linea">Dónde va el neto</label>
+              <select id="uv-linea" value={lineaId} onChange={(e) => setLineaId(e.target.value)}>
+                {v.lineas.map((l) => <option key={l.id} value={l.id}>Reemplaza el precio de: {l.descripcion} ({l.cantidad} × {monto(l.precioUnitario, v.moneda)})</option>)}
+                {!v.yaAgregado && <option value="">Línea nueva «Servicio según costeo {v.nombre}»</option>}
+              </select>
+              <small style={{ color: "var(--muted)" }}>Solo se ofrecen las líneas con precio manual: las que toman su precio de la lista o de la ficha no cambian.</small>
+            </div>
+          )}
+          <div className="field">
+            <label htmlFor="uv-motivo">Motivo <span className="req">*</span></label>
+            <textarea id="uv-motivo" rows={2} maxLength={200} value={motivo} onChange={(e) => setMotivo(e.target.value)} placeholder="p. ej. Servicio no estandarizado costeado por el laboratorio" />
+          </div>
+        </>
+      )}
+      <div className="toolbar" style={{ marginTop: 12 }}>
+        <button className="btn outline sm" onClick={onCerrar}>Cancelar</button>
+        <div className="spacer" />
+        <button className="btn primary sm" disabled={!v || !!v.bloqueo || enviando} onClick={enviar}>{enviando ? "Guardando…" : "Usar en la cotización"}</button>
+      </div>
+    </Panel>
+  );
+}
+
+function TarjetaSolicitud({ sol, c, puedeRetirar, onResponder, onVb, onRetirar, onUsar }: {
+  onUsar?: () => void;
   sol: Solicitud;
   c: Circuito;
   puedeRetirar: boolean;
@@ -198,6 +295,7 @@ function TarjetaSolicitud({ sol, c, puedeRetirar, onResponder, onVb, onRetirar }
         {sol.puedoResponder && <button className="btn primary sm" onClick={onResponder}>{sol.estado === "devuelto" ? "Corregir y responder" : "Responder"}</button>}
         {sol.puedoVb && <button className="btn success sm" onClick={() => onVb("dar")}>Dar V°B° → Comercial</button>}
         {sol.puedoVb && <button className="btn outline sm" onClick={() => onVb("devolver")}>Devolver con comentario</button>}
+        {onUsar && <button className="btn primary sm" title="Lleva el neto del FORM05 y el plazo del FORM06 a la cotización, con motivo" onClick={onUsar}>Usar valores del costeo</button>}
         {puedeRetirar && <button className="btn outline sm" onClick={onRetirar}>Retirar solicitud</button>}
       </header>
       <p style={{ margin: "0 0 6px", fontSize: 12.5 }}>
@@ -282,6 +380,7 @@ function TarjetaSolicitud({ sol, c, puedeRetirar, onResponder, onVb, onRetirar }
 export default function LaboratorioCotizacion({ c, onCambio, onMensaje }: { c: Circuito; onCambio: () => void; onMensaje: (m: string) => void }) {
   const [respondiendo, setRespondiendo] = useState<Solicitud | null>(null);
   const [vb, setVb] = useState<{ sol: Solicitud; accion: "dar" | "devolver" } | null>(null);
+  const [usando, setUsando] = useState<Solicitud | null>(null);
   const hecho = (m: string) => { onMensaje(m); onCambio(); };
 
   async function retirar(s: Solicitud) {
@@ -314,6 +413,7 @@ export default function LaboratorioCotizacion({ c, onCambio, onMensaje }: { c: C
             onResponder={() => setRespondiendo(s)}
             onVb={(accion) => setVb({ sol: s, accion })}
             onRetirar={() => retirar(s)}
+            onUsar={c.puedo.solicitar && s.estado === "aprobado" && s.respuesta !== "rechazar" && (s.costeo || s.programa) ? () => setUsando(s) : undefined}
           />
         ))
       )}
@@ -327,6 +427,7 @@ export default function LaboratorioCotizacion({ c, onCambio, onMensaje }: { c: C
           onHecho={(m) => { setRespondiendo(null); hecho(m); }}
         />
       )}
+      {usando && <DialogoValores sol={usando} onCerrar={() => setUsando(null)} onHecho={(m) => { setUsando(null); hecho(m); }} />}
       {vb && <DialogoVb sol={vb.sol} accion={vb.accion} onCerrar={() => setVb(null)} onHecho={(m) => { setVb(null); hecho(m); }} />}
     </div>
   );

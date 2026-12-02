@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import RefField from "@/components/RefField";
 import { monto as clp, pct } from "@/lib/format";
 import { validarFormulario, esMoneda } from "@/lib/validate";
 import { toast, confirmar } from "@/components/ui/feedback";
@@ -42,7 +43,6 @@ const FORM_VACIO = {
 
 export default function CrmPage() {
   const [rows, setRows] = useState<any[]>([]);
-  const [clientes, setClientes] = useState<any[]>([]);
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [show, setShow] = useState(false);
@@ -57,12 +57,8 @@ export default function CrmPage() {
   async function cargar() {
     setLoading(true);
     try {
-      const [o, c] = await Promise.all([
-        fetch(`${API}/oportunidades?limit=200`, { headers: auth() }).then((x) => x.json()),
-        fetch(`${API}/clientes?limit=200`, { headers: auth() }).then((x) => x.json()),
-      ]);
+      const o = await fetch(`${API}/oportunidades?limit=200`, { headers: auth() }).then((x) => x.json());
       setRows(o.data ?? (Array.isArray(o) ? o : []));
-      setClientes(c.data ?? (Array.isArray(c) ? c : []));
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -230,13 +226,9 @@ export default function CrmPage() {
               {errs.titulo && <small style={{ color: "var(--red)", fontSize: 11 }}>{errs.titulo}</small>}
             </div>
             <div className="field">
-              <label>Cliente</label>
-              <select value={f.clienteId} onChange={(e) => setF({ ...f, clienteId: e.target.value })}>
-                <option value="">— sin cliente —</option>
-                {clientes.map((c) => (
-                  <option key={c.id} value={c.id}>{c.razonSocial ?? c.razon_social ?? c.rut}</option>
-                ))}
-              </select>
+              <label htmlFor="op-cliente">Cliente</label>
+              <RefField recurso="clientes" inputId="op-cliente" label="cliente" value={f.clienteId ?? ""}
+                etiqueta={(c) => [c.rut, c.razonSocial].filter(Boolean).join(" · ")} onChange={(v) => setF({ ...f, clienteId: v })} />
             </div>
             <div className="field" style={{ gridColumn: "span 2" }}>
               <SelectorLaboratorio valor={f.unidadId} onCambio={(v: string) => setF({ ...f, unidadId: v })} etiqueta="Laboratorio o centro de costo" />

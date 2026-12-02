@@ -21,7 +21,7 @@
 import type { CertificadoArmado, ContextoCertificado, FirmaCert } from "../metrologia.certificado";
 import { leerPresentacion, observacionesImpresas } from "./presentacion";
 import { leyendaReemision } from "../../common/leyenda-reemision";
-import { ZONA_CHILE, diaChile, diaInstanteChile } from "../../common/fecha-chile";
+import { diaChile, diaInstanteChile, fechaHoraChile } from "../../common/fecha-chile";
 
 const NA = "-.-";
 const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
@@ -34,7 +34,8 @@ const dia = (x: any) => {
   const s = x instanceof Date ? diaChile(x) ?? "" : String(x).slice(0, 10);
   return /^\d{4}-\d{2}-\d{2}$/.test(s) ? `${s.slice(8, 10)}-${s.slice(5, 7)}-${s.slice(0, 4)}` : esc(s);
 };
-const fechaHora = (x: any) => (x ? new Date(x).toLocaleString("es-CL", { timeZone: ZONA_CHILE, dateStyle: "short", timeStyle: "short" }) : "");
+/** dd-mm-aaaa HH:mm (hora de Chile), como en el resto del LIMS. */
+const fechaHora = (x: any) => (x ? fechaHoraChile(x) : "");
 /** Unidad de la señal del indicador: la de la hoja de control (`uRes`) o mV/V. */
 export const unidadSenalLnf = (D: any): string => {
   const u = String(D?.uRes ?? "").trim();

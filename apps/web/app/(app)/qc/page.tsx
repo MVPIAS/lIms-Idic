@@ -317,6 +317,7 @@ export default function QcPage() {
       );
       setFEsperado("");
       setFObtenido("");
+      setFCriterio("");
       setFObs("");
       await cargar(otId);
     } catch (e: any) {
@@ -482,7 +483,7 @@ export default function QcPage() {
           <div className="form-grid cols-2">
             <div className="field">
               <label htmlFor="qc-metodo">Método</label>
-              <select id="qc-metodo" value={fMetodo} onChange={(e) => setFMetodo(e.target.value)}>
+              <select id="qc-metodo" value={fMetodo} onChange={(e) => { setFMetodo(e.target.value); setFCriterio(""); }}>
                 <option value="">— seleccionar —</option>
                 {metodos.map((m) => (
                   <option key={m.id} value={m.id}>
@@ -494,7 +495,7 @@ export default function QcPage() {
             </div>
             <div className="field">
               <label htmlFor="qc-tipo">Tipo de control</label>
-              <select id="qc-tipo" value={fTipo} onChange={(e) => setFTipo(e.target.value as Tipo)}>
+              <select id="qc-tipo" value={fTipo} onChange={(e) => { setFTipo(e.target.value as Tipo); /* el criterio es de cada tipo: no se arrastra */ setFCriterio(""); }}>
                 {(Object.keys(TIPO_LABEL) as Tipo[]).map((t) => (
                   <option key={t} value={t}>
                     {TIPO_LABEL[t]}

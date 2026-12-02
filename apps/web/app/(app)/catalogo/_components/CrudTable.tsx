@@ -9,10 +9,12 @@
  * cuando cambia el campo `dependeDe`, se recargan las opciones y se limpia el valor.
  */
 
-import { useCallback, useEffect, useId, useState } from "react";
+import { useCallback, useEffect, useId, useRef, useState } from "react";
 import { errorMensaje } from "@/lib/apiError";
 import { validarFormulario, propsInput } from "@/lib/validate";
 import DataTable, { type DataColumn } from "@/components/DataTable";
+import RefField, { etiquetaRef } from "@/components/RefField";
+import { agregarVaciados, camposVaciados } from "@/lib/vaciados";
 import { usePermisos } from "@/lib/permisos";
 import { permisosDe, type PermisosCrud } from "@/lib/permisosRecurso";
 import { toast, confirmar } from "@/components/ui/feedback";
@@ -73,6 +75,17 @@ export interface Campo {
   opcionesEndpoint?: string | ((form: Record<string, any>) => string | null);
   /** mapea una fila de opciones a {value,label}. Por defecto id → código · nombre. */
   opcionesMap?: (row: any) => { value: string; label: string };
+  /**
+   * Referencia a otra maestra (p. ej. "cat/metodos"): campo con búsqueda en el servidor
+   * por código o nombre, que muestra siempre el valor actual. El valor guardado es el id.
+   */
+  refRecurso?: string;
+  /** filtros del listado de opciones según el formulario (cascada). */
+  refParams?: (form: Record<string, any>) => Record<string, string>;
+  /** texto de cada opción; por defecto código · nombre. */
+  refLabel?: (row: any) => string;
+  /** campo que solo ayuda a elegir otro (p. ej. un filtro): no se guarda. */
+  soloFiltro?: boolean;
   /** nombre de otro campo del que depende: al cambiar, recarga opciones y limpia este valor. */
   dependeDe?: string;
   /** ancho: ocupa 2 o 3 columnas del grid. */
@@ -94,6 +107,8 @@ export interface CrudTableProps {
   permitirCrear?: boolean;
   permitirEditar?: boolean;
   permitirEliminar?: boolean;
+  /** Columnas cuyo filtro lo aplica el servidor sobre TODA la tabla (parámetro = clave de la columna). */
+  filtrosServidor?: string[];
   /** Botones o enlaces adicionales en la cabecera, junto a «＋ Nuevo». */
   accionesExtra?: React.ReactNode;
   /**
@@ -188,7 +203,7 @@ function SelectField({ campo, inputId, value, endpoint, onChange }: SelectFieldP
 
 export default function CrudTable({
   titulo, subtitulo, endpoint, columnas, campos, migas, permisos, accionesExtra,
-  permitirCrear, permitirEditar, permitirEliminar, motivoEdicion, accionesFila,
+  permitirCrear, permitirEditar, permitirEliminar, motivoEdicion, accionesFila, filtrosServidor,
 }: CrudTableProps) {
   const { puede, listo } = usePermisos();
   const perms = permisos ?? permisosDe(endpoint) ?? {};
@@ -205,38 +220,50 @@ export default function CrudTable({
   const [meta, setMeta] = useState<{ page: number; totalPages: number; total: number } | null>(null);
   const [page, setPage] = useState(1);
   const [search, setSearch] = useState("");
+  const [filtros, setFiltros] = useState<Record<string, string>>({});
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
 
   const [showForm, setShowForm] = useState(false);
   const [editId, setEditId] = useState<string | null>(null);
   const [form, setForm] = useState<Record<string, any>>({});
+  /** valores con que se abrió la edición: un campo que tenía valor y quedó vacío se guarda vacío. */
+  const [original, setOriginal] = useState<Record<string, any>>({});
   const [errores, setErrores] = useState<Record<string, string>>({});
   const [borrandoId, setBorrandoId] = useState<string | null>(null);
   const [motivo, setMotivo] = useState("");
   const formId = useId();
 
+  /** última petición de la lista: una respuesta atrasada no pisa a la más reciente. */
+  const pedido = useRef(0);
   const cargar = useCallback(async () => {
+    const n = ++pedido.current;
     setLoading(true);
     try {
       const p = new URLSearchParams();
       p.set("page", String(page));
       p.set("limit", "50");
-      if (search) p.set("search", search);
+      if (search.trim()) p.set("search", search.trim());
+      for (const [k, v] of Object.entries(filtros)) if (v.trim()) p.set(k, v.trim());
       const res = await apiFetch(`${endpoint}?${p.toString()}`);
+      if (n !== pedido.current) return;
       setRows(filasDe(res));
       setMeta(res?.meta ?? null);
       setError("");
     } catch (e: any) {
+      if (n !== pedido.current) return;
       setError(e.message);
       setRows([]);
     } finally {
-      setLoading(false);
+      if (n === pedido.current) setLoading(false);
     }
-  }, [endpoint, page, search]);
+  }, [endpoint, page, search, filtros]);
 
   useEffect(() => {
-    cargar();
+    // Búsqueda y filtros con un pequeño retardo para no pedir en cada tecla.
+    const t = setTimeout(cargar, search || Object.keys(filtros).length ? 250 : 0);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cargar]);
 
   /** Valores iniciales al crear: checkbox `activo` marcado por defecto. */
@@ -266,6 +293,8 @@ export default function CrudTable({
     }
     setEditId(String(row.id));
     setForm(init);
+    setOriginal(init);
+    setErrores({});
     setMotivo("");
     setShowForm(true);
     setError("");
@@ -294,6 +323,7 @@ export default function CrudTable({
     const out: Record<string, any> = {};
     for (const c of campos) {
       const raw = form[c.name];
+      if (c.soloFiltro) continue;
       if (c.soloLecturaEnEdicion && editId != null) continue;
       if (c.tipo === "checkbox") {
         out[c.name] = !!raw;
@@ -318,14 +348,15 @@ export default function CrudTable({
     );
     setErrores(errs);
     if (Object.keys(errs).length > 0) {
-      setError("Revise los campos marcados en rojo.");
+      setError(`Revise los campos marcados en rojo: ${campos.filter((c) => errs[c.name]).map((c) => c.label).join(", ")}.`);
       return;
     }
     try {
       const payload = construirPayload();
       if (editId != null) {
         if (motivoEdicion && motivo.trim()) payload[motivoEdicion.campo] = motivo.trim();
-        await apiFetch(`${endpoint}/${editId}`, { method: "PATCH", body: JSON.stringify(payload) });
+        const cuerpo = agregarVaciados(payload, camposVaciados(campos.filter((c) => !c.soloFiltro), original, form));
+        await apiFetch(`${endpoint}/${editId}`, { method: "PATCH", body: JSON.stringify(cuerpo) });
       } else {
         await apiFetch(endpoint, { method: "POST", body: JSON.stringify(payload) });
       }
@@ -466,7 +497,8 @@ export default function CrudTable({
       </div>
 
       {showForm && (
-        <form onSubmit={guardar} className="card">
+        // noValidate: la validación es la propia (nombra el campo que falta), no la del navegador.
+        <form onSubmit={guardar} noValidate className="card">
           {/* Error de guardado (p. ej. 400 de validación: "rut: RUT chileno inválido").
               Se muestra dentro del formulario y NO lo cierra, para que el usuario
               entienda por qué el botón "no hace nada". */}
@@ -495,6 +527,10 @@ export default function CrudTable({
                       {c.soloLecturaEnEdicion && editId != null ? (
                         <input id={inputId} type="text" readOnly disabled
                           value={c.etiquetasOpciones?.[form[c.name]] ?? form[c.name] ?? ""} />
+                      ) : c.refRecurso ? (
+                        <RefField recurso={c.refRecurso} params={c.refParams?.(form)} etiqueta={c.refLabel ?? etiquetaRef}
+                          label={c.label} requerido={c.requerido} inputId={inputId} value={form[c.name] ?? ""}
+                          onChange={(v) => cambiar(c.name, v)} />
                       ) : tipo === "select" && (c.opcionesEndpoint || c.opciones) ? (
                         c.opciones ? (
                           <select id={inputId} required={c.requerido} value={form[c.name] ?? ""}
@@ -546,8 +582,12 @@ export default function CrudTable({
           label: c.label,
           num: c.num,
           render: (row) => celdaRender(row, c),
-          value: (row) => row[c.key],
+          // Una relación (elemento, método…) se ordena y filtra por su texto visible.
+          value: (row) => (row[c.key] && typeof row[c.key] === "object" ? etiquetaRef(row[c.key]) : row[c.key]),
+          filter: filtrosServidor ? filtrosServidor.includes(c.key) : undefined,
         }))}
+        onFiltros={filtrosServidor ? (f) => { setPage(1); setFiltros(f); } : undefined}
+        totalServidor={meta?.total}
         rows={rows}
         loading={loading}
         headerSearch={false}
@@ -564,8 +604,8 @@ export default function CrudTable({
             )}
           </div>
         ) : undefined}
-        vacio={search
-          ? <EmptyState compacto icono="🔍" titulo="Sin resultados" texto={`Nada coincide con «${search}».`} />
+        vacio={search || Object.values(filtros).some((v) => v.trim())
+          ? <EmptyState compacto icono="🔍" titulo="Sin resultados" texto={search ? `Nada coincide con «${search}».` : "Nada coincide con los filtros."} />
           : <EmptyState compacto titulo="Aún no hay registros" texto={puedeCrear ? "Usa «＋ Nuevo» para crear el primero." : undefined} />}
       />
 

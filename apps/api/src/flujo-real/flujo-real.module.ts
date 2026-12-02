@@ -2405,7 +2405,7 @@ export class RegistroMuestrasService {
 @UseGuards(AuthGuard("jwt"), PermisoGuard)
 @Controller("flujo/ot")
 export class RegistroMuestrasController {
-  constructor(private readonly svc: RegistroMuestrasService) {}
+  constructor(private readonly svc: RegistroMuestrasService, private readonly equipos: EquiposService) {}
 
   @Get(":id/registro-muestras")
   @RequierePermiso("muestra.ver")
@@ -2419,6 +2419,8 @@ export class RegistroMuestrasController {
   @ApiOperation({ summary: "Registra las muestras recibidas de la OT y genera sus ensayos por analizar" })
   async registrar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const r = await this.svc.registrar(id, RegistrarMuestrasBody.parse(body ?? {}), tenantDe(req), req);
+    // §4.2.1: la recepción abre la cadena de custodia de cada muestra.
+    await this.equipos.eslabonesRecepcion(tenantDe(req), req?.user?.sub ?? null, r.muestras.map((m) => m.id));
     // Etapa «muestras recibidas» (§4.5.4): correo automático al cliente si está activo.
     emitirEvento("muestras.registradas", { otId: id, tenantId: tenantDe(req), usuarioId: req?.user?.sub ?? null, muestraIds: r.muestras.map((m) => m.id) });
     return r;
@@ -2430,13 +2432,15 @@ export class RegistroMuestrasController {
 @UseGuards(AuthGuard("jwt"), PermisoGuard)
 @Controller("flujo/muestras")
 export class RecepcionMuestraController {
-  constructor(private readonly svc: RegistroMuestrasService) {}
+  constructor(private readonly svc: RegistroMuestrasService, private readonly equipos: EquiposService) {}
 
   @Patch(":id/recepcion")
   @RequierePermiso("muestra.crear")
   @ApiOperation({ summary: "Completa o corrige la recepción de una muestra (toma, condición, sello, identificación, otros laboratorios)" })
-  recepcion(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
-    return this.svc.actualizarRecepcion(id, RecepcionBody.parse(body ?? {}), tenantDe(req), req);
+  async recepcion(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    const r = await this.svc.actualizarRecepcion(id, RecepcionBody.parse(body ?? {}), tenantDe(req), req);
+    await this.equipos.eslabonesRecepcion(tenantDe(req), req?.user?.sub ?? null, [id]);
+    return r;
   }
 
   @Post(":id/metodos")

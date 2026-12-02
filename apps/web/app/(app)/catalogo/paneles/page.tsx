@@ -19,6 +19,7 @@ export default function PanelesPage() {
       titulo="Paneles de ensayo"
       subtitulo="Une el eje Producto con el eje Análisis: para cada Elemento, qué Métodos (y Ensayo) se le pueden aplicar. Es la lista que se ofrece al registrar una OT."
       endpoint="cat/paneles"
+      filtrosServidor={["elemento", "metodo", "ensayo", "inspecTipo", "orden", "activo"]}
       columnas={[
         { key: "elemento", label: "Elemento", render: (_v, row) => etiqueta(row.elemento) },
         { key: "metodo", label: "Método", render: (_v, row) => etiqueta(row.metodo) },
@@ -31,28 +32,28 @@ export default function PanelesPage() {
         {
           name: "subgrupoFiltro",
           label: "Filtrar elementos por subgrupo",
-          tipo: "select",
-          opcionesEndpoint: "cascada/subgrupos",
-          opcionesMap: (r) => ({ value: String(r.id), label: [r.cntlroom, r.nombre].filter(Boolean).join(" · ") }),
+          soloFiltro: true,
+          refRecurso: "cat/subgrupos",
+          refLabel: (r) => [r.cntlroom, r.nombre].filter(Boolean).join(" · "),
         },
         {
           name: "elementoId",
           label: "Elemento",
-          tipo: "select",
           requerido: true,
           dependeDe: "subgrupoFiltro",
           span: 2,
-          opcionesEndpoint: (f) => (f.subgrupoFiltro ? `cascada/elementos?subgrupoId=${encodeURIComponent(f.subgrupoFiltro)}` : "cat/elementos?limit=100"),
+          refRecurso: "cat/elementos",
+          refParams: (f) => (f.subgrupoFiltro ? { subgrupoId: f.subgrupoFiltro } : {} as Record<string, string>),
         },
-        { name: "ensayoId", label: "Ensayo (opcional)", tipo: "select", opcionesEndpoint: "cascada/ensayos" },
+        { name: "ensayoId", label: "Ensayo (opcional)", refRecurso: "cat/ensayos" },
         {
           name: "metodoId",
           label: "Método",
-          tipo: "select",
           requerido: true,
           dependeDe: "ensayoId",
           span: 2,
-          opcionesEndpoint: (f) => (f.ensayoId ? `cascada/ensayos/${encodeURIComponent(f.ensayoId)}/metodos` : "cat/metodos?limit=100"),
+          refRecurso: "cat/metodos",
+          refParams: (f) => (f.ensayoId ? { ensayoId: f.ensayoId } : {} as Record<string, string>),
         },
         {
           name: "inspecTipo",
