@@ -8,9 +8,9 @@ import { usePermisos } from "@/lib/permisos";
 // Cada pestaña con el permiso de su pantalla (AdminGuard): sin él no se ofrece.
 const SECCIONES = [
   { href: "/admin/estructura", label: "Estructura", icono: "🏛", perm: "admin.estructura" },
-  { href: "/admin/usuarios", label: "Usuarios", icono: "👥", perm: "admin.usuarios" },
+  { href: "/admin/usuarios", label: "Usuarios", icono: "👥", perm: ["admin.usuarios", "admin.usuarios.departamento"] },
   { href: "/admin/roles", label: "Roles y permisos", icono: "🔑", perm: "admin.roles" },
-  { href: "/admin/firmas", label: "Matriz de firmas", icono: "✍", perm: "admin.firmas" },
+  { href: "/admin/firmas", label: "Matriz de firmas", icono: "✍", perm: ["admin.firmas", "admin.firmas.departamento"] },
   { href: "/admin/numeracion", label: "Numeración", icono: "№", perm: "documento.numeracion" },
   { href: "/admin/integracion", label: "API e integración", icono: "🔌", perm: "integracion.documentacion" },
   { href: "/admin/respaldos", label: "Respaldos", icono: "💾", perm: "admin.respaldos" },

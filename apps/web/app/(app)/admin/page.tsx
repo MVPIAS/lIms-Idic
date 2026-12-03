@@ -26,6 +26,8 @@ interface Tarjeta {
   color: string;
   texto: string;
   permiso: string;
+  /** Otros permisos que también abren la tarjeta (administración delegada por departamento). */
+  alternativos?: string[];
   cargar?: () => Promise<{ valor: ReactNode; detalle?: ReactNode }>;
 }
 
@@ -44,7 +46,7 @@ const TARJETAS: Tarjeta[] = [
     },
   },
   {
-    href: "/admin/usuarios", titulo: "Usuarios", icono: "👥", color: "#008c9e", permiso: "admin.usuarios",
+    href: "/admin/usuarios", titulo: "Usuarios", icono: "👥", color: "#008c9e", permiso: "admin.usuarios", alternativos: ["admin.usuarios.departamento"],
     texto: "Personas con acceso al LIMS, sus roles y en qué unidad los ejercen. Subrogancias con fecha, activar/desactivar y contraseñas.",
     cargar: async () => {
       const us = await adminApi.usuarios();
@@ -61,7 +63,7 @@ const TARJETAS: Tarjeta[] = [
     },
   },
   {
-    href: "/admin/firmas", titulo: "Matriz de firmas", icono: "✍", color: "#b87300", permiso: "admin.firmas",
+    href: "/admin/firmas", titulo: "Matriz de firmas", icono: "✍", color: "#b87300", permiso: "admin.firmas", alternativos: ["admin.firmas.departamento"],
     texto: "Quién revisa, aprueba, firma y oficializa cada tipo de documento, con excepciones por unidad y un simulador para probarlo.",
     cargar: async () => {
       const fs = await adminApi.firmas();
@@ -123,7 +125,7 @@ export default function AdminInicio() {
     const a = leerAcceso();
     setAcceso(a);
     TARJETAS.forEach((t) => {
-      if (!t.cargar || !puede(a, t.permiso)) return;
+      if (!t.cargar || !puede(a, [t.permiso, ...(t.alternativos ?? [])])) return;
       setCifras((c) => ({ ...c, [t.href]: "cargando" }));
       t.cargar()
         .then((v) => setCifras((c) => ({ ...c, [t.href]: v })))
@@ -132,7 +134,7 @@ export default function AdminInicio() {
   }, []);
 
   if (!acceso) return <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-40" />)}</div>;
-  const alguno = TARJETAS.some((t) => t.permiso.startsWith("admin.") && puede(acceso, t.permiso));
+  const alguno = TARJETAS.some((t) => t.permiso.startsWith("admin.") && puede(acceso, [t.permiso, ...(t.alternativos ?? [])]));
   if (!alguno) return <SinAcceso permiso={Array.from(new Set(TARJETAS.map((t) => t.permiso).filter((p) => p.startsWith("admin."))))} titulo="Administración" />;
 
   return (
@@ -146,7 +148,7 @@ export default function AdminInicio() {
 
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
         {TARJETAS.map((t) => {
-          const permitido = puede(acceso, t.permiso);
+          const permitido = puede(acceso, [t.permiso, ...(t.alternativos ?? [])]);
           const c = cifras[t.href];
           const cuerpo = (
             <div className={`card h-full flex flex-col transition-shadow ${permitido ? "hover:shadow-lg" : "opacity-60"}`}

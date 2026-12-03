@@ -211,9 +211,10 @@ export function SinAcceso({ permiso, titulo = "esta sección" }: { permiso: stri
 }
 
 /** Guardia de UI por permiso (la seguridad real la impone el backend). */
-export function AdminGuard({ permiso, children }: { permiso: string; children: ReactNode }) {
+export function AdminGuard({ permiso, children }: { permiso: string | string[]; children: ReactNode }) {
   const [ok, setOk] = useState<boolean | null>(null);
-  useEffect(() => { setOk(puede(leerAcceso(), permiso)); }, [permiso]);
+  const clave = typeof permiso === "string" ? permiso : permiso.join("|");
+  useEffect(() => { setOk(puede(leerAcceso(), permiso)); }, [clave]); // eslint-disable-line react-hooks/exhaustive-deps
   if (ok === null) return <SkeletonLineas n={4} />;
   if (!ok) return <SinAcceso permiso={permiso} />;
   return <>{children}</>;

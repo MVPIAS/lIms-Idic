@@ -1,6 +1,7 @@
 import {
   BadRequestException,
   Body,
+  ForbiddenException,
   Controller,
   Delete,
   Get,
@@ -20,7 +21,9 @@ import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
 import { PermisoGuard } from "../auth/permiso.guard";
-import { RequierePermiso } from "../auth/permisos.decorator";
+import { RequiereAlgunPermiso } from "../auth/permisos.decorator";
+import { Delegacion, PERMISO_FIRMAS_DEPTO, PERMISO_FIRMAS_TOTAL, motivoReglaFirmaNoPermitida } from "./admin-delegada";
+import { DelegacionService } from "./delegacion.service";
 import { claveFirmas, compararVersiones, exigirMotivoCircuito, versionVigente, versionarCircuito, versionesCircuito, type PasoFoto } from "../common/circuito-version";
 import { AlcanceService } from "./alcance.service";
 import { ReglaFirma, ResolucionFirmas, resolverFirmas } from "./firmas-resolver";
@@ -177,6 +180,9 @@ export class FirmasMatrizService {
  * Matriz de firmas: quién revisa/aprueba/firma/oficializa cada tipo de
  * documento, con reglas por defecto y overrides por unidad.
  * CRUD: admin.firmas · resolver: cualquier autenticado.
+ * Administración delegada (admin.firmas.departamento, jefe de departamento):
+ * ve la regla general (solo lectura) y edita las excepciones de las unidades de
+ * su departamento (admin-delegada.ts › motivoReglaFirmaNoPermitida).
  */
 @ApiTags("firmas-matriz")
 @ApiBearerAuth()
@@ -186,6 +192,7 @@ export class FirmasMatrizController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly svc: FirmasMatrizService,
+    private readonly deleg: DelegacionService,
   ) {}
 
   /** Pasos efectivos para un documento emitido por una unidad. */
@@ -205,36 +212,47 @@ export class FirmasMatrizController {
   }
 
   @Get()
-  @RequierePermiso("admin.firmas")
+  @RequiereAlgunPermiso(PERMISO_FIRMAS_TOTAL, PERMISO_FIRMAS_DEPTO)
   async list(
     @Req() req: any,
     @Query("tipoDocumento") tipoDocumento?: string,
     @Query("unidadId") unidadId?: string,
   ) {
     const tenantId = tenantDe(req);
+    const d = await this.deleg.firmas(req);
     const where: any = { ...(tenantId ? { tenantId } : {}) };
     if (tipoDocumento) where.tipoDocumento = tipoDocumento;
     // unidadId=null|defecto → solo reglas por defecto
     if (unidadId === "null" || unidadId === "defecto") where.unidadId = null;
-    else if (unidadId) where.unidadId = unidadId;
+    else if (unidadId) {
+      if (d.modo === "departamento" && !d.unidades.has(unidadId)) throw new ForbiddenException("La unidad no pertenece a su departamento.");
+      where.unidadId = unidadId;
+    } else if (d.modo === "departamento") {
+      // Delegada: la regla general (para leer y copiar) y las excepciones de su rama.
+      where.OR = [{ unidadId: null }, { unidadId: { in: [...d.unidades] } }];
+    }
     const filas = await this.prisma.flujoFirma.findMany({
       where,
       include: INCLUDE_REGLA,
       orderBy: [{ tipoDocumento: "asc" }, { unidadId: { sort: "asc", nulls: "first" } }, { orden: "asc" }],
     });
-    const data = await this.conAlternativo(filas);
-    return { data, meta: { total: data.length } };
+    const data = (await this.conAlternativo(filas)).map((r) => ({
+      ...r,
+      editable: d.modo === "total" || motivoReglaFirmaNoPermitida(d, { unidadId: r.unidadId }) === null,
+    }));
+    return { data, meta: { total: data.length, delegacion: d.modo } };
   }
 
   /** Historial de versiones de una cadena (tipo de documento y unidad; sin unidad = regla general). */
   @Get("versiones")
-  @RequierePermiso("admin.firmas")
+  @RequiereAlgunPermiso(PERMISO_FIRMAS_TOTAL, PERMISO_FIRMAS_DEPTO)
   async versiones(@Query("tipoDocumento") tipoDocumento: string, @Query("unidadId") unidadId: string | undefined, @Req() req: any) {
+    await this.exigirLectura(req, unidadId);
     return { data: await versionesCircuito(this.prisma, this.tenant(req), "FIRMAS", this.clave(tipoDocumento, unidadId)) };
   }
 
   @Get("versiones/comparar")
-  @RequierePermiso("admin.firmas")
+  @RequiereAlgunPermiso(PERMISO_FIRMAS_TOTAL, PERMISO_FIRMAS_DEPTO)
   async comparar(
     @Query("tipoDocumento") tipoDocumento: string,
     @Query("unidadId") unidadId: string | undefined,
@@ -242,6 +260,7 @@ export class FirmasMatrizController {
     @Query("b", ParseIntPipe) b: number,
     @Req() req: any,
   ) {
+    await this.exigirLectura(req, unidadId);
     return compararVersiones(this.prisma, this.tenant(req), "FIRMAS", this.clave(tipoDocumento, unidadId), a, b);
   }
 
@@ -250,7 +269,7 @@ export class FirmasMatrizController {
    * motivo: deja UNA versión por cadena modificada (contrato §4.5.2).
    */
   @Post("cambios")
-  @RequierePermiso("admin.firmas")
+  @RequiereAlgunPermiso(PERMISO_FIRMAS_TOTAL, PERMISO_FIRMAS_DEPTO)
   async cambios(@Body() body: unknown, @Req() req: any) {
     const dto = CambiosBody.parse(body);
     if (!dto.crear.length && !dto.actualizar.length && !dto.eliminar.length) throw new BadRequestException("No hay cambios que aplicar.");
@@ -259,21 +278,21 @@ export class FirmasMatrizController {
   }
 
   @Post()
-  @RequierePermiso("admin.firmas")
+  @RequiereAlgunPermiso(PERMISO_FIRMAS_TOTAL, PERMISO_FIRMAS_DEPTO)
   async crear(@Body() body: unknown, @Req() req: any) {
     const r = await this.aplicar(req, (body as any)?.motivo, { crear: [ReglaCreate.parse(body)], actualizar: [], eliminar: [] });
     return (await this.conAlternativo(r.reglas))[0];
   }
 
   @Patch(":id")
-  @RequierePermiso("admin.firmas")
+  @RequiereAlgunPermiso(PERMISO_FIRMAS_TOTAL, PERMISO_FIRMAS_DEPTO)
   async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const r = await this.aplicar(req, (body as any)?.motivo, { crear: [], actualizar: [{ id, datos: ReglaUpdate.parse(body) }], eliminar: [] });
     return (await this.conAlternativo(r.reglas))[0];
   }
 
   @Delete(":id")
-  @RequierePermiso("admin.firmas")
+  @RequiereAlgunPermiso(PERMISO_FIRMAS_TOTAL, PERMISO_FIRMAS_DEPTO)
   async eliminar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     await this.aplicar(req, (body as any)?.motivo, { crear: [], actualizar: [], eliminar: [id] });
     return { ok: true, id };
@@ -284,6 +303,42 @@ export class FirmasMatrizController {
     const ids = [...new Set(reglas.map((r) => r.rolAlternativoId).filter((x): x is string => !!x))];
     const roles = ids.length ? await this.prisma.rol.findMany({ where: { id: { in: ids } }, select: { id: true, codigo: true, nombre: true } }) : [];
     return reglas.map((r) => ({ ...r, rolAlternativo: roles.find((x) => x.id === r.rolAlternativoId) ?? null }));
+  }
+
+  /** Delegada: el historial de la regla general se puede leer; el de una excepción, solo si es de su rama. */
+  private async exigirLectura(req: any, unidadId: string | undefined) {
+    const d = await this.deleg.firmas(req);
+    if (d.modo === "departamento" && unidadId && !d.unidades.has(unidadId)) throw new ForbiddenException("La unidad no pertenece a su departamento.");
+  }
+
+  /** Delegada: cada regla tocada (antes y después del cambio) tiene que ser una excepción de su rama. */
+  private async exigirCambiosDelegados(
+    d: Delegacion,
+    tenantId: string,
+    actuales: Map<string, { tipoDocumento: string; unidadId: string | null; unidadDestinoId: string | null }>,
+    cambios: { crear: ReglaCreateDto[]; actualizar: { id: string; datos: ReglaUpdateDto }[]; eliminar: string[] },
+  ) {
+    if (d.modo === "total") return;
+    const generales = await this.prisma.flujoFirma.findMany({
+      where: { tenantId, unidadId: null, unidadDestinoId: { not: null } },
+      select: { tipoDocumento: true, unidadDestinoId: true },
+    });
+    const destinos = (tipo: string) => new Set(generales.filter((g) => g.tipoDocumento === tipo).map((g) => g.unidadDestinoId as string));
+    const revisar = (r: { tipoDocumento: string; unidadId: string | null; unidadDestinoId: string | null }) => {
+      const motivo = motivoReglaFirmaNoPermitida(d, r, destinos(r.tipoDocumento));
+      if (motivo) throw new ForbiddenException(motivo);
+    };
+    for (const a of actuales.values()) revisar({ ...a, unidadDestinoId: null });
+    for (const c of cambios.crear) revisar({ tipoDocumento: c.tipoDocumento, unidadId: c.unidadId ?? null, unidadDestinoId: c.unidadDestinoId ?? null });
+    for (const { id, datos } of cambios.actualizar) {
+      const a = actuales.get(id)!;
+      revisar({
+        tipoDocumento: datos.tipoDocumento ?? a.tipoDocumento,
+        unidadId: datos.unidadId !== undefined ? datos.unidadId ?? null : a.unidadId,
+        // Solo se valida el destino si el cambio lo toca (un FIJA heredado de la copia se conserva).
+        unidadDestinoId: datos.unidadDestinoId !== undefined ? datos.unidadDestinoId ?? null : null,
+      });
+    }
   }
 
   private tenant(req: any): string {
@@ -305,6 +360,8 @@ export class FirmasMatrizController {
     if (!tenantId) throw new BadRequestException("No hay tenant");
     const actuales = new Map<string, Awaited<ReturnType<FirmasMatrizController["cargar"]>>>();
     for (const id of [...d.actualizar.map((x) => x.id), ...d.eliminar]) actuales.set(id, await this.cargar(id, tenantId));
+    const delegacion = await this.deleg.firmas(req);
+    await this.exigirCambiosDelegados(delegacion, tenantId, actuales, d);
     for (const dto of [...d.crear, ...d.actualizar.map((x) => x.datos)]) {
       await this.validarRefs(dto, tenantId);
       if (dto.rolAlternativoId && !(await this.prisma.rol.findFirst({ where: { id: dto.rolAlternativoId, tenantId } })))
@@ -315,7 +372,7 @@ export class FirmasMatrizController {
       const destino = datos.unidadDestinoId !== undefined ? datos.unidadDestinoId : actual.unidadDestinoId;
       if ((datos.nivelUnidad ?? actual.nivelUnidad) === "FIJA" && !destino) throw new BadRequestException("nivelUnidad FIJA requiere unidadDestinoId");
     }
-    return this.prisma.$transaction(async (tx) => {
+    const res = await this.prisma.$transaction(async (tx) => {
       const reglas: any[] = [];
       const claves = new Set<string>();
       for (const id of d.eliminar) {
@@ -367,6 +424,14 @@ export class FirmasMatrizController {
         versiones.push({ clave, numero: await versionarCircuito(tx, { tenantId, tipo: "FIRMAS", clave, motivo, usuarioId: req?.user?.sub }) });
       return { reglas, versiones };
     });
+    await this.deleg.auditar(req, delegacion, "cambiar_matriz_firmas", "flujo_firma", null, {
+      motivo,
+      creadas: res.reglas.filter((r: any) => d.crear.length && !actuales.has(r.id)).map((r: any) => r.id),
+      actualizadas: d.actualizar.map((x) => x.id),
+      eliminadas: d.eliminar,
+      versiones: res.versiones,
+    });
+    return res;
   }
 
   private async cargar(id: string, tenantId?: string) {

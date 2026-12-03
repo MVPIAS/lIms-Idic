@@ -128,3 +128,23 @@ export function derechosDocumento(p: {
   const porGestion = p.gestiona && (p.global || !p.restringido || p.esCreador || p.nivelAcceso === "editar");
   return { edita: porGestion || p.nivelAcceso === "editar", administra: porGestion };
 }
+
+/**
+ * Condición SQL (alias `d` = doc_documento) que exige que la OT vinculada al
+ * documento, o la OT de la muestra vinculada, sea de una unidad del alcance de
+ * quien consulta: la misma regla que para ver la OT (unidad_principal dentro de
+ * sus unidades visibles). Sin ella, un documento de una OT del LQC guardado en
+ * una carpeta sin unidad lo veía cualquiera con documento.ver (revisión del
+ * gestor 02-12-2026, defecto 7). `unidades` null = alcance global: sin condición.
+ * Añade el parámetro a `args` y devuelve el trozo SQL (empieza por « AND »).
+ */
+export function condicionOtEnAlcance(unidades: readonly string[] | null, args: any[]): string {
+  if (!unidades) return "";
+  args.push([...unidades]);
+  const u = `$${args.length}::uuid[]`;
+  return (
+    ` AND (d.ot_id IS NULL OR EXISTS (SELECT 1 FROM orden_trabajo o WHERE o.id = d.ot_id AND o.unidad_principal = ANY(${u})))` +
+    ` AND (d.muestra_id IS NULL OR EXISTS (SELECT 1 FROM muestra m JOIN orden_trabajo o ON o.id = m.ot_id` +
+    ` WHERE m.id = d.muestra_id AND o.unidad_principal = ANY(${u})))`
+  );
+}

@@ -3,7 +3,7 @@ import { PrismaClient } from "@prisma/client";
 import { createHash } from "crypto";
 import { anioChile } from "../common/fecha-chile";
 import { AlcanceService } from "../rbac/alcance.service";
-import { arbolCarpetas, derechosDocumento, esDescendiente, nombreSeguro, subarbol, tipoArchivo, type CarpetaFila, type CarpetaNodo } from "./gestor";
+import { arbolCarpetas, condicionOtEnAlcance, derechosDocumento, esDescendiente, nombreSeguro, subarbol, tipoArchivo, type CarpetaFila, type CarpetaNodo } from "./gestor";
 
 // ===========================================================================
 // Gestor documental (contrato §4.6.1, §4.6.2, §4.6.3) · packages/db/align_gestor_documental.sql
@@ -11,6 +11,9 @@ import { arbolCarpetas, derechosDocumento, esDescendiente, nombreSeguro, subarbo
 // Quién ve qué:
 //   · una carpeta con unidad (propia o heredada) solo la ven quienes tienen esa
 //     unidad en su alcance; los perfiles globales lo ven todo;
+//   · un documento vinculado a una OT o a una muestra solo lo ven quienes tienen
+//     la unidad de la OT en su alcance (como la propia OT), esté en la carpeta
+//     que esté (condicionOtEnAlcance);
 //   · un documento «restringido» solo lo ven quienes figuran en doc_acceso,
 //     quien lo creó y los perfiles globales con documento.gestionar;
 //   · quien solo tiene documento.ver ve y descarga solo documentos con versión
@@ -219,6 +222,9 @@ export class GestorDocumentalService {
   private condicionVisible(k: Contexto, carpetas: string[], args: any[]): string {
     args.push(carpetas);
     let s = ` AND d.carpeta_id = ANY($${args.length}::uuid[])`;
+    // Un documento vinculado a una OT (o a una muestra) solo lo ve quien tiene la
+    // unidad de la OT en su alcance, aunque la carpeta no tenga unidad.
+    s += condicionOtEnAlcance(k.unidades, args);
     if (!(k.gestiona && !k.unidades)) {
       args.push(k.usuarioId);
       const u = `$${args.length}::uuid`;

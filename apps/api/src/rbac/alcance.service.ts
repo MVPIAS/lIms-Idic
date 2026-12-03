@@ -1,4 +1,4 @@
-import { ForbiddenException, Global, Injectable, Module } from "@nestjs/common";
+import { ForbiddenException, Global, Injectable, Module, Optional } from "@nestjs/common";
 import { PrismaService } from "../common/prisma.service";
 import {
   AlcancePermiso,
@@ -15,6 +15,8 @@ import {
 } from "./alcance";
 import { Perfil, ROLES_SIEMPRE_GLOBALES, codigoCanonico, definicionAmbito } from "./rbac.constants";
 import { aplicarPerfil } from "./perfil-activo";
+import { PermisoPuntual, aplicarPuntualesAlAlcance, puntualesVigentes } from "./permisos-puntuales";
+import { PermisosPuntualesService } from "./permisos-puntuales.service";
 
 /** Usuario tal como lo deja JwtStrategy en req.user. */
 export interface UsuarioReq {
@@ -56,6 +58,8 @@ export interface ContextoAlcance {
   jefaturas: (JefaturaAlcance & { rol: string })[];
   /** Perfil activo (unidad) elegido por la persona con jefaturas duales (R1); null = todas sus asignaciones. */
   perfilActivo?: string | null;
+  /** Permisos puntuales vigentes (usuario_permiso): CONCEDER/NEGAR por persona. */
+  puntuales?: PermisoPuntual[];
 }
 
 const TTL_ARBOL_MS = 30_000;
@@ -84,7 +88,10 @@ const lista = (p?: string | readonly string[] | null): string[] => (p ? ([] as s
 export class AlcanceService {
   private cacheArbol = new Map<string, { exp: number; arbol: Arbol }>();
 
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    @Optional() private readonly puntualesSvc?: PermisosPuntualesService,
+  ) {}
 
   invalidarArbol() {
     this.cacheArbol.clear();
@@ -157,10 +164,11 @@ export class AlcanceService {
     rolesJwt: string[] = [],
     unidadPerfil: string | null = null,
   ): Promise<ContextoAlcance> {
-    const [arbol, asignaciones, todasJefaturas] = await Promise.all([
+    const [arbol, asignaciones, todasJefaturas, puntuales] = await Promise.all([
       this.arbol(tenantId),
       this.asignacionesDe(usuarioId),
       this.jefaturasDe(usuarioId),
+      this.puntualesSvc ? this.puntualesSvc.de(usuarioId) : Promise.resolve([] as PermisoPuntual[]),
     ]);
     const ahora = new Date();
     // Perfil activo (R1): solo las asignaciones y la jefatura de esa unidad (más las sin unidad).
@@ -187,6 +195,7 @@ export class AlcanceService {
       asignacionesVigentes: vigentes,
       jefaturas,
       perfilActivo: perfil.aplicado ? unidadPerfil : null,
+      puntuales: puntualesVigentes(puntuales, ahora),
     };
   }
 
@@ -225,7 +234,17 @@ export class AlcanceService {
     const hit = memo?.get(clave);
     if (hit) return hit;
     const arbol = await this.arbol(req?.user?.tenantId);
-    let r = alcanceDePermisos(ctx.asignacionesVigentes, ctx.jefaturas, arbol, ps, new Date(), ctx.superadmin);
+    const ahora = new Date();
+    const puntuales = ctx.puntuales ?? [];
+    let r = alcanceDePermisos(
+      ctx.asignacionesVigentes,
+      ctx.jefaturas,
+      arbol,
+      ps,
+      ahora,
+      ctx.superadmin,
+      puntuales.length ? (x, p) => aplicarPuntualesAlAlcance(x, puntuales, p, arbol, ahora) : undefined,
+    );
     // Ruta sin permiso: rige la unión de siempre (ctx.usuario); de la cuenta
     // por asignación se conservan los roles globales y las unidades propias,
     // que usan los ámbitos estrictos.
@@ -291,5 +310,5 @@ export class AlcanceService {
 }
 
 @Global()
-@Module({ providers: [AlcanceService], exports: [AlcanceService] })
+@Module({ providers: [AlcanceService, PermisosPuntualesService], exports: [AlcanceService, PermisosPuntualesService] })
 export class AlcanceModule {}

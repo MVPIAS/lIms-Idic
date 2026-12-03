@@ -5,13 +5,17 @@
  * Por tipo de documento: cadena de pasos de la regla general (orden, acción, rol,
  * nivel de unidad) editable; excepciones por unidad con el mismo editor; y panel
  * «Probar» que resuelve la cadena real (con personas) para una unidad concreta.
+ *
+ * Administración delegada (admin.firmas.departamento, jefe de departamento): ve
+ * la regla general sin poder cambiarla y crea o edita las excepciones de las
+ * unidades de su departamento.
  */
 
 import { useEffect, useMemo, useState } from "react";
 import {
   ACCIONES_FIRMA, ACCION_FIRMA, NIVELES_ROL, NIVELES_UNIDAD, NIVEL_UNIDAD, TIPOS_DOCUMENTO, TIPO_DOCUMENTO,
   adminApi, fraseCadena, nombreConArticulo, type AccionFirma, type NivelUnidad, type PasoResuelto, type ReglaFirma,
-  type Rol, type TipoDocumento, type TipoUnidad, type Unidad,
+  type Delegacion, type Rol, type TipoDocumento, type TipoUnidad, type Unidad,
 } from "@/lib/admin";
 import {
   AdminGuard, CabeceraAdmin, Campo, EstadoError, EstadoVacio, IconoUnidad, Skeleton, SkeletonLineas,
@@ -23,7 +27,7 @@ import { SelectorUnidad } from "@/components/admin/Selectores";
 
 export default function FirmasPage() {
   return (
-    <AdminGuard permiso="admin.firmas">
+    <AdminGuard permiso={["admin.firmas", "admin.firmas.departamento"]}>
       <Firmas />
     </AdminGuard>
   );
@@ -66,10 +70,21 @@ function quienResuelto(p: PasoResuelto, tipoPorCodigo?: Map<string, TipoUnidad>)
 function Firmas() {
   const [tipo, setTipo] = useState<TipoDocumento>("INFORME_ENSAYO");
   const reglas = useCarga(() => adminApi.firmas({ tipoDocumento: tipo }), [tipo]);
-  const roles = useCarga(() => adminApi.roles());
+  // Delegada: los roles vienen con la delegación (el jefe de departamento no tiene admin.roles).
+  const acceso = useCarga(async () => {
+    const deleg: Delegacion | null = await adminApi.delegacion().catch(() => null);
+    const delegada = deleg?.firmas?.modo === "departamento";
+    const roles: Rol[] = delegada ? (deleg!.roles as unknown as Rol[]) : await adminApi.roles();
+    return { delegada, roles, rama: delegada ? new Set((deleg!.firmas!.unidades ?? []).map((u) => u.id)) : null };
+  });
+  const roles = { data: acceso.data?.roles ?? null, error: acceso.error, recargar: acceso.recargar };
   const unidades = useCarga(() => adminApi.unidades());
   const listaRoles: Rol[] = roles.data ?? [];
   const listaUnidades: Unidad[] = unidades.data ?? [];
+  const delegada = !!acceso.data?.delegada;
+  const rama = acceso.data?.rama ?? null;
+  // Para crear excepciones el delegado solo ofrece unidades de su departamento.
+  const unidadesExcepcion = useMemo(() => (rama ? listaUnidades.filter((u) => rama.has(u.id)) : listaUnidades), [rama, listaUnidades]);
 
   const deTipo = (reglas.data ?? []).filter((r) => r.tipoDocumento === tipo);
   const general = deTipo.filter((r) => !r.unidadId).sort((a, b) => a.orden - b.orden);
@@ -85,7 +100,9 @@ function Firmas() {
   return (
     <div>
       <CabeceraAdmin icono="✍" titulo="Matriz de firmas"
-        subtitulo="Define, para cada tipo de documento, quién lo revisa, aprueba, firma y oficializa, y en qué orden. El sistema busca a las personas según la estructura y los jefes de cada unidad. Cada cambio pide motivo y deja una versión; los documentos ya emitidos conservan sus pasos." />
+        subtitulo={delegada
+          ? "Como jefe de departamento puede crear y editar las excepciones de las unidades de su departamento. La regla general la define Administración: aquí se muestra como referencia. Cada cambio pide motivo y deja una versión."
+          : "Define, para cada tipo de documento, quién lo revisa, aprueba, firma y oficializa, y en qué orden. El sistema busca a las personas según la estructura y los jefes de cada unidad. Cada cambio pide motivo y deja una versión; los documentos ya emitidos conservan sus pasos."} />
 
       {/* Tipos de documento */}
       <div className="flex gap-1 flex-wrap mb-3" role="tablist" aria-label="Tipo de documento">
@@ -110,7 +127,7 @@ function Firmas() {
                       <>💬 <b>{doc.label}:</b> {fraseCadena(general.map((g) => ({ accion: g.accion, quien: quienGeneral(g.rol?.nombre ?? g.rol?.codigo ?? "?", g.nivelUnidad, g.unidadDestino) })))}.</>
                     )}
                   </p>
-                  <EditorCadena reglas={general} tipo={tipo} unidadId={null} roles={listaRoles} onCambio={recargar} />
+                  <EditorCadena reglas={general} tipo={tipo} unidadId={null} roles={listaRoles} onCambio={recargar} soloLectura={delegada} />
                   <HistorialCircuito ruta={`/firmas-matriz/versiones?tipoDocumento=${tipo}`} recarga={reglas.data} />
                 </>
               )}
@@ -134,7 +151,7 @@ function Firmas() {
                         unidadId={ex.unidadId} reglas={ex.reglas} tipo={tipo} roles={listaRoles} onCambio={recargar} />
                     ))}
                   </div>
-                  <NuevaExcepcion tipo={tipo} unidades={listaUnidades} ocupadas={new Set(excepciones.map((e) => e.unidadId))}
+                  <NuevaExcepcion tipo={tipo} unidades={unidadesExcepcion} ocupadas={new Set(excepciones.map((e) => e.unidadId))}
                     general={general} roles={listaRoles} onCambio={recargar} />
                 </>
               )}
@@ -160,8 +177,10 @@ interface PasoForm {
   rolAlternativoId: string; nivelUnidadAlternativo: NivelUnidad;
 }
 
-function EditorCadena({ reglas, tipo, unidadId, roles, onCambio }: {
+function EditorCadena({ reglas, tipo, unidadId, roles, onCambio, soloLectura = false }: {
   reglas: ReglaFirma[]; tipo: TipoDocumento; unidadId: string | null; roles: Rol[]; onCambio: () => Promise<void>;
+  /** Sin botones de edición (regla general vista por un jefe de departamento). */
+  soloLectura?: boolean;
 }) {
   const toast = useToast();
   const confirmar = useConfirm();
@@ -232,13 +251,13 @@ function EditorCadena({ reglas, tipo, unidadId, roles, onCambio }: {
             <FormPaso inicial={{ accion: r.accion, rolId: r.rolId, nivelUnidad: r.nivelUnidad, obligatorio: r.obligatorio, rolAlternativoId: r.rolAlternativoId ?? "", nivelUnidadAlternativo: r.nivelUnidadAlternativo ?? "MISMA" }} roles={roles}
               onCancelar={() => setEditId(null)} onGuardar={(f) => guardar(r, f)} />
           ) : (
-            <TarjetaPaso r={r} primero={i === 0} ultimo={i === reglas.length - 1}
+            <TarjetaPaso r={r} primero={i === 0} ultimo={i === reglas.length - 1} soloLectura={soloLectura}
               onIzq={() => mover(i, -1)} onDer={() => mover(i, 1)} onEditar={() => { setEditId(r.id); setAgregando(false); }} onQuitar={() => eliminar(r)} />
           )}
           {(i < reglas.length - 1 || agregando) && <span className="text-[var(--muted)] text-lg" aria-hidden>→</span>}
         </div>
       ))}
-      {agregando ? (
+      {soloLectura ? null : agregando ? (
         <FormPaso inicial={{ accion: "FIRMA", rolId: "", nivelUnidad: "MISMA", obligatorio: true, rolAlternativoId: "", nivelUnidadAlternativo: "MISMA" }} roles={roles}
           onCancelar={() => setAgregando(false)} onGuardar={(f) => guardar(null, f)} />
       ) : (
@@ -252,8 +271,8 @@ function EditorCadena({ reglas, tipo, unidadId, roles, onCambio }: {
   );
 }
 
-function TarjetaPaso({ r, primero, ultimo, onIzq, onDer, onEditar, onQuitar }: {
-  r: ReglaFirma; primero: boolean; ultimo: boolean; onIzq: () => void; onDer: () => void; onEditar: () => void; onQuitar: () => void;
+function TarjetaPaso({ r, primero, ultimo, onIzq, onDer, onEditar, onQuitar, soloLectura = false }: {
+  r: ReglaFirma; primero: boolean; ultimo: boolean; onIzq: () => void; onDer: () => void; onEditar: () => void; onQuitar: () => void; soloLectura?: boolean;
 }) {
   const a = ACCION_FIRMA[r.accion];
   return (
@@ -275,12 +294,12 @@ function TarjetaPaso({ r, primero, ultimo, onIzq, onDer, onEditar, onQuitar }: {
           {r.activo === false && <span className="pill red">Inactivo</span>}
         </div>
       </div>
-      <div className="flex border-t border-[var(--line)] text-[12px]">
+      {!soloLectura && <div className="flex border-t border-[var(--line)] text-[12px]">
         <button className="flex-1 py-1 hover:bg-slate-50 disabled:opacity-30" disabled={primero} onClick={onIzq} aria-label="Mover antes" title="Mover antes">◀</button>
         <button className="flex-1 py-1 hover:bg-slate-50 disabled:opacity-30" disabled={ultimo} onClick={onDer} aria-label="Mover después" title="Mover después">▶</button>
         <button className="flex-1 py-1 hover:bg-slate-50" onClick={onEditar} aria-label="Editar paso" title="Editar">✎</button>
         <button className="flex-1 py-1 hover:bg-red-50 text-[var(--red)]" onClick={onQuitar} aria-label="Quitar paso" title="Quitar">🗑</button>
-      </div>
+      </div>}
     </div>
   );
 }
