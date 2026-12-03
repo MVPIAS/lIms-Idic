@@ -1,5 +1,6 @@
 import { hayVariosPerfiles, opcionesPerfil } from "../rbac/perfil-activo";
 import { esVigente } from "../rbac/alcance";
+import { permisosEfectivos, soloPorPuntual } from "../rbac/permisos-puntuales";
 import { LOCK_MS, MAX_INTENTOS_FALLIDOS } from "./bloqueo";
 import { Injectable, Logger, UnauthorizedException, BadRequestException, Inject } from "@nestjs/common";
 import { TopeFallidos, filaIngreso, ipAdmisible, type EventoIngreso, type OrigenIngreso } from "./registro-ingresos";
@@ -253,7 +254,7 @@ export class AuthService {
   }, perfilUnidad: string | null = null) {
     // Cargar roles y permisos efectivos del usuario para el RBAC (del perfil de
     // esta sesión, si eligió uno: F028, el perfil viaja en el token y no en la BD).
-    const { roles, permisos, unidades, unidadGlobal, perfil, perfilActivo } = await this.rolesYPermisos(
+    const { roles, permisos, soloPuntual, unidades, unidadGlobal, perfil, perfilActivo } = await this.rolesYPermisos(
       usuario.id,
       usuario.tenantId,
       perfilUnidad,
@@ -266,6 +267,8 @@ export class AuthService {
       tenantId: usuario.tenantId,
       roles,
       permisos,
+      // Permisos que vienen solo de un permiso puntual: JwtStrategy los quita en vivo si se cierran.
+      ...(soloPuntual.length ? { pp: soloPuntual } : {}),
       // Alcance por laboratorio: los ids de unidad a los que el usuario está
       // acotado. Si `unidadGlobal` es true (rol global o transversal) ve todo.
       unidades,
@@ -450,23 +453,50 @@ export class AuthService {
     usuarioId: string,
     tenantId?: string,
     perfilUnidad: string | null = null,
-  ): Promise<{ roles: string[]; permisos: string[]; unidades: string[]; unidadGlobal: boolean; perfil: string; perfilActivo: string | null }> {
+  ): Promise<{
+    roles: string[];
+    permisos: string[];
+    /** Permisos que tiene SOLO por un permiso puntual (claim `pp`, ver permisos-puntuales.ts). */
+    soloPuntual: string[];
+    unidades: string[];
+    unidadGlobal: boolean;
+    perfil: string;
+    perfilActivo: string | null;
+  }> {
     const ctx = await this.alcance.contexto(usuarioId, tenantId, [], perfilUnidad);
     const perfilActivo = ctx.perfilActivo ?? null;
     const vigentes = ctx.asignacionesVigentes;
     const roles = [...new Set(vigentes.map((a) => a.rolCodigo))];
     const rolIds = [...new Set(vigentes.map((a) => a.rolId))];
+    // Permisos puntuales (usuario_permiso): + CONCEDER − NEGAR sin unidad.
+    const puntuales = ctx.puntuales ?? [];
     if (rolIds.length === 0) {
-      // Sin roles: sin permisos. Se mantiene unidadGlobal=true como antes para
+      // Sin roles: solo los permisos puntuales que tenga. Se mantiene unidadGlobal=true como antes para
       // no alterar el comportamiento de tokens sin RBAC (no tiene permisos igual).
-      return { roles, permisos: [], unidades: ctx.unidadIds, unidadGlobal: ctx.esGlobal || ctx.unidadIds.length === 0, perfil: ctx.perfil, perfilActivo };
+      return {
+        roles,
+        permisos: permisosEfectivos([], puntuales),
+        soloPuntual: soloPorPuntual([], puntuales),
+        unidades: ctx.unidadIds,
+        unidadGlobal: ctx.esGlobal || ctx.unidadIds.length === 0,
+        perfil: ctx.perfil,
+        perfilActivo,
+      };
     }
     const rp = await this.prisma.rolPermiso.findMany({
       where: { rolId: { in: rolIds } },
       include: { permiso: true },
     });
-    const permisos = [...new Set(rp.map((x) => x.permiso.codigo))];
-    return { roles, permisos, unidades: ctx.esGlobal ? [] : ctx.unidadIds, unidadGlobal: ctx.esGlobal, perfil: ctx.perfil, perfilActivo };
+    const deRoles = [...new Set(rp.map((x) => x.permiso.codigo))];
+    return {
+      roles,
+      permisos: permisosEfectivos(deRoles, puntuales),
+      soloPuntual: soloPorPuntual(deRoles, puntuales),
+      unidades: ctx.esGlobal ? [] : ctx.unidadIds,
+      unidadGlobal: ctx.esGlobal,
+      perfil: ctx.perfil,
+      perfilActivo,
+    };
   }
 
   async refresh(refreshToken: string) {
@@ -487,7 +517,7 @@ export class AuthService {
         throw new UnauthorizedException("Refresh token inválido");
       }
       // F028: el perfil activo de la sesión se conserva al renovar (claim `pu`).
-      const { roles, permisos, unidades, unidadGlobal, perfil, perfilActivo } = await this.rolesYPermisos(
+      const { roles, permisos, soloPuntual, unidades, unidadGlobal, perfil, perfilActivo } = await this.rolesYPermisos(
         payload.sub,
         payload.tenantId,
         typeof payload.pu === "string" ? payload.pu : null,
@@ -498,6 +528,7 @@ export class AuthService {
         tenantId: payload.tenantId,
         roles,
         permisos,
+        ...(soloPuntual.length ? { pp: soloPuntual } : {}),
         unidades,
         unidadGlobal,
         perfil,

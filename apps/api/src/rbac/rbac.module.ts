@@ -1,4 +1,5 @@
 import { Body, Controller, Get, Module, Post, Req, UseGuards, Injectable } from "@nestjs/common";
+import { DelegacionService } from "./delegacion.service";
 import { BandejaMetrologiaDocumentos } from "./bandeja-metrologia-documentos";
 import { ClientesBuscadorController } from "./clientes-buscador.controller";
 import { AuthGuard } from "@nestjs/passport";
@@ -164,7 +165,7 @@ export class FirmaController extends BaseCrudController {
     ClientesBuscadorController,
   ],
   // BandejaMetrologiaDocumentos: tarjetas de informes técnicos y servicios externos (B-017).
-  providers: [PermisoService, FirmaService, FirmasMatrizService, BandejaService, BandejaMetrologiaDocumentos],
+  providers: [PermisoService, FirmaService, FirmasMatrizService, BandejaService, BandejaMetrologiaDocumentos, DelegacionService],
   exports: [FirmasMatrizService],
 })
 export class RbacModule {}

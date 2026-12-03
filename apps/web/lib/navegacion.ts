@@ -36,7 +36,7 @@ export interface SeccionNav {
   items: ItemNav[];
 }
 
-const ADMIN_ANY = ["admin.usuarios", "admin.estructura", "admin.roles", "admin.firmas"];
+const ADMIN_ANY = ["admin.usuarios", "admin.estructura", "admin.roles", "admin.firmas", "admin.usuarios.departamento", "admin.firmas.departamento"];
 
 export const NAV: SeccionNav[] = [
   {
@@ -234,9 +234,9 @@ export const NAV: SeccionNav[] = [
     items: [
       { href: "/admin", label: "Panel de administración", icon: "🔧", perm: ADMIN_ANY },
       { href: "/admin/estructura", label: "Estructura (unidades)", icon: "🏛", perm: ["admin.estructura", "admin.usuarios"], claves: "organigrama departamentos laboratorios" },
-      { href: "/admin/usuarios", label: "Usuarios", icon: "👥", perm: "admin.usuarios" },
+      { href: "/admin/usuarios", label: "Usuarios", icon: "👥", perm: ["admin.usuarios", "admin.usuarios.departamento"] },
       { href: "/admin/roles", label: "Roles y permisos", icon: "🔑", perm: ["admin.roles", "admin.usuarios"] },
-      { href: "/admin/firmas", label: "Matriz de firmas", icon: "✒", perm: ["admin.firmas", "admin.usuarios"] },
+      { href: "/admin/firmas", label: "Matriz de firmas", icon: "✒", perm: ["admin.firmas", "admin.usuarios", "admin.firmas.departamento"] },
       // Módulo de diseño y simulación; los circuitos operativos son la Matriz de firmas y los pasos por método.
       { href: "/flujos", label: "Diseñador de flujos", icon: "⛓", perm: "flujo.editar", claves: "flujo bpm proceso etapas transiciones sla plazo simular workflow" },
       { href: "/admin/numeracion", label: "Numeración de documentos", icon: "№", perm: "documento.numeracion", claves: "correlativo numero informe certificado" },

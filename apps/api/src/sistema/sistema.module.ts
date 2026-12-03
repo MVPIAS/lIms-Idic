@@ -163,12 +163,24 @@ export class RespaldosService implements OnModuleInit, OnModuleDestroy {
   /** Personas que reciben los avisos de respaldo: quien tenga admin.respaldos por alguno de sus roles vigentes. */
   private async destinatarios(tenantId: string): Promise<string[]> {
     const f = await this.prisma.$queryRawUnsafe<{ id: string }[]>(
-      `SELECT DISTINCT ur.usuario_id AS id
-         FROM usuario_rol ur
-         JOIN rol r          ON r.id = ur.rol_id AND r.tenant_id = $1::uuid
-         JOIN rol_permiso rp ON rp.rol_id = r.id
-         JOIN permiso p      ON p.id = rp.permiso_id AND p.codigo = 'admin.respaldos'
-        WHERE (ur.vigente_desde IS NULL OR ur.vigente_desde <= now()) AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())`,
+      // Por rol o por permiso puntual CONCEDER; un NEGAR sin unidad vigente lo excluye (usuario_permiso).
+      `SELECT x.id FROM (
+         SELECT ur.usuario_id AS id
+           FROM usuario_rol ur
+           JOIN rol r          ON r.id = ur.rol_id AND r.tenant_id = $1::uuid
+           JOIN rol_permiso rp ON rp.rol_id = r.id
+           JOIN permiso p      ON p.id = rp.permiso_id AND p.codigo = 'admin.respaldos'
+          WHERE (ur.vigente_desde IS NULL OR ur.vigente_desde <= now()) AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+         UNION
+         SELECT up.usuario_id
+           FROM usuario_permiso up
+           JOIN usuario u ON u.id = up.usuario_id AND u.tenant_id = $1::uuid
+           JOIN permiso p ON p.id = up.permiso_id AND p.codigo = 'admin.respaldos'
+          WHERE up.efecto = 'CONCEDER' AND up.vigente_desde <= now() AND (up.vigente_hasta IS NULL OR up.vigente_hasta > now())
+       ) x
+       WHERE NOT EXISTS (SELECT 1 FROM usuario_permiso up JOIN permiso p ON p.id = up.permiso_id AND p.codigo = 'admin.respaldos'
+                          WHERE up.usuario_id = x.id AND up.efecto = 'NEGAR' AND up.unidad_id IS NULL
+                            AND up.vigente_desde <= now() AND (up.vigente_hasta IS NULL OR up.vigente_hasta > now()))`,
       tenantId,
     );
     return f.map((x) => x.id);

@@ -55,6 +55,8 @@ export interface Asignacion {
   unidad: UnidadRef | null;
   vigenteDesde?: string | null;
   vigenteHasta?: string | null;
+  /** Administración delegada: false = la ve pero no la puede cerrar (rol no delegable). */
+  editable?: boolean;
 }
 export interface Usuario {
   id: string;
@@ -67,6 +69,8 @@ export interface Usuario {
   bloqueado?: boolean;
   motivoBloqueo?: string | null;
   asignaciones: Asignacion[];
+  /** Administración delegada: asignaciones de la persona fuera de su departamento (no se muestran). */
+  otrasAsignaciones?: number;
   /** Contraseña temporal pendiente de cambio (alta o restablecimiento). */
   debeCambiarPassword?: boolean;
   ultimoLoginAt?: string | null;
@@ -294,7 +298,45 @@ export const adminApi = {
 
   // Alcance propio
   miAlcance: () => get<MiAlcance>("/me/alcance"),
+
+  // Administración delegada por departamento (IDIC 02-12-2026)
+  delegacion: () => get<Delegacion>("/usuarios/delegacion"),
+  candidatos: (q: string) => get<{ data: { id: string; username: string; nombre: string; cargo: string | null }[] }>(`/usuarios/delegacion/candidatos${qs({ q })}`).then((x) => x.data ?? []),
+  vigenciaAsignacion: (id: string, asignacionId: string, d: { vigenteDesde?: string | null; vigenteHasta?: string | null }) =>
+    patch<Asignacion>(`/usuarios/${id}/asignaciones/${asignacionId}`, d),
+
+  // Permisos puntuales por persona
+  catalogoPuntuales: () => get<{ data: PermisoCatalogo[] }>("/usuarios/permisos-puntuales/catalogo").then((x) => x.data ?? []),
+  puntuales: (id: string) => get<{ data: PermisoPuntual[] }>(`/usuarios/${id}/permisos-puntuales`).then((x) => x.data ?? []),
+  crearPuntual: (id: string, d: { permisoId: string; unidadId: string | null; efecto: "CONCEDER" | "NEGAR"; motivo: string; vigenteDesde?: string | null; vigenteHasta?: string | null }) =>
+    post<{ id: string }>(`/usuarios/${id}/permisos-puntuales`, d),
+  cerrarPuntual: (id: string, puntualId: string, motivo?: string) => post<{ ok: boolean }>(`/usuarios/${id}/permisos-puntuales/${puntualId}/cerrar`, { motivo }),
 };
+
+/** Qué administra quien consulta (GET /usuarios/delegacion). unidades null = todo el IDIC. */
+export interface Delegacion {
+  usuarios: { modo: "total" | "departamento"; unidades: UnidadRef[] | null } | null;
+  firmas: { modo: "total" | "departamento"; unidades: UnidadRef[] | null } | null;
+  roles: (RolRef & { alcance: AlcanceRol; asignable: boolean })[];
+}
+export interface PermisoCatalogo { id: string; codigo: string; modulo: string; accion: string; descripcion: string | null }
+export interface PermisoPuntual {
+  id: string;
+  efecto: "CONCEDER" | "NEGAR";
+  motivo: string;
+  vigenteDesde: string;
+  vigenteHasta: string | null;
+  permisoId: string;
+  permiso: string;
+  permisoDescripcion: string | null;
+  unidadId: string | null;
+  unidadCodigo: string | null;
+  unidadNombre: string | null;
+  asignadoPor: string | null;
+  cerradoPor: string | null;
+  vigente: boolean;
+  editable: boolean;
+}
 
 // ───────────────────────────── Acceso (JWT) ─────────────────────────────
 
@@ -316,9 +358,11 @@ export function leerAcceso(): Acceso {
     return { permisos: new Set(), admin: false, roles: [] };
   }
 }
-export function puede(acceso: Acceso, perm: string): boolean {
+/** Un permiso, o cualquiera de una lista (p. ej. admin.usuarios o admin.usuarios.departamento). */
+export function puede(acceso: Acceso, perm: string | readonly string[]): boolean {
   // Como PermisoGuard en la API: solo SUPERADMIN pasa sin permiso; ADMIN, por sus permisos.
-  return acceso.roles.includes("SUPERADMIN") || acceso.permisos.has(perm) || mockActivo();
+  const lista = typeof perm === "string" ? [perm] : perm;
+  return acceso.roles.includes("SUPERADMIN") || lista.some((p) => acceso.permisos.has(p)) || mockActivo();
 }
 
 // ───────────────────────────── Catálogos de etiquetas ─────────────────────────────

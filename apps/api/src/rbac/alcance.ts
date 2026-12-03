@@ -316,13 +316,21 @@ export function alcanceDePermisos(
   permisos: readonly string[],
   ahora: Date = new Date(),
   superadmin = false,
+  /**
+   * Ajuste por permiso después de calcularlo con los roles (permisos puntuales,
+   * permisos-puntuales.ts › aplicarPuntualesAlAlcance). No se aplica a SUPERADMIN.
+   */
+  ajuste?: (r: AlcancePermiso, permiso: string) => AlcancePermiso,
 ): AlcancePermiso {
   if (permisos.length === 0) {
     const todas = asignaciones.map((a) => ({ ...a, permisos: undefined }));
     return alcanceDePermiso(todas, jefaturas, arbol, "*", ahora, superadmin);
   }
   return permisos
-    .map((p) => alcanceDePermiso(asignaciones, jefaturas, arbol, p, ahora, superadmin))
+    .map((p) => {
+      const r = alcanceDePermiso(asignaciones, jefaturas, arbol, p, ahora, superadmin);
+      return ajuste && !superadmin ? ajuste(r, p) : r;
+    })
     .reduce((acc, x) => intersecarAlcances(acc, x));
 }
 

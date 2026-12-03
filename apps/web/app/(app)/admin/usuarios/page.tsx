@@ -3,15 +3,19 @@
 /**
  * /admin/usuarios · Personas con acceso al LIMS.
  * Tabla con filtros (unidad en árbol, rol, estado) y panel lateral por persona:
- * Datos · Roles y alcance (asignaciones rol+unidad, subrogancias con fecha) · Acciones
- * (activar/desactivar, restablecer contraseña).
+ * Datos · Roles y alcance (asignaciones rol+unidad, subrogancias con fecha) · Permisos
+ * puntuales · Acciones (activar/desactivar, restablecer contraseña).
+ *
+ * Administración delegada (admin.usuarios.departamento, jefe de departamento):
+ * la misma pantalla, acotada a las personas de su departamento, con solo los
+ * roles que puede asignar y sin alta de cuentas, datos, contraseñas ni bloqueos.
  */
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import DataTable, { type DataColumn } from "@/components/DataTable";
 import {
   ALCANCE, NIVELES_ROL, NIVEL_ROL, adminApi, descendientes, fechaCorta, metaTipo, textoAlcance, vigente,
-  type Asignacion, type Rol, type Unidad, type Usuario,
+  type Asignacion, type Delegacion, type PermisoCatalogo, type PermisoPuntual, type Rol, type Unidad, type Usuario,
 } from "@/lib/admin";
 import {
   AdminGuard, CabeceraAdmin, Campo, Drawer, EstadoError, EstadoVacio, IconoUnidad, SkeletonLineas,
@@ -21,7 +25,7 @@ import { SelectorUnidad, iniciales } from "@/components/admin/Selectores";
 
 export default function UsuariosAdminPage() {
   return (
-    <AdminGuard permiso="admin.usuarios">
+    <AdminGuard permiso={["admin.usuarios", "admin.usuarios.departamento"]}>
       <Usuarios />
     </AdminGuard>
   );
@@ -29,8 +33,26 @@ export default function UsuariosAdminPage() {
 
 function Usuarios() {
   const usuarios = useCarga(() => adminApi.usuarios());
-  const roles = useCarga(() => adminApi.roles());
-  const unidades = useCarga(() => adminApi.unidades());
+  // Qué administra quien entra: todo (Administración) o su departamento (delegada).
+  const acceso = useCarga(async () => {
+    const deleg: Delegacion | null = await adminApi.delegacion().catch(() => null);
+    const delegada = deleg?.usuarios?.modo === "departamento";
+    // El jefe de departamento no tiene admin.roles: los roles que puede asignar vienen con la delegación.
+    const roles: Rol[] = delegada
+      ? (deleg!.roles.filter((r) => r.asignable) as unknown as Rol[])
+      : await adminApi.roles();
+    return { deleg, delegada, roles };
+  });
+  const roles = { data: acceso.data?.roles ?? null, error: acceso.error };
+  const unidadesTodas = useCarga(() => adminApi.unidades());
+  const delegada = !!acceso.data?.delegada;
+  const rama = acceso.data?.deleg?.usuarios?.unidades ?? null;
+  const unidades = useMemo(() => {
+    if (!delegada || !rama) return unidadesTodas;
+    const ids = new Set(rama.map((u) => u.id));
+    return { ...unidadesTodas, data: (unidadesTodas.data ?? []).filter((u) => ids.has(u.id)) };
+  }, [delegada, rama, unidadesTodas]);
+  const [externo, setExterno] = useState<Usuario | null>(null);
 
   const [fUnidad, setFUnidad] = useState<string | null>(null);
   const [conDependientes, setConDependientes] = useState(true);
@@ -69,7 +91,7 @@ function Usuarios() {
     return out;
   }, [usuarios.data, fEstado, fRol, fSinRol, fUnidad, conDependientes, listaUnidades]);
 
-  const sel = selId ? (usuarios.data ?? []).find((u) => u.id === selId) ?? null : null;
+  const sel = selId ? (usuarios.data ?? []).find((u) => u.id === selId) ?? (externo?.id === selId ? externo : null) : null;
 
   const columnas: DataColumn[] = [
     {
@@ -108,9 +130,13 @@ function Usuarios() {
 
   return (
     <div>
-      <CabeceraAdmin icono="👥" titulo="Usuarios"
-        subtitulo="Cada persona puede tener varios roles, cada uno en una unidad (p. ej. «Analista · LCC»). El rol define qué puede hacer; la unidad, qué ve."
-        acciones={<button className="btn primary sm" onClick={() => { setCreando(true); setSelId(null); }} disabled={!!usuarios.error}>＋ Nuevo usuario</button>} />
+      <CabeceraAdmin icono="👥" titulo={delegada ? "Usuarios de mi departamento" : "Usuarios"}
+        subtitulo={delegada
+          ? <>Personas con roles en {rama?.length ? rama.filter((u) => u.tipo === "DEPARTAMENTO").map((u) => u.codigo).join(", ") || rama[0].codigo : "su departamento"} y sus unidades. Puede asignar y cerrar roles de su departamento, fijar vigencias, subrogancias y permisos puntuales. Las cuentas nuevas, los datos personales y las contraseñas los gestiona Administración.</>
+          : "Cada persona puede tener varios roles, cada uno en una unidad (p. ej. «Analista · LCC»). El rol define qué puede hacer; la unidad, qué ve."}
+        acciones={delegada
+          ? <BuscarPersona onElegir={(u) => { setExterno(u); setCreando(false); setTabInicial("roles"); setSelId(u.id); }} />
+          : <button className="btn primary sm" onClick={() => { setCreando(true); setSelId(null); }} disabled={!!usuarios.error}>＋ Nuevo usuario</button>} />
 
       {usuarios.error ? <EstadoError error={usuarios.error} onReintentar={() => usuarios.recargar()} recurso="la lista de usuarios (/usuarios)" /> : (
         <>
@@ -181,7 +207,7 @@ function Usuarios() {
         subtitulo={creando ? "Completa los datos básicos; luego podrás asignarle roles." : sel ? <><span className="codigo">{sel.username}</span>{sel.cargo ? ` · ${sel.cargo}` : ""}</> : null}>
         {(creando || sel) && (
           <PanelUsuario key={creando ? "nuevo" : sel!.id} usuario={creando ? null : sel} roles={listaRoles} rolPorId={rolPorId}
-            unidades={listaUnidades} onCambio={recargarTodo} tabInicial={tabInicial}
+            unidades={listaUnidades} onCambio={recargarTodo} tabInicial={tabInicial} delegada={delegada}
             onCreado={async (id) => { await recargarTodo(); setCreando(false); setTabInicial("roles"); setSelId(id); }} />
         )}
       </Drawer>
@@ -203,27 +229,86 @@ function ChipAsignacion({ a }: { a: Asignacion }) {
   );
 }
 
-type Tab = "datos" | "roles" | "reemplazos" | "acciones";
+type Tab = "datos" | "roles" | "reemplazos" | "puntuales" | "acciones";
 
-function PanelUsuario({ usuario, roles, rolPorId, unidades, onCambio, onCreado, tabInicial = "datos" }: {
+function PanelUsuario({ usuario, roles, rolPorId, unidades, onCambio, onCreado, tabInicial = "datos", delegada = false }: {
   usuario: Usuario | null; roles: Rol[]; rolPorId: Map<string, Rol>; unidades: Unidad[];
   onCambio: () => Promise<void>; onCreado: (id: string) => Promise<void>; tabInicial?: Tab;
+  /** Administración delegada: sin pestaña Acciones y con Datos de solo lectura. */
+  delegada?: boolean;
 }) {
   const [tab, setTab] = useState<Tab>(tabInicial);
   const creando = !usuario;
+  const pestanas = ([
+    ["datos", "Datos"], ["roles", `Roles y alcance (${usuario?.asignaciones.length ?? 0})`], ["reemplazos", "Reemplazos"],
+    ["puntuales", "Permisos puntuales"], ["acciones", "Acciones"],
+  ] as [Tab, string][]).filter(([k]) => !(delegada && k === "acciones"));
   return (
     <div>
       {!creando && (
         <div className="tabs mb-3" role="tablist">
-          {([["datos", "Datos"], ["roles", `Roles y alcance (${usuario.asignaciones.length})`], ["reemplazos", "Reemplazos"], ["acciones", "Acciones"]] as [Tab, string][]).map(([k, l]) => (
+          {pestanas.map(([k, l]) => (
             <button key={k} role="tab" aria-selected={tab === k} className={`tab ${tab === k ? "active" : ""}`} onClick={() => setTab(k)}>{l}</button>
           ))}
         </div>
       )}
-      {(creando || tab === "datos") && <TabDatos usuario={usuario} onCambio={onCambio} onCreado={onCreado} />}
-      {!creando && tab === "roles" && <TabRoles usuario={usuario} roles={roles} rolPorId={rolPorId} unidades={unidades} onCambio={onCambio} />}
+      {(creando || tab === "datos") && (delegada && usuario ? <DatosSoloLectura usuario={usuario} /> : <TabDatos usuario={usuario} onCambio={onCambio} onCreado={onCreado} />)}
+      {!creando && tab === "roles" && <TabRoles usuario={usuario} roles={roles} rolPorId={rolPorId} unidades={unidades} onCambio={onCambio} delegada={delegada} />}
       {!creando && tab === "reemplazos" && <TabReemplazos usuario={usuario} onCambio={onCambio} />}
-      {!creando && tab === "acciones" && <TabAcciones usuario={usuario} onCambio={onCambio} />}
+      {!creando && tab === "puntuales" && <TabPuntuales usuario={usuario} unidades={unidades} delegada={delegada} />}
+      {!creando && !delegada && tab === "acciones" && <TabAcciones usuario={usuario} onCambio={onCambio} />}
+    </div>
+  );
+}
+
+/** Datos de la persona para el jefe de departamento: los cambia Administración. */
+function DatosSoloLectura({ usuario }: { usuario: Usuario }) {
+  return (
+    <div className="card">
+      <div className="grid gap-2 sm:grid-cols-2 text-[13px]">
+        <div><div className="text-[11px] text-[var(--muted)]">Nombre completo</div>{usuario.nombre}</div>
+        <div><div className="text-[11px] text-[var(--muted)]">Usuario</div><span className="codigo">{usuario.username}</span></div>
+        <div><div className="text-[11px] text-[var(--muted)]">Correo</div>{usuario.email || "—"}</div>
+        <div><div className="text-[11px] text-[var(--muted)]">Cargo / grado</div>{usuario.cargo || "—"}</div>
+      </div>
+      <p className="text-[11.5px] text-[var(--muted)] mt-3" style={{ marginBottom: 0 }}>
+        Los datos personales, la contraseña y el estado de la cuenta los cambia Administración.
+        {usuario.otrasAsignaciones ? ` Esta persona tiene además ${usuario.otrasAsignaciones} rol(es) fuera de su departamento, que no se muestran aquí.` : ""}
+      </p>
+    </div>
+  );
+}
+
+/**
+ * Jefe de departamento: busca a una persona que aún no tiene roles en su
+ * departamento (p. ej. recién creada por Administración) para darle el primero.
+ */
+function BuscarPersona({ onElegir }: { onElegir: (u: Usuario) => void }) {
+  const toast = useToast();
+  const [abierto, setAbierto] = useState(false);
+  const [q, setQ] = useState("");
+  const [res, setRes] = useState<{ id: string; username: string; nombre: string; cargo: string | null }[]>([]);
+  const t = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => {
+    if (t.current) clearTimeout(t.current);
+    if (q.trim().length < 2) { setRes([]); return; }
+    t.current = setTimeout(() => { adminApi.candidatos(q.trim()).then(setRes).catch((e) => toast.error(e)); }, 250);
+  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!abierto) return <button className="btn primary sm" onClick={() => setAbierto(true)}>＋ Dar un rol a otra persona</button>;
+  return (
+    <div className="relative">
+      <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nombre o usuario (mín. 2 letras)" aria-label="Buscar persona"
+        style={{ minWidth: 260 }} onKeyDown={(e) => { if (e.key === "Escape") setAbierto(false); }} />
+      {res.length > 0 && (
+        <div className="absolute right-0 z-20 mt-1 w-[320px] max-h-[260px] overflow-auto rounded-md border border-[var(--line)] bg-white shadow-lg">
+          {res.map((u) => (
+            <button key={u.id} className="block w-full text-left px-3 py-2 text-[12.5px] hover:bg-slate-50"
+              onClick={() => { setAbierto(false); setQ(""); onElegir({ id: u.id, username: u.username, nombre: u.nombre, cargo: u.cargo, activo: true, asignaciones: [] }); }}>
+              <b>{u.nombre}</b> <span className="codigo">{u.username}</span>{u.cargo ? <span className="text-[var(--muted)]"> · {u.cargo}</span> : null}
+            </button>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -308,8 +393,8 @@ function TabDatos({ usuario, onCambio, onCreado }: { usuario: Usuario | null; on
   );
 }
 
-function TabRoles({ usuario, roles, rolPorId, unidades, onCambio }: {
-  usuario: Usuario; roles: Rol[]; rolPorId: Map<string, Rol>; unidades: Unidad[]; onCambio: () => Promise<void>;
+function TabRoles({ usuario, roles, rolPorId, unidades, onCambio, delegada = false }: {
+  usuario: Usuario; roles: Rol[]; rolPorId: Map<string, Rol>; unidades: Unidad[]; onCambio: () => Promise<void>; delegada?: boolean;
 }) {
   const toast = useToast();
   const confirmar = useConfirm();
@@ -343,13 +428,22 @@ function TabRoles({ usuario, roles, rolPorId, unidades, onCambio }: {
   }
   async function quitar(a: Asignacion) {
     const ok = await confirmar({
-      titulo: "¿Quitar esta asignación?", peligro: true, confirmar: "Quitar",
+      titulo: delegada ? "¿Cerrar esta asignación?" : "¿Quitar esta asignación?", peligro: true, confirmar: delegada ? "Cerrar" : "Quitar",
       mensaje: <><b>{usuario.nombre}</b> dejará de ser <b>{a.rol.nombre}</b>{a.unidad ? <> en <b>{a.unidad.codigo}</b></> : null}.
-        Perderá de inmediato los permisos y la visibilidad que le daba.</>,
+        Perderá de inmediato los permisos y la visibilidad que le daba.{delegada ? " La asignación queda en el historial con fecha de término de hoy." : ""}</>,
     });
     if (!ok) return;
-    try { await adminApi.quitarAsignacion(usuario.id, a.id); toast.ok("Asignación quitada."); await onCambio(); }
+    try { await adminApi.quitarAsignacion(usuario.id, a.id); toast.ok(delegada ? "Asignación cerrada." : "Asignación quitada."); await onCambio(); }
     catch (e) { toast.error(e); }
+  }
+  const [editVig, setEditVig] = useState<string | null>(null);
+  const [nuevoHasta, setNuevoHasta] = useState("");
+  async function guardarVigencia(a: Asignacion) {
+    try {
+      await adminApi.vigenciaAsignacion(usuario.id, a.id, { vigenteHasta: nuevoHasta || null });
+      toast.ok(nuevoHasta ? `Vigencia hasta el ${fechaCorta(nuevoHasta)}.` : "Asignación sin fecha de término.");
+      setEditVig(null); await onCambio();
+    } catch (e) { toast.error(e); }
   }
 
   return (
@@ -386,7 +480,24 @@ function TabRoles({ usuario, roles, rolPorId, unidades, onCambio }: {
                     </div>
                   )}
                 </div>
-                <button className="btn outline sm" style={{ color: "var(--red)" }} onClick={() => quitar(a)} aria-label={`Quitar ${a.rol.nombre}`}>Quitar</button>
+                {a.editable === false ? (
+                  <span className="pill gray" title="Este rol lo asigna Administración">Solo Administración</span>
+                ) : (
+                  <div className="flex flex-col gap-1 items-end">
+                    {(!delegada || v !== "vencida") && (
+                      <button className="btn outline sm" style={{ color: "var(--red)" }} onClick={() => quitar(a)} aria-label={`${delegada ? "Cerrar" : "Quitar"} ${a.rol.nombre}`}>{delegada ? "Cerrar" : "Quitar"}</button>
+                    )}
+                    {v !== "vencida" && (editVig === a.id ? (
+                      <div className="flex gap-1 items-center">
+                        <input type="date" value={nuevoHasta} onChange={(e) => setNuevoHasta(e.target.value)} aria-label="Fecha de término" />
+                        <button className="btn primary sm" onClick={() => guardarVigencia(a)}>Guardar</button>
+                        <button className="btn outline sm" onClick={() => setEditVig(null)}>✕</button>
+                      </div>
+                    ) : (
+                      <button className="btn outline sm" onClick={() => { setEditVig(a.id); setNuevoHasta(a.vigenteHasta ? String(a.vigenteHasta).slice(0, 10) : ""); }}>Vigencia</button>
+                    ))}
+                  </div>
+                )}
               </div>
             );
           })}
@@ -512,6 +623,120 @@ function TabReemplazos({ usuario, onCambio }: { usuario: Usuario; onCambio: () =
           </tbody>
         </table>
       )}
+    </div>
+  );
+}
+
+/**
+ * Permisos puntuales (IDIC 02-12-2026: «agregar o quitar permisos»): un permiso
+ * suelto que se da (CONCEDER) o se quita (NEGAR) a la persona, con motivo y vigencia.
+ * NEGAR gana a sus roles. Con unidad vale solo en esa unidad; sin unidad, en todo el IDIC.
+ */
+function TabPuntuales({ usuario, unidades, delegada }: { usuario: Usuario; unidades: Unidad[]; delegada: boolean }) {
+  const toast = useToast();
+  const confirmar = useConfirm();
+  const [lista, setLista] = useState<PermisoPuntual[] | null>(null);
+  const [catalogo, setCatalogo] = useState<PermisoCatalogo[]>([]);
+  const [buscar, setBuscar] = useState("");
+  const vacio = { permisoId: "", unidadId: null as string | null, efecto: "CONCEDER" as "CONCEDER" | "NEGAR", motivo: "", desde: "", hasta: "" };
+  const [f, setF] = useState(vacio);
+  const [ocupado, setOcupado] = useState(false);
+  const cargar = async () => { try { setLista(await adminApi.puntuales(usuario.id)); } catch (e) { toast.error(e); setLista([]); } };
+  useEffect(() => { cargar(); adminApi.catalogoPuntuales().then(setCatalogo).catch(() => setCatalogo([])); }, [usuario.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const filtrados = useMemo(() => {
+    const t = buscar.trim().toLowerCase();
+    const l = t ? catalogo.filter((p) => p.codigo.toLowerCase().includes(t) || (p.descripcion ?? "").toLowerCase().includes(t)) : catalogo;
+    return l.slice(0, 200);
+  }, [buscar, catalogo]);
+  const elegido = catalogo.find((p) => p.id === f.permisoId);
+
+  async function crear() {
+    if (!f.permisoId) { toast.error("Elija el permiso."); return; }
+    if (delegada && !f.unidadId) { toast.error("Elija la unidad de su departamento donde vale."); return; }
+    if (f.motivo.trim().length < 5) { toast.error("Indique el motivo (mínimo 5 caracteres)."); return; }
+    if (f.desde && f.hasta && f.hasta <= f.desde) { toast.error("La fecha «hasta» debe ser posterior a «desde»."); return; }
+    setOcupado(true);
+    try {
+      await adminApi.crearPuntual(usuario.id, {
+        permisoId: f.permisoId, unidadId: f.unidadId, efecto: f.efecto, motivo: f.motivo.trim(),
+        vigenteDesde: f.desde || null, vigenteHasta: f.hasta || null,
+      });
+      toast.ok(`${f.efecto === "CONCEDER" ? "Permiso dado" : "Permiso quitado"}: ${elegido?.codigo ?? ""}. Vale desde la siguiente acción de la persona.`);
+      setF(vacio); setBuscar("");
+      await cargar();
+    } catch (e) { toast.error(e); } finally { setOcupado(false); }
+  }
+  async function cerrar(p: PermisoPuntual) {
+    const ok = await confirmar({
+      titulo: "¿Cerrar este permiso puntual?", confirmar: "Cerrar",
+      mensaje: <>Deja de valer ahora: «{p.efecto === "CONCEDER" ? "da" : "quita"} {p.permiso}{p.unidadCodigo ? ` en ${p.unidadCodigo}` : " en todo el IDIC"}». Queda en el historial.</>,
+    });
+    if (!ok) return;
+    setOcupado(true);
+    try { await adminApi.cerrarPuntual(usuario.id, p.id); toast.ok("Permiso puntual cerrado."); await cargar(); }
+    catch (e) { toast.error(e); } finally { setOcupado(false); }
+  }
+
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="card" style={{ marginBottom: 0 }}>
+        <p className="text-[12px] text-[var(--muted)]" style={{ marginTop: 0 }}>
+          Accesos extra o restricciones de <b>{usuario.nombre}</b>, aparte de sus roles. <b>Dar</b> suma un permiso; <b>quitar</b> lo
+          anula aunque un rol lo dé (quitar gana siempre). Con unidad vale solo en esa unidad{delegada ? "" : "; sin unidad, en todo el IDIC"}.
+          {delegada ? " Solo puede dar o quitar permisos que usted mismo tiene, en unidades de su departamento." : ""}
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Campo label="Permiso" req className="sm:col-span-2">
+            <input value={buscar} onChange={(e) => setBuscar(e.target.value)} placeholder="Buscar por código o descripción (p. ej. resultado.aprobar)" aria-label="Buscar permiso" />
+            <select size={6} value={f.permisoId} onChange={(e) => setF({ ...f, permisoId: e.target.value })} aria-label="Permiso" style={{ marginTop: 4 }}>
+              {filtrados.map((p) => <option key={p.id} value={p.id}>{p.codigo}{p.descripcion ? ` — ${p.descripcion}` : ""}</option>)}
+            </select>
+            {catalogo.length === 0 && <small className="text-[11px] text-[var(--muted)]">No hay permisos que pueda dar o quitar.</small>}
+          </Campo>
+          <Campo label="Efecto" req>
+            <select value={f.efecto} onChange={(e) => setF({ ...f, efecto: e.target.value as "CONCEDER" | "NEGAR" })}>
+              <option value="CONCEDER">Dar el permiso</option>
+              <option value="NEGAR">Quitar el permiso</option>
+            </select>
+          </Campo>
+          <Campo label="Unidad donde vale" req={delegada}>
+            <SelectorUnidad unidades={unidades} value={f.unidadId} onChange={(v) => setF({ ...f, unidadId: v })}
+              nulo={delegada ? undefined : "Todo el IDIC"} placeholder="— elegir unidad —" ariaLabel="Unidad del permiso puntual" />
+          </Campo>
+          <Campo label="Desde (vacío = ahora)"><input type="date" value={f.desde} onChange={(e) => setF({ ...f, desde: e.target.value })} /></Campo>
+          <Campo label="Hasta (vacío = sin término)"><input type="date" value={f.hasta} min={f.desde || undefined} onChange={(e) => setF({ ...f, hasta: e.target.value })} /></Campo>
+          <Campo label="Motivo" req className="sm:col-span-2">
+            <input value={f.motivo} maxLength={500} onChange={(e) => setF({ ...f, motivo: e.target.value })} placeholder="p. ej. aprueba resultados del LQC durante la auditoría" />
+          </Campo>
+        </div>
+        <div className="flex gap-2 mt-3">
+          <button className="btn primary sm" disabled={ocupado || !f.permisoId || f.motivo.trim().length < 5 || (delegada && !f.unidadId)} onClick={crear}>
+            {f.efecto === "CONCEDER" ? "Dar permiso" : "Quitar permiso"}
+          </button>
+        </div>
+      </div>
+      <div className="card" style={{ marginBottom: 0 }}>
+        <h2>Permisos puntuales registrados</h2>
+        {!lista ? <SkeletonLineas n={2} /> : !lista.length ? <p className="text-[12px] text-[var(--muted)]">Sin permisos puntuales.</p> : (
+          <table className="data">
+            <thead><tr><th>Efecto</th><th>Permiso</th><th>Unidad</th><th>Vigencia</th><th>Motivo</th><th></th></tr></thead>
+            <tbody>
+              {lista.map((p) => (
+                <tr key={p.id} style={{ opacity: p.vigente ? 1 : 0.6 }}>
+                  <td><span className={`pill ${p.efecto === "CONCEDER" ? "green" : "red"}`}>{p.efecto === "CONCEDER" ? "Da" : "Quita"}</span></td>
+                  <td><span className="codigo">{p.permiso}</span>{p.permisoDescripcion ? <div className="text-[11px] text-[var(--muted)]">{p.permisoDescripcion}</div> : null}</td>
+                  <td>{p.unidadCodigo ?? "Todo el IDIC"}</td>
+                  <td>{fechaCorta(p.vigenteDesde)} → {p.vigenteHasta ? fechaCorta(p.vigenteHasta) : "sin término"} {p.vigente ? <span className="pill green">vigente</span> : <span className="pill gray">no vigente</span>}</td>
+                  <td>{p.motivo}<div className="text-[11px] text-[var(--muted)]">{p.asignadoPor ? `por ${p.asignadoPor}` : ""}{p.cerradoPor ? ` · cerrado por ${p.cerradoPor}` : ""}</div></td>
+                  <td>{p.editable && (p.vigente || !p.vigenteHasta || new Date(p.vigenteHasta) > new Date()) && (
+                    <button className="btn outline sm" disabled={ocupado} onClick={() => cerrar(p)}>Cerrar</button>
+                  )}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
+      </div>
     </div>
   );
 }

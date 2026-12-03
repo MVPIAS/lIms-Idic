@@ -1,9 +1,11 @@
-import { Injectable, UnauthorizedException } from "@nestjs/common";
+import { Injectable, Optional, UnauthorizedException } from "@nestjs/common";
 import { PassportStrategy } from "@nestjs/passport";
 import { ExtractJwt, Strategy } from "passport-jwt";
 import { getJwtSecret } from "../common/jwt-secret";
 import { TokenIntegracionService } from "../integracion/token-integracion.service";
 import { TIPO_TOKEN_INTEGRACION } from "../integracion/token-integracion.reglas";
+import { PermisosPuntualesService } from "../rbac/permisos-puntuales.service";
+import { permisosEnVivo } from "../rbac/permisos-puntuales";
 
 export interface JwtPayload {
   sub: string;
@@ -11,6 +13,8 @@ export interface JwtPayload {
   tenantId: string;
   roles?: string[];
   permisos?: string[];
+  /** Permisos que el token lleva SOLO por un permiso puntual (se recalculan en vivo). */
+  pp?: string[];
   unidades?: string[];
   unidadGlobal?: boolean;
   /** Perfil de bandeja calculado por AlcanceService (informativo). */
@@ -28,7 +32,10 @@ export interface JwtPayload {
 
 @Injectable()
 export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
-  constructor(private readonly integracion: TokenIntegracionService) {
+  constructor(
+    private readonly integracion: TokenIntegracionService,
+    @Optional() private readonly puntuales?: PermisosPuntualesService,
+  ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
@@ -59,7 +66,11 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
       username: payload.username,
       tenantId: payload.tenantId,
       roles: payload.roles ?? [],
-      permisos: payload.permisos ?? [],
+      // Permisos puntuales en vivo: un NEGAR o el cierre de un CONCEDER vale
+      // desde la siguiente petición, sin esperar a que venza el token (8 h).
+      permisos: this.puntuales
+        ? permisosEnVivo(payload.permisos ?? [], payload.pp, await this.puntuales.de(payload.sub))
+        : payload.permisos ?? [],
       unidades: payload.unidades ?? [],
       // Sin claim (tokens antiguos) → global, para no romper sesiones vigentes.
       unidadGlobal: payload.unidadGlobal ?? true,

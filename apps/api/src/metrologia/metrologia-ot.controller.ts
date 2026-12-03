@@ -277,13 +277,21 @@ export class MetrologiaOtService {
   private async candidatos(ot: { tenantId: string; unidadId: string | null; laboratorio: string | null }, magnitud: string | null) {
     if (!ot.unidadId) return [];
     const usuarios = await this.prisma.$queryRawUnsafe<{ id: string; nombre: string; username: string }[]>(
+      // Por rol en el laboratorio o por permiso puntual (usuario_permiso); un NEGAR vigente lo excluye.
       `SELECT DISTINCT u.id, u.nombre_completo AS nombre, u.username
          FROM usuario u
-         JOIN usuario_rol ur ON ur.usuario_id = u.id AND ur.unidad_id = $2::uuid
-         JOIN rol_permiso rp ON rp.rol_id = ur.rol_id
-         JOIN permiso p ON p.id = rp.permiso_id AND p.codigo = 'metrologia.crear'
         WHERE u.tenant_id = $1::uuid AND u.deleted_at IS NULL AND u.estado = 'activo'
-          AND (ur.vigente_desde IS NULL OR ur.vigente_desde <= now()) AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta >= now())
+          AND (EXISTS (SELECT 1 FROM usuario_rol ur
+                         JOIN rol_permiso rp ON rp.rol_id = ur.rol_id
+                         JOIN permiso p ON p.id = rp.permiso_id AND p.codigo = 'metrologia.crear'
+                        WHERE ur.usuario_id = u.id AND ur.unidad_id = $2::uuid
+                          AND (ur.vigente_desde IS NULL OR ur.vigente_desde <= now()) AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta >= now()))
+               OR EXISTS (SELECT 1 FROM usuario_permiso up JOIN permiso p ON p.id = up.permiso_id AND p.codigo = 'metrologia.crear'
+                           WHERE up.usuario_id = u.id AND up.efecto = 'CONCEDER' AND (up.unidad_id IS NULL OR up.unidad_id = $2::uuid)
+                             AND up.vigente_desde <= now() AND (up.vigente_hasta IS NULL OR up.vigente_hasta > now())))
+          AND NOT EXISTS (SELECT 1 FROM usuario_permiso up JOIN permiso p ON p.id = up.permiso_id AND p.codigo = 'metrologia.crear'
+                           WHERE up.usuario_id = u.id AND up.efecto = 'NEGAR' AND (up.unidad_id IS NULL OR up.unidad_id = $2::uuid)
+                             AND up.vigente_desde <= now() AND (up.vigente_hasta IS NULL OR up.vigente_hasta > now()))
         ORDER BY 2`,
       ot.tenantId, ot.unidadId,
     );

@@ -183,6 +183,28 @@ model UsuarioRol {
   @@map("usuario_rol")
 }
 
+// Permisos puntuales por persona (criterio IDIC 02-12-2026: «agregar o quitar
+// permisos»): CONCEDER suma un permiso, NEGAR lo quita y gana siempre. Con unidad
+// vale en esa unidad; sin unidad, en todo el IDIC. Se cierran fijando vigente_hasta
+// (no se borran). Lógica en apps/api/src/rbac/permisos-puntuales.ts.
+// DDL: packages/db/align_admin_delegada_0212.sql
+model UsuarioPermiso {
+  id            String    @id @default(uuid()) @db.Uuid
+  usuarioId     String    @map("usuario_id") @db.Uuid
+  permisoId     String    @map("permiso_id") @db.Uuid
+  unidadId      String?   @map("unidad_id") @db.Uuid
+  efecto        String    @db.VarChar(10)
+  motivo        String
+  vigenteDesde  DateTime  @default(now()) @map("vigente_desde") @db.Timestamptz
+  vigenteHasta  DateTime? @map("vigente_hasta") @db.Timestamptz
+  asignadoPor   String?   @map("asignado_por") @db.Uuid
+  cerradoPor    String?   @map("cerrado_por") @db.Uuid
+  createdAt     DateTime  @default(now()) @map("created_at") @db.Timestamptz
+
+  @@index([usuarioId])
+  @@map("usuario_permiso")
+}
+
 // Hasta 2 Jefes de Laboratorio por unidad (titular + subrogante). Complementa
 // unidad.jefe_usuario_id (jefe titular legacy, mantenido por compatibilidad).
 // DDL: packages/db/align_rbac_unidad.sql
