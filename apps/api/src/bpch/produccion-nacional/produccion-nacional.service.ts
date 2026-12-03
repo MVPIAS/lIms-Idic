@@ -14,6 +14,10 @@ import { OtDesdeProcesoService } from "../ot-desde-proceso.service";
 import { ClasificacionService } from "../clasificacion/clasificacion.service";
 import { cuerpoInformeTecnico } from "./documento-informe-tecnico";
 import { urlVerificacionBase } from "../../common/url-verificacion";
+import { avisarGestor } from "../../common/eventos";
+import { registrarFuenteDocumental } from "../../documentos/registro-documental.service";
+import { fuenteSql, unidadCodigo } from "../../documentos/fuente-sql";
+import { nombreArchivoEmitido } from "../../documentos/registro";
 import {
   ETIQUETA_ESTADO_LINEA,
   comprobarGeneracionOt,
@@ -196,7 +200,42 @@ export class ProduccionNacionalService {
     private readonly clientes: ClienteService,
     private readonly clasificaciones: ClasificacionService,
     private readonly avisos?: AvisosService,
-  ) {}
+  ) {
+    // Gestor documental: el informe técnico de la correlación queda con su PDF.
+    registrarFuenteDocumental(
+      fuenteSql({
+        entidad: "bpch_pn_correlacion",
+        tipo: "BPCH_PN_INFORME",
+        tabla: "bpch_pn_correlacion",
+        join: "LEFT JOIN bpch_oc_operativa oc ON oc.id = x.oc_id",
+        donde: "x.estado IN ('emitido', 'remitido') AND x.informe_html IS NOT NULL AND x.informe_numero IS NOT NULL",
+        huella: `COALESCE(x.informe_hash, '')`,
+        orden: "x.informe_at DESC NULLS LAST",
+        columnas: `x.informe_numero, x.estado, x.informe_at, oc.numero AS oc_numero, oc.cliente_id::text AS cliente_id,
+                   COALESCE(${unidadCodigo("EPN")}, ${unidadCodigo("BPCH")})::text AS unidad_id`,
+        construir: async (_db, f) => {
+          const { buffer } = await this.informePdf(f.tenant_id, f.id);
+          return {
+            tenantId: f.tenant_id,
+            entidad: "bpch_pn_correlacion",
+            entidadId: f.id,
+            tipo: "BPCH_PN_INFORME",
+            origen: "SISTEMA",
+            titulo: `Informe de producción nacional ${f.informe_numero}${f.oc_numero ? ` · O/C ${f.oc_numero}` : ""}`,
+            numeroOficial: f.informe_numero,
+            unidadId: f.unidad_id,
+            clienteId: f.cliente_id,
+            fechaEmision: f.informe_at,
+            estadoOrigen: f.estado,
+            huellaOrigen: f.huella,
+            grupo: "Documentos BPCH",
+            archivo: { nombre: nombreArchivoEmitido(f.informe_numero, "Informe producción nacional"), mime: "application/pdf", datos: buffer },
+            comentario: "Informe técnico emitido",
+          };
+        },
+      }),
+    );
+  }
 
   private get baseVerificacion(): string {
     return urlVerificacionBase();
@@ -1282,6 +1321,7 @@ export class ProduccionNacionalService {
       );
       if (n !== 1) throw new ConflictException("La correlación cambió mientras se emitía el informe.");
     });
+    avisarGestor("bpch_pn_correlacion", id);
     return this.correlacion(tenantId, id);
   }
 

@@ -52,6 +52,7 @@ import { anioChile, hoyChile, SQL_ZONA, diaChile, fechaChile, instanteDeHoraChil
 import { escapeHtml, fmtFechaHora } from "../plantilla-render/html.util";
 import { MAX_BYTES_ADJUNTO, cabecerasAdjunto, guardarAdjunto, leerAdjunto, listarAdjuntos, type ArchivoAdjunto } from "../common/adjuntos";
 import { fechaEsi } from "./fecha-ibis";
+import { avisarGestor } from "../common/eventos";
 import {
   NOMBRE_TIPO_PERITAJE,
   RUC_RE,
@@ -1537,6 +1538,7 @@ export class EvidenciaController extends SaecBase {
         { codigo, evidenciaId: id, hash, faltantes: faltantes.length ? faltantes : undefined },
         tx,
       );
+      avisarGestor("saec_certificado", rows[0].id); // el registro reintenta si llega antes del COMMIT
       return rows[0];
     });
   }
@@ -2763,6 +2765,7 @@ export class SaecCertificadoController extends SaecBase {
     );
     if (!rows.length) throw new NotFoundException("Certificado no encontrado o ya anulado");
     await this.auditar(req, "certificado", id, "editar", { anulado: true, motivo });
+    avisarGestor("saec_certificado", id);
     return rows[0];
   }
 }

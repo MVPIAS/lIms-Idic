@@ -34,6 +34,7 @@ import {
 import { faltaOficio, receptorDe, seguimientoDocumento } from "./datos-seguimiento";
 import { MSG_RECIBIR_DESPACHO, puedeRecibirDespacho, recepcionDcoCompleta } from "./recibir-despacho";
 import { SQL_ZONA, diaChile } from "../common/fecha-chile";
+import { avisarGestor } from "../common/eventos";
 
 const OFICIAL = ["oficial", "emitido"];
 const tienePermiso = (req: any, p: string) => (req?.user?.roles ?? []).includes("SUPERADMIN") || (req?.user?.permisos ?? []).includes(p);
@@ -477,6 +478,7 @@ export class SeguimientoService {
       req.user?.sub ?? null,
     );
     await this.historial(o, "documento_registro", { tipo: dto.tipo, numero: dto.numero.trim(), version: r.version }, req.user?.sub ?? null);
+    if (archivo?.datos) avisarGestor("ot_documento_registro", r.id);
     return this.vista(id, req);
   }
 
@@ -492,6 +494,7 @@ export class SeguimientoService {
       motivo.trim(),
     );
     if (!Number(n)) throw new NotFoundException("Documento no encontrado.");
+    avisarGestor("ot_documento_registro", registroId);
     return this.vista(id, req);
   }
 

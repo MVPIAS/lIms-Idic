@@ -187,3 +187,4 @@ align_roles_0212.sql
 align_admin_delegada_0212.sql
 align_cierre_permisos.sql
 align_ad_0212.sql
+align_gestor_sistema_0212.sql

@@ -61,6 +61,7 @@ import {
 import { ZONA_CHILE, SQL_ZONA, hoyChile, diaChile } from "../common/fecha-chile";
 import { esModalidadReemision, motivoNoReemite, numeroModificado } from "../common/leyenda-reemision";
 import { avisosCotizadoLnf, validarAmbienteLnf } from "./hoja-lnf.reglas";
+import { avisarGestor } from "../common/eventos";
 
 // ---------------------------------------------------------------------------
 // Módulo Metrología (Sección SAM: LMT, LMTE, LNF). Cada proceso se calcula con
@@ -1212,6 +1213,9 @@ export class MetrologiaController {
       const equipo = cfgTx.actualizarEquipo === "emitir" ? await actualizarEquipoDueno(tx, id, req.user.sub, "emitir") : null;
       return { numero, codigoVer, hash, patron, equipo, notificar: cfgTx.notificarEmision };
     });
+    // Gestor documental: el certificado emitido (y el que reemplaza) quedan con su PDF.
+    avisarGestor("met_calibracion", id);
+    avisarGestor("met_calibracion", cal.reemplaza_id);
     // Aviso al solicitante (P7.2) fuera de la transacción: si el correo no sale, la emisión queda igual.
     const aviso = resultado.notificar ? await this.avisarEmision(id, req) : null;
     return {

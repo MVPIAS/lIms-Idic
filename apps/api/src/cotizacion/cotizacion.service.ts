@@ -1,3 +1,4 @@
+import { avisarGestor } from "../common/eventos";
 import {
   BadRequestException,
   ConflictException,
@@ -1312,6 +1313,7 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
     });
     // Recorrido 30 (fallo 44): la anulación queda en la Bitácora con su motivo.
     await this.hito(actual.tenantId, id, "anulada", usuarioId, motivo?.trim() || null, { estadoAnterior: actual.estado });
+    avisarGestor("cotizacion", id);
     return r;
   }
 
@@ -1843,7 +1845,7 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
     if (!(CLASES_ADJUNTO_COTIZACION as readonly string[]).includes(clase))
       throw new BadRequestException("Clase de adjunto: «solicitud», «antecedente» o «aceptacion».");
     const maxBytes = (await this.maxMbAdjuntos(cot.tenantId)) * 1024 * 1024;
-    return guardarAdjunto(this.prisma, {
+    const adj = await guardarAdjunto(this.prisma, {
       tenantId: cot.tenantId,
       entidad: "cotizacion",
       entidadId: id,
@@ -1852,6 +1854,9 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
       usuarioId: usuarioId ?? null,
       opciones: { ampliado: true, maxBytes },
     });
+    // La aceptación u OC del cliente queda también en el gestor documental.
+    if (clase === "aceptacion") avisarGestor("registro_adjunto", adj?.id);
+    return adj;
   }
 
   async adjuntos(id: string, tenantId: string) {

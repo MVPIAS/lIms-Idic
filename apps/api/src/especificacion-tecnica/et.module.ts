@@ -77,6 +77,7 @@ import {
   type PuntoEt,
 } from "./reglas-et";
 import { SQL_ZONA } from "../common/fecha-chile";
+import { avisarGestor } from "../common/eventos";
 
 const tenantDe = (req: any): string => req?.user?.tenantId;
 const usuarioDe = (req: any): string | null => req?.user?.sub ?? null;
@@ -670,6 +671,7 @@ export class EspecificacionTecnicaService {
       archivo.buffer.toString("base64"),
       usuarioDe(req),
     );
+    avisarGestor("especificacion_tecnica", id);
     return this.detalle(req, id);
   }
 

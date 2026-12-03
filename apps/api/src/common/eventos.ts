@@ -30,6 +30,17 @@ export interface EventosLims {
   "ot.creada": { otId: string; tenantId: string; usuarioId: string | null };
   /** Se registraron muestras recibidas en una OT (flujo-real › registrar). */
   "muestras.registradas": { otId: string; tenantId: string; usuarioId: string | null; muestraIds: string[] };
+  /**
+   * Un documento se emitió, se reemitió, se anuló o se subió un adjunto con
+   * estructura: el registro documental lo lleva al gestor (documentos/registro-documental.service).
+   * `entidad` es la tabla de origen (certificado, met_calibracion, oficio, cotizacion…).
+   */
+  "documento.registrar": { entidad: string; id: string };
+}
+
+/** Atajo: avisa al gestor documental de que un documento cambió (tras confirmar la transacción). */
+export function avisarGestor(entidad: string, id: string | null | undefined): void {
+  if (id) emitirEvento("documento.registrar", { entidad, id });
 }
 
 const bus = new EventEmitter();

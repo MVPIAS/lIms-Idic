@@ -224,6 +224,7 @@ export class CalidadService {
       `SELECT d.id, d.codigo, d.titulo, d.version_publicada AS version, c.nombre AS carpeta
          FROM doc_documento d JOIN doc_carpeta c ON c.id = d.carpeta_id
         WHERE d.tenant_id = $1::uuid AND d.deleted_at IS NULL
+          AND d.origen = 'MANUAL' -- el POE se sube a mano; los documentos emitidos no son POE
           AND ($2::text IS NULL OR d.codigo ILIKE '%' || $2 || '%' OR d.titulo ILIKE '%' || $2 || '%')
         ORDER BY d.codigo LIMIT 30`,
       tenantDe(req),

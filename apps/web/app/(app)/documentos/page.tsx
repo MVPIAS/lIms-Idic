@@ -1,258 +1,232 @@
 "use client";
 
 // ===========================================================================
-// Documentos · Buscador global de lo EMITIDO por el LIMS (contrato §4.6.1). El
-// árbol de carpetas con versiones es el gestor documental (/documentos/gestor).
-// Búsqueda global de los documentos emitidos (certificados/informes del núcleo + certificados SAEC)
-// por título y filtros (tipo, fecha, cliente). Solo lectura: consume
-// /api/documentos. El JWT se adjunta desde localStorage (mismo patrón que el
-// resto de la app).
+// Documentos · Buscador de lo EMITIDO por el LIMS (contrato §4.6.1, §4.6.2).
+// Todo lo que el LIMS emite (informes, certificados, cotizaciones, oficios,
+// documentos de cobro, BPCH, SAEC, metrología) y los adjuntos estructurados
+// (OC del cliente, certificados de proveedor, especificaciones, documentos de
+// la OT) quedan en el gestor documental con su PDF congelado y sus versiones.
+// Esta pantalla los busca con GET /documentos/buscar y los descarga; el árbol
+// de carpetas, las versiones y los permisos están en /documentos/gestor.
 // ===========================================================================
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
+import { llamar, qs } from "@/lib/laboratorio";
+import { descargarAdjunto } from "@/lib/d11";
 import { fechaHora } from "@/lib/format";
-import DataTable, { type DataColumn } from "@/components/DataTable";
-import { estadoDocumento } from "@/lib/documentos";
-
-const API = process.env.NEXT_PUBLIC_API_URL || "/api";
-const auth = () => ({
-  Authorization: `Bearer ${localStorage.getItem("lims_token")}`,
-  "Content-Type": "application/json",
-});
+import { origenDoc, estadoOrigenAnulado, tiposAgrupados, type TipoDocumental } from "@/lib/documentos";
+import { toast } from "@/components/ui/feedback";
 
 interface Documento {
-  origen: "informe" | "saec";
+  id: string;
+  codigo: string;
+  titulo: string;
+  archivo: string | null;
+  versionPublicada: number | null;
+  origen: "MANUAL" | "SISTEMA" | "ADJUNTO";
   tipo: string | null;
-  codigo: string | null;
+  tipoNombre: string | null;
+  numeroOficial: string | null;
+  fechaEmision: string | null;
+  estadoOrigen: string | null;
+  unidad: string | null;
   otCodigo: string | null;
   cliente: string | null;
-  fecha: string | null;
-  estado: string | null;
-  hashSha256: string | null;
-  codigoVerificacion: string | null;
-  urlVerificacion: string | null;
+  proyectoCodigo: string | null;
+  creadoEn: string;
 }
 
-interface ClienteRef {
-  id: string;
-  razonSocial: string;
-}
-
-const origenPill = (o: string) =>
-  o === "saec" ? <span className="pill teal">SAEC</span> : <span className="pill blue">Informe</span>;
-
-async function getJson(path: string): Promise<any> {
-  const res = await fetch(`${API}${path}`, { headers: auth() });
-  if (res.status === 401) {
-    localStorage.removeItem("lims_token");
-    window.location.href = "/login";
-    throw new Error("Sesión expirada");
-  }
-  if (!res.ok) throw new Error((await res.json().catch(() => ({}))).message ?? `Error ${res.status}`);
-  return res.json();
-}
+const POR_PAGINA = 50;
 
 export default function DocumentosPage() {
+  const [tipos, setTipos] = useState<TipoDocumental[]>([]);
   const [q, setQ] = useState("");
+  const [origen, setOrigen] = useState("SISTEMA");
   const [tipo, setTipo] = useState("");
   const [desde, setDesde] = useState("");
   const [hasta, setHasta] = useState("");
-  const [clienteId, setClienteId] = useState("");
+  const [otCodigo, setOtCodigo] = useState("");
+  const [pagina, setPagina] = useState(1);
 
-  const [clientes, setClientes] = useState<ClienteRef[]>([]);
   const [data, setData] = useState<Documento[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
 
-  // Clientes para el desplegable de filtro (best-effort: si falla, no bloquea): solo los
-  // que tienen documentos en el alcance, sin exigir cliente.ver (Calidad, Abastecimiento).
   useEffect(() => {
-    getJson("/documentos/clientes")
-      .then((r) => setClientes((r.data ?? []).map((c: any) => ({ id: c.id, razonSocial: c.razonSocial }))))
-      .catch(() => setClientes([]));
+    llamar<TipoDocumental[]>("GET", "/documentos/tipos").then((r) => setTipos(Array.isArray(r) ? r : [])).catch(() => setTipos([]));
   }, []);
 
-  const query = useMemo(() => {
-    const p = new URLSearchParams();
-    if (q.trim()) p.set("q", q.trim());
-    if (tipo) p.set("tipo", tipo);
-    if (desde) p.set("desde", desde);
-    if (hasta) p.set("hasta", hasta);
-    if (clienteId) p.set("clienteId", clienteId);
-    p.set("limit", "100");
-    return p.toString();
-  }, [q, tipo, desde, hasta, clienteId]);
+  // El selector de tipo muestra solo los tipos del origen elegido.
+  const tiposVisibles = origen ? tipos.filter((t) => t.origen === origen) : tipos;
+  useEffect(() => {
+    if (tipo && !tiposVisibles.some((t) => t.codigo === tipo)) setTipo("");
+  }, [origen]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  const buscar = useCallback(() => {
+  const buscar = useCallback(async () => {
     setLoading(true);
-    setError("");
-    getJson(`/documentos?${query}`)
-      .then((r) => {
-        setData(r.data ?? []);
-        setTotal(r.meta?.total ?? 0);
-      })
-      .catch((e) => setError(e.message))
-      .finally(() => setLoading(false));
-  }, [query]);
+    try {
+      const r = await llamar<{ data: Documento[]; meta: { total: number } }>(
+        "GET",
+        `/documentos/buscar${qs({
+          q: q.trim() || null,
+          origen: origen || null,
+          tipo: tipo || null,
+          desde: desde || null,
+          hasta: hasta || null,
+          otCodigo: otCodigo.trim() || null,
+          orden: "fecha",
+          page: pagina,
+          limit: POR_PAGINA,
+        })}`,
+      );
+      setData(r.data ?? []);
+      setTotal(r.meta?.total ?? 0);
+      setError("");
+    } catch (e: any) {
+      setError(e.message);
+    } finally {
+      setLoading(false);
+    }
+  }, [q, origen, tipo, desde, hasta, otCodigo, pagina]);
 
-  // Búsqueda reactiva con un pequeño debounce sobre el texto/filtros.
   useEffect(() => {
     const t = setTimeout(buscar, 300);
     return () => clearTimeout(t);
   }, [buscar]);
+  useEffect(() => setPagina(1), [q, origen, tipo, desde, hasta, otCodigo]);
 
+  const hayFiltros = !!(q || tipo || desde || hasta || otCodigo || origen !== "SISTEMA");
   const limpiar = () => {
     setQ("");
+    setOrigen("SISTEMA");
     setTipo("");
     setDesde("");
     setHasta("");
-    setClienteId("");
+    setOtCodigo("");
   };
+  const paginas = Math.max(1, Math.ceil(total / POR_PAGINA));
+  const primero = (pagina - 1) * POR_PAGINA + 1;
 
-  const hayFiltros = q || tipo || desde || hasta || clienteId;
-
-  const columns: DataColumn[] = [
-    {
-      key: "origen",
-      label: "Origen",
-      render: (d: Documento) => origenPill(d.origen),
-      value: (d: Documento) => d.origen ?? "",
-    },
-    {
-      key: "codigo",
-      label: "Código",
-      render: (d: Documento) => <span className="codigo">{d.codigo ?? "—"}</span>,
-      value: (d: Documento) => d.codigo ?? "",
-    },
-    {
-      key: "tipo",
-      label: "Tipo",
-      render: (d: Documento) => (d.tipo ? <span className="tag">{d.tipo}</span> : "—"),
-      value: (d: Documento) => d.tipo ?? "",
-    },
-    {
-      key: "otCodigo",
-      label: "OT",
-      render: (d: Documento) => (d.otCodigo ? <span className="codigo">{d.otCodigo}</span> : "—"),
-      value: (d: Documento) => d.otCodigo ?? "",
-    },
-    {
-      key: "cliente",
-      label: "Cliente",
-      render: (d: Documento) => d.cliente ?? "—",
-      value: (d: Documento) => d.cliente ?? "",
-    },
-    {
-      key: "fecha",
-      label: "Emisión",
-      render: (d: Documento) => fechaHora(d.fecha),
-      value: (d: Documento) => d.fecha ?? "",
-    },
-    {
-      key: "estado",
-      label: "Estado",
-      render: (d: Documento) => {
-        const e = estadoDocumento(d.estado);
-        return <span className={`pill ${e.pill}`}>{e.texto}</span>;
-      },
-      value: (d: Documento) => estadoDocumento(d.estado).texto,
-    },
-    {
-      key: "verificacion",
-      label: "Verificación",
-      sortable: false,
-      filter: false,
-      render: (d: Documento) =>
-        d.urlVerificacion ? (
-          <a className="btn outline sm" href={d.urlVerificacion} target="_blank" rel="noreferrer">
-            Verificar
-          </a>
-        ) : d.codigoVerificacion ? (
-          <span className="tag" title="Código de verificación imprimible">
-            {d.codigoVerificacion}
-          </span>
-        ) : (
-          "—"
-        ),
-      value: (d: Documento) => d.codigoVerificacion ?? "",
-    },
-  ];
+  const descargar = (d: Documento) =>
+    descargarAdjunto(`/documentos/archivos/${d.id}/descargar`, d.archivo ?? `${d.codigo}.pdf`).catch((x) => toast.error(x.message));
 
   return (
     <div>
-      <h1 className="page">Buscador de documentos</h1>
+      <h1 className="page">Buscador de documentos emitidos</h1>
       <p className="subtitle">
-        Búsqueda global de los documentos emitidos por el sistema (certificados e informes de las OT y
-        certificados del SAEC) por título y filtros (§4.6.1 / §4.6.2). Solo lectura. Se muestran los
-        documentos de los laboratorios de su alcance. Solo un documento «Oficial» tiene validez.
-        Los demás documentos (procedimientos, instructivos, contratos…) están en el{" "}
+        Informes, certificados, cotizaciones, oficios, documentos de cobro y demás documentos que emite el LIMS, más los adjuntos de
+        cada módulo (OC del cliente, certificados de proveedores, especificaciones, documentos de la OT). Cada uno queda en PDF con sus
+        versiones. Se muestran los de los laboratorios de su alcance. Los procedimientos, instructivos y otros documentos subidos a mano
+        están en el{" "}
         <Link href={"/documentos/gestor" as any} style={{ color: "var(--accent)" }}>gestor documental</Link>.
       </p>
 
       <div className="card" style={{ marginBottom: 12 }}>
         <div style={{ display: "flex", gap: 12, alignItems: "flex-end", flexWrap: "wrap" }}>
           <div className="field" style={{ margin: 0, flex: "1 1 240px", minWidth: 200 }}>
-            <label>Buscar</label>
-            <input
-              type="text"
-              placeholder="Código de documento, OT, cliente o código de verificación…"
-              value={q}
-              onChange={(e) => setQ(e.target.value)}
-            />
+            <label htmlFor="b-q">Buscar</label>
+            <input id="b-q" type="text" placeholder="Título, código, Nº oficial, OT, cliente o proyecto" value={q} onChange={(e) => setQ(e.target.value)} />
           </div>
           <div className="field" style={{ margin: 0 }}>
-            <label>Tipo</label>
-            <select value={tipo} onChange={(e) => setTipo(e.target.value)}>
-              <option value="">Todos</option>
-              <option value="informe">Informe / Certificado</option>
-              <option value="saec">SAEC (evidencia)</option>
+            <label htmlFor="b-origen">Origen</label>
+            <select id="b-origen" value={origen} onChange={(e) => setOrigen(e.target.value)}>
+              <option value="SISTEMA">Emitidos por el LIMS</option>
+              <option value="ADJUNTO">Adjuntos</option>
+              <option value="">Todos (incluye los subidos a mano)</option>
             </select>
           </div>
           <div className="field" style={{ margin: 0, minWidth: 180 }}>
-            <label>Cliente</label>
-            <select value={clienteId} onChange={(e) => setClienteId(e.target.value)}>
+            <label htmlFor="b-tipo">Tipo</label>
+            <select id="b-tipo" value={tipo} onChange={(e) => setTipo(e.target.value)}>
               <option value="">Todos</option>
-              {clientes.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.razonSocial}
-                </option>
+              {tiposAgrupados(tiposVisibles).map(([g, lista]) => (
+                <optgroup key={g} label={g}>
+                  {lista.map((t) => <option key={t.codigo} value={t.codigo}>{t.nombre}</option>)}
+                </optgroup>
               ))}
             </select>
           </div>
           <div className="field" style={{ margin: 0 }}>
-            <label>Desde</label>
-            <input type="date" value={desde} onChange={(e) => setDesde(e.target.value)} />
+            <label htmlFor="b-desde">Desde</label>
+            <input id="b-desde" type="date" value={desde} onChange={(e) => setDesde(e.target.value)} />
           </div>
           <div className="field" style={{ margin: 0 }}>
-            <label>Hasta</label>
-            <input type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} />
+            <label htmlFor="b-hasta">Hasta</label>
+            <input id="b-hasta" type="date" value={hasta} onChange={(e) => setHasta(e.target.value)} />
+          </div>
+          <div className="field" style={{ margin: 0, width: 150 }}>
+            <label htmlFor="b-ot">OT</label>
+            <input id="b-ot" value={otCodigo} onChange={(e) => setOtCodigo(e.target.value)} placeholder="Código exacto" />
           </div>
           {hayFiltros && (
-            <button className="btn outline sm" onClick={limpiar}>
+            <button type="button" className="btn outline sm" onClick={limpiar}>
               Limpiar
             </button>
           )}
         </div>
       </div>
 
-      {error && <div className="alert warn">{error}</div>}
+      {error && <div className="alert warn" role="alert">{error}</div>}
 
-      <DataTable
-        columns={columns}
-        rows={data}
-        loading={loading}
-        rowKey={(d: Documento) => `${d.origen}-${d.codigo ?? ""}-${d.otCodigo ?? ""}-${d.fecha ?? ""}`}
-        searchKeys={["codigo", "otCodigo", "cliente"]}
-        vacio={hayFiltros ? "No hay documentos que coincidan con los filtros." : "No hay documentos emitidos."}
-      />
+      <div className="card card--table" style={{ marginBottom: 12, overflowX: "auto" }}>
+        <table className="data">
+          <thead>
+            <tr>
+              <th>Tipo</th><th>Código</th><th>Título</th><th>Nº oficial</th><th>Emisión</th><th>Unidad</th><th>OT</th><th>Cliente</th><th />
+            </tr>
+          </thead>
+          <tbody>
+            {data.map((d) => {
+              const o = origenDoc(d.origen);
+              return (
+                <tr key={d.id}>
+                  <td style={{ fontSize: 12 }}>
+                    {d.tipoNombre ?? d.tipo ?? "—"}
+                    {origen === "" && <div><span className={`pill ${o.pill}`} style={{ fontSize: 10 }}>{o.texto}</span></div>}
+                  </td>
+                  <td className="codigo">{d.codigo}</td>
+                  <td>
+                    {d.titulo}
+                    {estadoOrigenAnulado(d.estadoOrigen) && <span className="pill amber" style={{ marginLeft: 6 }} title="Estado en el módulo que lo emitió">{d.estadoOrigen}</span>}
+                  </td>
+                  <td style={{ fontSize: 12 }}>{d.numeroOficial ?? "—"}</td>
+                  <td style={{ fontSize: 12, whiteSpace: "nowrap" }}>{fechaHora(d.fechaEmision ?? d.creadoEn)}</td>
+                  <td style={{ fontSize: 12 }}>{d.unidad ?? "—"}</td>
+                  <td>{d.otCodigo ? <span className="codigo">{d.otCodigo}</span> : "—"}</td>
+                  <td style={{ fontSize: 12 }}>{d.cliente ?? "—"}</td>
+                  <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                    {d.versionPublicada ? (
+                      <button type="button" className="btn primary sm" onClick={() => descargar(d)}>Descargar</button>
+                    ) : (
+                      <span className="pill amber" title="Aún no tiene una versión publicada">Sin publicar</span>
+                    )}{" "}
+                    <Link className="btn ghost sm" href={`/documentos/gestor?doc=${d.id}` as any}>Ver en el gestor</Link>
+                  </td>
+                </tr>
+              );
+            })}
+            {!data.length && (
+              <tr>
+                <td colSpan={9} style={{ textAlign: "center", color: "var(--muted)", padding: 18 }}>
+                  {loading ? "Cargando…" : hayFiltros ? "No hay documentos que coincidan con los filtros." : "No hay documentos emitidos."}
+                </td>
+              </tr>
+            )}
+          </tbody>
+        </table>
+      </div>
 
       {total > 0 && (
-        <p className="subtitle" style={{ marginTop: 8 }}>
-          {data.length} de {total} documento{total === 1 ? "" : "s"}
-          {total > data.length ? " (refine los filtros para ver más)" : ""}.
-        </p>
+        <div style={{ display: "flex", gap: 8, alignItems: "center", justifyContent: "flex-end", fontSize: 12.5 }}>
+          <span className="subtitle" style={{ margin: 0 }}>
+            {primero}–{primero + data.length - 1} de {total} documento{total === 1 ? "" : "s"}
+          </span>
+          <button type="button" className="btn sm" disabled={pagina <= 1} onClick={() => setPagina(pagina - 1)}>Anterior</button>
+          <span>Página {pagina} de {paginas}</span>
+          <button type="button" className="btn sm" disabled={pagina >= paginas} onClick={() => setPagina(pagina + 1)}>Siguiente</button>
+        </div>
       )}
     </div>
   );

@@ -55,6 +55,8 @@ export interface CarpetaFila {
   padreId: string | null;
   nombre: string;
   unidadId: string | null;
+  /** Carpeta creada por el LIMS para los documentos del sistema (no editable). */
+  sistema?: boolean;
 }
 export interface CarpetaNodo extends CarpetaFila {
   ruta: string;

@@ -222,7 +222,11 @@ export class InteraccionesController {
              LEFT JOIN usuario u ON u.id = d.creado_por
             WHERE d.tenant_id = $1::uuid AND d.deleted_at IS NULL AND NOT d.restringido
               AND (d.cliente_id = $2::uuid OR d.ot_id = ANY($3::uuid[]))
-              AND ($4::uuid[] IS NULL OR k.unidad_id IS NULL OR k.unidad_id = ANY($4::uuid[]))`,
+              AND d.version_publicada IS NOT NULL
+              -- Documentos del sistema y adjuntos: los gobierna su unidad emisora;
+              -- los subidos a mano, la unidad de su carpeta.
+              AND ($4::uuid[] IS NULL OR CASE WHEN d.unidad_id IS NOT NULL THEN d.unidad_id = ANY($4::uuid[])
+                                              ELSE (k.unidad_id IS NULL OR k.unidad_id = ANY($4::uuid[])) END)`,
           tenantId,
           id,
           otsVisibles,

@@ -118,3 +118,35 @@ export const nombresResponsables = (responsables: unknown): string =>
   Array.isArray(responsables)
     ? responsables.map((r: any) => r?.nombre + (r?.via === "subrogante" ? " (subrogante)" : "")).filter(Boolean).join(" · ")
     : "";
+
+// ───────────────────── Gestor documental: tipos y origen ─────────────────────
+
+/** Tipo documental del catálogo (GET /documentos/tipos). */
+export interface TipoDocumental {
+  codigo: string;
+  nombre: string;
+  origen: "MANUAL" | "SISTEMA" | "ADJUNTO";
+  grupo: string | null;
+}
+
+/** Origen de un documento del gestor → texto y color. */
+export const ORIGEN_DOC: Record<string, { texto: string; pill: string }> = {
+  MANUAL: { texto: "Manual", pill: "gray" },
+  SISTEMA: { texto: "Emitido por el LIMS", pill: "blue" },
+  ADJUNTO: { texto: "Adjunto", pill: "teal" },
+};
+export const origenDoc = (o: string | null | undefined) => ORIGEN_DOC[o ?? "MANUAL"] ?? { texto: o ?? "—", pill: "gray" };
+
+/** El estado en el módulo de origen indica que el documento ya no vale (anulado, reemplazado o eliminado). */
+export const estadoOrigenAnulado = (e: string | null | undefined) => !!e && /anulad|reemplazad|eliminad/i.test(e);
+
+/** Tipos agrupados por su grupo, para un <select> con <optgroup>. */
+export function tiposAgrupados(tipos: TipoDocumental[]): [string, TipoDocumental[]][] {
+  const m = new Map<string, TipoDocumental[]>();
+  for (const t of tipos) {
+    const g = t.grupo?.trim() || "Otros";
+    if (!m.has(g)) m.set(g, []);
+    m.get(g)!.push(t);
+  }
+  return [...m.entries()];
+}

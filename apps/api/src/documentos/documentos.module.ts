@@ -22,6 +22,21 @@ import {
 import { FileInterceptor } from "@nestjs/platform-express";
 import { AuthGuard } from "@nestjs/passport";
 import { GestorDocumentalService } from "./gestor.service";
+import { RegistroDocumentalService, registrarFuenteDocumental } from "./registro-documental.service";
+import {
+  fuenteCalibracion,
+  fuenteCertificado,
+  fuenteDocumentoCobro,
+  fuenteDocumentoOt,
+  fuenteEspecificacion,
+  fuenteInformeTecnicoMet,
+  fuenteOcCliente,
+  fuenteSaec,
+  fuenteServicioExterno,
+} from "./fuentes-documentales";
+import { PlantillaRenderModule } from "../plantilla-render/plantilla-render.module";
+import { PlantillaRenderService } from "../plantilla-render/plantilla-render.service";
+import { OnModuleInit } from "@nestjs/common";
 import { MAX_DOCUMENTO_BYTES } from "./gestor";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
 import { PrismaClient } from "@prisma/client";
@@ -281,7 +296,10 @@ const SUBIDA = FileInterceptor("archivo", { limits: { fileSize: MAX_DOCUMENTO_BY
 @UseGuards(AuthGuard("jwt"), PermisoGuard)
 @Controller("documentos")
 export class GestorDocumentalController {
-  constructor(private readonly g: GestorDocumentalService) {}
+  constructor(
+    private readonly g: GestorDocumentalService,
+    private readonly reg: RegistroDocumentalService,
+  ) {}
 
   @Get("carpetas")
   @RequierePermiso("documento.ver")
@@ -307,6 +325,36 @@ export class GestorDocumentalController {
     return this.g.borrarCarpeta(req, id);
   }
 
+  /** Tipos documentales (los manuales se eligen al subir; los demás sirven de filtro). */
+  @Get("tipos")
+  @RequierePermiso("documento.ver")
+  tipos() {
+    return this.g.tipos();
+  }
+
+  /** Buscador del gestor con filtros y paginación (todos los documentos: manuales, del sistema y adjuntos). */
+  @Get("buscar")
+  @RequierePermiso("documento.ver")
+  buscar(@Req() req: any, @Query() q: any) {
+    return this.g.buscar(req, {
+      carpetaId: q.carpetaId, otId: q.otId, otCodigo: q.otCodigo, muestraId: q.muestraId, clienteId: q.clienteId,
+      proyectoId: q.proyectoId, unidadId: q.unidadId, tipo: q.tipo, origen: q.origen, desde: q.desde, hasta: q.hasta,
+      texto: q.q, subcarpetas: q.subcarpetas, orden: q.orden, page: q.page, limit: q.limit,
+    });
+  }
+
+  /**
+   * Lleva ahora al gestor lo emitido que aún no está (lo mismo que hace solo cada
+   * pocos minutos). Para Administración, tras una instalación o una migración.
+   */
+  @Post("sincronizar")
+  @RequierePermiso("documento.gestionar")
+  async sincronizar(@Req() req: any) {
+    if (!(req?.user?.roles ?? []).some((r: string) => ["SUPERADMIN", "ADMIN"].includes(r)))
+      throw new BadRequestException("La sincronización del gestor la ejecuta un administrador.");
+    return { resumen: await this.reg.sincronizarTodo(500) };
+  }
+
   @Get("usuarios")
   @RequierePermiso("documento.gestionar")
   usuarios(@Query("q") q: string | undefined, @Req() req: any) {
@@ -315,16 +363,11 @@ export class GestorDocumentalController {
 
   @Get("archivos")
   @RequierePermiso("documento.ver")
-  listar(
-    @Req() req: any,
-    @Query("carpetaId") carpetaId?: string,
-    @Query("otId") otId?: string,
-    @Query("muestraId") muestraId?: string,
-    @Query("clienteId") clienteId?: string,
-    @Query("q") texto?: string,
-    @Query("subcarpetas") subcarpetas?: string,
-  ) {
-    return this.g.listar(req, { carpetaId, otId, muestraId, clienteId, texto, subcarpetas });
+  listar(@Req() req: any, @Query() q: any) {
+    return this.g.listar(req, {
+      carpetaId: q.carpetaId, otId: q.otId, muestraId: q.muestraId, clienteId: q.clienteId, proyectoId: q.proyectoId,
+      tipo: q.tipo, origen: q.origen, texto: q.q, subcarpetas: q.subcarpetas, orden: q.orden,
+    });
   }
 
   @Post("archivos")
@@ -390,7 +433,18 @@ export class GestorDocumentalController {
 }
 
 @Module({
+  imports: [PlantillaRenderModule],
   controllers: [GestorDocumentalController, DocumentosController],
-  providers: [GestorDocumentalService],
+  providers: [GestorDocumentalService, RegistroDocumentalService],
+  exports: [RegistroDocumentalService],
 })
-export class DocumentosModule {}
+export class DocumentosModule implements OnModuleInit {
+  constructor(private readonly render: PlantillaRenderService) {}
+
+  /** Fuentes que se resuelven aquí; oficio, cotización y BPCH se registran desde su módulo. */
+  onModuleInit() {
+    registrarFuenteDocumental(fuenteCertificado(async (id, tenantId) => (await this.render.pdf(id, tenantId, { sistema: true })).buffer));
+    for (const f of [fuenteCalibracion, fuenteInformeTecnicoMet, fuenteServicioExterno, fuenteSaec, fuenteDocumentoCobro, fuenteOcCliente, fuenteEspecificacion, fuenteDocumentoOt])
+      registrarFuenteDocumental(f);
+  }
+}

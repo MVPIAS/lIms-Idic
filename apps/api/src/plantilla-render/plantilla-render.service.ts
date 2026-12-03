@@ -80,6 +80,7 @@ import { leerCondicion2 } from "../laboratorio/requisito-compuesto";
 import { urlVerificacionBase } from "../common/url-verificacion";
 import { aplanarVariables } from "./plantilla-versiones";
 import { bloqueResultadosTerreno } from "../terreno/reglas-terreno";
+import { avisarGestor } from "../common/eventos";
 
 /** Versión de una plantilla del repositorio (cuerpo + formato) que rellena el motor. */
 export interface VersionPlantilla {
@@ -1893,6 +1894,8 @@ export class PlantillaRenderService {
     }, PLAZO_TX_EMISION));
 
     const sello = await this.selloDe(emitido.cert.id);
+    // Gestor documental: el documento oficial reemplazado queda anulado también allí.
+    if (anterior && opts.reemision && esOficial(anterior.estado)) avisarGestor("certificado", anterior.id);
 
     return {
       certificado: emitido.cert,

@@ -22,6 +22,11 @@ import { generarPdf } from "../plantilla-render/pdf.renderer";
 import { fechaChile, fechaHoraChile } from "../common/fecha-chile";
 import { nuevoCodigoVerificacion } from "../common/codigo-verificacion";
 import { hoyCl } from "../ot/plazos";
+import { registrarFuenteDocumental } from "../documentos/registro-documental.service";
+import { fuenteSql, yaEnGestor } from "../documentos/fuente-sql";
+import { nombreArchivoEmitido } from "../documentos/registro";
+import { reqSistema } from "../common/req-sistema";
+import { avisarGestor } from "../common/eventos";
 import { clavesAvisoFirmaOficio, editable, errorTransicionOficio, erroresDespachoOficio, erroresOficio, etapasOficio, htmlOficio, type EstadoOficio, type PasoBarra } from "./reglas-oficio";
 
 const tienePermiso = (req: any, p: string) => (req?.user?.roles ?? []).includes("SUPERADMIN") || (req?.user?.permisos ?? []).includes(p);
@@ -46,7 +51,44 @@ export class OficioService {
     private readonly matriz: FirmasMatrizService,
     private readonly numeracion: NumeracionService,
     private readonly avisos: AvisosService,
-  ) {}
+  ) {
+    // Gestor documental: el oficio firmado queda con su PDF congelado (revisión 02-12-2026).
+    registrarFuenteDocumental(
+      fuenteSql({
+        entidad: "oficio",
+        tipo: "OFICIO",
+        tabla: "oficio",
+        join: "LEFT JOIN orden_trabajo o ON o.id = x.ot_id",
+        donde: `(x.estado IN ('firmado', 'despachado') OR (x.estado = 'anulado' AND ${yaEnGestor("oficio")}))`,
+        huella: `x.estado || ':' || COALESCE(x.despacho_numero, '') || ':' || COALESCE(x.hash_sha256, '')`,
+        orden: "x.updated_at DESC NULLS LAST",
+        columnas: `x.numero, x.estado, x.materia, x.fecha, x.unidad_id::text AS unidad_id, x.ot_id::text AS ot_id,
+                   o.cliente_id::text AS cliente_id, o.proyecto_id::text AS proyecto_id`,
+        construir: async (_db, f) => {
+          const { buffer } = await this.pdf(f.id, reqSistema(f.tenant_id));
+          return {
+            tenantId: f.tenant_id,
+            entidad: "oficio",
+            entidadId: f.id,
+            tipo: "OFICIO",
+            origen: "SISTEMA",
+            titulo: `Oficio ${f.numero ?? ""}${f.materia ? ` · ${String(f.materia).slice(0, 120)}` : ""}`.trim(),
+            numeroOficial: f.numero,
+            unidadId: f.unidad_id,
+            otId: f.ot_id,
+            clienteId: f.cliente_id,
+            proyectoId: f.proyecto_id,
+            fechaEmision: f.fecha,
+            estadoOrigen: f.estado,
+            huellaOrigen: f.huella,
+            grupo: "Oficios",
+            archivo: { nombre: nombreArchivoEmitido(f.numero, "Oficio"), mime: "application/pdf", datos: buffer },
+            comentario: f.estado === "despachado" ? "Oficio despachado" : f.estado === "anulado" ? "Estado en el origen: anulado" : "Oficio firmado",
+          };
+        },
+      }),
+    );
+  }
 
   /* --------------------------------------------------------------- lectura --- */
 
@@ -456,6 +498,7 @@ export class OficioService {
         )
         .catch(() => undefined);
     else await this.avisarPasoActual(id, req);
+    avisarGestor("oficio", id);
     return this.detalle(id, req);
   }
 
@@ -514,6 +557,7 @@ export class OficioService {
     );
     await this.historial(id, `despachado por Oficina de partes (Nº ${dto.numero.trim()})`, req);
     if (o.cotizacion_id) await this.marcarCotizacionEnviada(o, dto.numero.trim(), req);
+    avisarGestor("oficio", id);
     return this.detalle(id, req);
   }
 
@@ -559,6 +603,7 @@ export class OficioService {
     await this.historial(id, `anulado: ${motivo.trim()}`, req);
     // Oficio anulado: sus avisos «V°B° / firma pendiente» salen de Mi bandeja (F091).
     await this.avisos.resolverPorClave(o.tenant_id, clavesAvisoFirmaOficio(pendientes)).catch(() => undefined);
+    avisarGestor("oficio", id);
     return this.detalle(id, req);
   }
 

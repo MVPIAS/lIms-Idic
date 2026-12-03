@@ -449,6 +449,7 @@ export class FirmaDocumentoService {
         data: { estado: "anulado" },
       }),
     ]);
+    emitirEvento("documento.registrar", { entidad: "certificado", id: cert.id });
     return this.circuito(id, req);
   }
 

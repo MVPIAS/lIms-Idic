@@ -33,6 +33,7 @@ import {
 } from "./reglas-factura";
 import { SQL_ZONA, hoyChile, hoyFechaChile } from "../common/fecha-chile";
 import { ExportacionFacturaController, ExportacionFacturaService } from "./exportacion-factura.controller";
+import { avisarGestor } from "../common/eventos";
 
 /* ===================== FACTURAS ===================== */
 @Injectable()
@@ -344,7 +345,7 @@ export class FacturaService extends BaseCrudService {
     const tipo = dto.tipoDocumento ?? ((f as any).tipoDocumento as TipoDocumento) ?? "factura";
     if (await this.numeroOcupado(dto.numero, id, tenantId, tipo))
       throw new ConflictException(`Ya existe otra ${nombreDocumento(tipo)} con el número ${dto.numero}`);
-    return this.prisma.factura.update({
+    const emitida = await this.prisma.factura.update({
       where: { id },
       data: {
         numero: dto.numero,
@@ -356,6 +357,8 @@ export class FacturaService extends BaseCrudService {
       },
       include: { lineas: true, pagos: true, notasCredito: true },
     });
+    avisarGestor("factura", id); // gestor documental: documento de cobro emitido
+    return emitida;
   }
 
   /** Corrige las líneas de un borrador (solo «pendiente»): recalcula neto, IVA y total. */
@@ -513,7 +516,9 @@ export class FacturaController extends BaseCrudController {
       if (s.pagado > 0)
         throw new ConflictException("La factura tiene pagos registrados: no se anula. Emita una nota de crédito.");
     }
-    return this.svc.actualizar(id, dto, tenantId);
+    const r = await this.svc.actualizar(id, dto, tenantId);
+    if (dto.estado === "anulada" || tocaDocumento) avisarGestor("factura", id);
+    return r;
   }
 
   @Post()

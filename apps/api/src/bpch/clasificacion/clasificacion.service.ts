@@ -10,6 +10,10 @@ import { OtDesdeProcesoService } from "../ot-desde-proceso.service";
 import { cuerpoDocumentoClasificacion } from "./documento-clasificacion";
 import { guardarAdjunto, leerAdjunto, listarAdjuntos, type ArchivoAdjunto } from "../../common/adjuntos";
 import { urlVerificacionBase } from "../../common/url-verificacion";
+import { avisarGestor } from "../../common/eventos";
+import { registrarFuenteDocumental } from "../../documentos/registro-documental.service";
+import { fuenteSql, unidadCodigo, yaEnGestor } from "../../documentos/fuente-sql";
+import { nombreArchivoEmitido } from "../../documentos/registro";
 
 /** Adjuntos de la clasificación: la curva tiempo/presión del MCU (IT23, «registro permanente»). */
 /** Adjuntos de la clasificación: curva del MCU (IT23) y registro de la prueba IT21 (B-092, EP-08 8.2). */
@@ -136,7 +140,46 @@ export class ClasificacionService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly comun: OtDesdeProcesoService,
-  ) {}
+  ) {
+    // Gestor documental: la clasificación aprobada queda con su PDF (revisión 02-12-2026).
+    registrarFuenteDocumental(
+      fuenteSql({
+        entidad: "bpch_clasificacion",
+        tipo: "BPCH_CLASIFICACION",
+        tabla: "bpch_clasificacion",
+        join: "LEFT JOIN orden_trabajo o ON o.id = x.ot_id",
+        donde: `x.documento_html IS NOT NULL AND (x.estado IN ('aprobada', 'reemplazada') OR (x.estado = 'anulada' AND ${yaEnGestor("bpch_clasificacion")}))`,
+        huella: `x.estado || ':' || COALESCE(x.documento_hash, '')`,
+        orden: "x.aprobado_at DESC NULLS LAST",
+        columnas: `x.codigo, x.documento_numero, x.version, x.estado, x.sustancia, x.aprobado_at,
+                   COALESCE(o.unidad_principal, ${unidadCodigo("BPCH")})::text AS unidad_id, x.ot_id::text AS ot_id,
+                   x.cliente_id::text AS cliente_id, o.proyecto_id::text AS proyecto_id`,
+        construir: async (_db, f) => {
+          const { buffer } = await this.pdf(f.tenant_id, f.id);
+          const numero = f.documento_numero ?? f.codigo;
+          return {
+            tenantId: f.tenant_id,
+            entidad: "bpch_clasificacion",
+            entidadId: f.id,
+            tipo: "BPCH_CLASIFICACION",
+            origen: "SISTEMA",
+            titulo: `Clasificación ${numero}${f.sustancia ? ` · ${String(f.sustancia).slice(0, 100)}` : ""}`,
+            numeroOficial: numero,
+            unidadId: f.unidad_id,
+            otId: f.ot_id,
+            clienteId: f.cliente_id,
+            proyectoId: f.proyecto_id,
+            fechaEmision: f.aprobado_at,
+            estadoOrigen: f.estado,
+            huellaOrigen: f.huella,
+            grupo: "Documentos BPCH",
+            archivo: { nombre: nombreArchivoEmitido(numero, "Clasificación"), mime: "application/pdf", datos: buffer },
+            comentario: f.estado === "aprobada" ? "Clasificación aprobada" : `Estado en el origen: ${f.estado}`,
+          };
+        },
+      }),
+    );
+  }
 
   private get baseVerificacion(): string {
     return urlVerificacionBase();
@@ -466,6 +509,7 @@ export class ClasificacionService {
           r.reemplaza_id,
         );
     });
+    avisarGestor("bpch_clasificacion", id);
     return this.detalle(tenantId, id);
   }
 
@@ -483,6 +527,7 @@ export class ClasificacionService {
       motivo,
       usuarioId,
     );
+    avisarGestor("bpch_clasificacion", id);
     return this.detalle(tenantId, id);
   }
 

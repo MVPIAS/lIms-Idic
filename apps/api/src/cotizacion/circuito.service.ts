@@ -35,6 +35,11 @@ import { leerReferenciasCosteo } from "./referencias-costeo";
 import { hoyCl } from "../ot/plazos";
 import { esPrecotizacion } from "./precotizacion";
 import { leerMuestras } from "./cotizacion-s1";
+import { registrarFuenteDocumental } from "../documentos/registro-documental.service";
+import { fuenteSql, unidadCodigo, yaEnGestor } from "../documentos/fuente-sql";
+import { nombreArchivoEmitido } from "../documentos/registro";
+import { reqSistema } from "../common/req-sistema";
+import { avisarGestor } from "../common/eventos";
 
 /** Tipos de unidad a los que Comercial pide fechas y costo (laboratorios y sus equivalentes). */
 const TIPOS_CONSULTABLES = ["LABORATORIO", "SUCURSAL", "DELEGACION", "SECCION"];
@@ -143,7 +148,47 @@ export class CircuitoCotizacionService {
     private readonly matriz: FirmasMatrizService,
     private readonly mensajeria: MensajeriaService,
     private readonly cotizaciones: CotizacionService,
-  ) {}
+  ) {
+    // Gestor documental: la cotización emitida (firmada por el Jefe DCO, o histórica)
+    // queda con el PDF que recibe el cliente; una reapertura firmada es versión nueva.
+    registrarFuenteDocumental(
+      fuenteSql({
+        entidad: "cotizacion",
+        tipo: "COTIZACION",
+        tabla: "cotizacion",
+        donde: `((x.firma_estado = 'firmada' OR (COALESCE(x.circuito, 'r1') <> 'r1' AND x.estado NOT IN ('borrador', 'anulada')))
+                 OR (x.estado = 'anulada' AND ${yaEnGestor("cotizacion")}))`,
+        huella: `COALESCE(x.firma_estado, '') || ':' || COALESCE(x.firmada_at::text, '') || ':' ||
+                 CASE WHEN x.estado = 'anulada' THEN 'anulada' ELSE 'vigente' END || ':' || COALESCE(x.total::text, '')`,
+        orden: "COALESCE(x.firmada_at, x.created_at) DESC",
+        columnas: `x.codigo, x.estado, COALESCE(x.firmada_at, x.fecha_emision::timestamptz, x.created_at) AS fecha,
+                   x.cliente_id::text AS cliente_id, x.ot_id::text AS ot_id, x.proyecto_id::text AS proyecto_id,
+                   ${unidadCodigo("DCO")}::text AS unidad_id`,
+        construir: async (_db, f) => {
+          const { pdf } = await this.pdf(reqSistema(f.tenant_id), f.id);
+          return {
+            tenantId: f.tenant_id,
+            entidad: "cotizacion",
+            entidadId: f.id,
+            tipo: "COTIZACION",
+            origen: "SISTEMA",
+            titulo: `Cotización ${f.codigo}`,
+            numeroOficial: f.codigo,
+            unidadId: f.unidad_id,
+            otId: f.ot_id,
+            clienteId: f.cliente_id,
+            proyectoId: f.proyecto_id,
+            fechaEmision: f.fecha,
+            estadoOrigen: f.estado,
+            huellaOrigen: f.huella,
+            grupo: "Cotizaciones",
+            archivo: { nombre: nombreArchivoEmitido(f.codigo, "Cotización"), mime: "application/pdf", datos: pdf },
+            comentario: f.estado === "anulada" ? "Estado en el origen: anulada" : "Cotización emitida",
+          };
+        },
+      }),
+    );
+  }
 
   private tenant(req: any): string {
     const t = req?.user?.tenantId;
@@ -775,6 +820,7 @@ export class CircuitoCotizacionService {
       )) as unknown[];
       if (!f2.length) throw new ConflictException("La cotización ya no está en firma: recárguela.");
       await this.evento(tenantId, id, "firmada", this.yo(req), null, { reapertura: true });
+      avisarGestor("cotizacion", id);
       return { ok: true, mensaje: `Nueva versión de la cotización ${c.codigo} firmada. Ya puede enviarla al cliente.` };
     }
     // Al emitir, la validez corre desde hoy (IT DCO-PG01-P01-IT02).
@@ -791,6 +837,7 @@ export class CircuitoCotizacionService {
       validez.dias,
     );
     await this.evento(tenantId, id, "firmada", this.yo(req), null, { validaHasta: soloFecha(validez.validaHasta).toISOString().slice(0, 10) });
+    avisarGestor("cotizacion", id);
     return { ok: true, mensaje: `Cotización ${c.codigo} firmada y emitida. Válida hasta el ${soloFecha(validez.validaHasta).toISOString().slice(0, 10).split("-").reverse().join("-")}.` };
   }
 

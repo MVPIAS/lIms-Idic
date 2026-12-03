@@ -34,6 +34,7 @@ import {
   type OrigenFea,
 } from "./fea.reglas";
 import { filasParametroFea, nombreTipoFea } from "./fea.datos";
+import { avisarGestor } from "../common/eventos";
 
 const PERMISO_GESTIONAR = "documento.fea.gestionar";
 
@@ -390,6 +391,8 @@ export class FeaService {
         : `EXCEPCIÓN aceptada por una jefatura: el PDF no corresponde al emitido (${an.noCorresponde}). Motivo: ${motivo}. Firmante: ${f.nombre ?? "sin nombre en la firma"}. SHA-256 ${hash}.`;
       await this.evento(tenantId, doc, an.corresponde ? "SUBIDO" : "EXCEPCION", a.yo, detalle, ins[0].id, tx);
     });
+    // Gestor documental: la copia firmada pasa a ser la versión vigente del documento.
+    avisarGestor(origen === "informe" ? "certificado" : origen === "metrologia" ? "met_calibracion" : "saec_certificado", id);
     return this.estado(origen, id, req);
   }
 

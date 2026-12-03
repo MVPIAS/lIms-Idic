@@ -23,6 +23,7 @@ import {
   MAX_PDF_EXTERNO, motivoExterno, motivoInforme, revisarPdf, type AccionExterno, type AccionInforme, type ExternoDoc, type InformeDoc,
 } from "./metrologia-documentos.reglas";
 import { ZONA_CHILE, hoyChile } from "../common/fecha-chile";
+import { avisarGestor } from "../common/eventos";
 
 // ---------------------------------------------------------------------------
 // Documentos del instrumento que NO se calibra en el laboratorio (EP-04 P2.3 y
@@ -214,6 +215,7 @@ export class MetrologiaDocumentosService {
       await tx.$executeRawUnsafe(
         `UPDATE met_informe_tecnico SET estado = 'emitido', numero = $2, emitido_at = $3, emitido_por = $4::uuid, documento_html = $5, documento_hash = $6, updated_at = now()
           WHERE id = $1::uuid AND estado = 'en_firma'`, inf.id, numero, emitidoAt, req.user.sub, html, hash);
+      avisarGestor("met_informe_tecnico", inf.id);
       return { data: { id: inf.id, estado: "emitido", numero, hash } };
     });
   }
@@ -400,10 +402,10 @@ ${fila("Recepción", fechaHora(it.recibidoAt))}${fila("Fecha de emisión", inf.e
   }
   validarExterno(otId: string, itemId: string, body: unknown, req: any) {
     const d = ValidarSchema.parse(body ?? {});
-    return this.pasoExterno(otId, itemId, "VALIDAR", req, d, (tx, e) =>
+    return this.pasoExterno(otId, itemId, "VALIDAR", req, d, (tx, e) => (avisarGestor("met_servicio_externo", e.id),
       tx.$executeRawUnsafe(
         `UPDATE met_servicio_externo SET estado = 'validado', aptitud = $2, aptitud_comentario = $3, validado_por = $4::uuid, validado_at = now(), updated_at = now() WHERE id = $1::uuid`,
-        e.id, d.aptitud, d.comentario ?? null, req.user.sub));
+        e.id, d.aptitud, d.comentario ?? null, req.user.sub)));
   }
   async pdfExterno(otId: string, itemId: string, req: any, res: Response) {
     await this.ot.cargarOt(otId, req);
