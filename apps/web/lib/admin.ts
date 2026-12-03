@@ -79,6 +79,8 @@ export interface Rol {
   alcance: AlcanceRol;
   descripcion?: string | null;
   esSistema?: boolean;
+  /** false = fuera del esquema vigente: no se ofrece para asignar (align_roles_0212.sql). */
+  activo?: boolean;
   nPermisos?: number;
   nUsuarios?: number;
 }
@@ -244,7 +246,10 @@ const del = <T,>(p: string) => request<T>("DELETE", p);
 
 export type UnidadInput = Partial<Omit<Unidad, "id">>;
 export type UsuarioInput = Partial<Pick<Usuario, "username" | "nombre" | "email" | "cargo" | "activo">>;
-export type RolInput = Partial<Pick<Rol, "codigo" | "nombre" | "nivel" | "alcance" | "descripcion">>;
+export type RolInput = Partial<Pick<Rol, "codigo" | "nombre" | "nivel" | "alcance" | "descripcion" | "activo">>;
+
+/** Roles que se pueden asignar hoy (los desactivados solo se ven en Administración › Roles). */
+export const rolesAsignables = <T extends { activo?: boolean }>(roles: T[]): T[] => roles.filter((r) => r.activo !== false);
 export type ReglaInput = Partial<Pick<ReglaFirma, "tipoDocumento" | "unidadId" | "orden" | "accion" | "rolId" | "nivelUnidad" | "obligatorio" | "activo" | "rolAlternativoId" | "nivelUnidadAlternativo">>;
 
 export const adminApi = {

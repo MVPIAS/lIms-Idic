@@ -149,6 +149,19 @@ function tenantDe(req: any): string | undefined {
 }
 
 /**
+ * Un rol desactivado (fuera del esquema de roles vigente, align_roles_0212.sql)
+ * no se puede asignar: ni en el alta, ni al editar, ni como asignación nueva.
+ * Sus asignaciones antiguas quedan en el historial.
+ */
+export function verificarRolAsignable(rol: { codigo: string; nombre?: string | null; activo?: boolean | null }) {
+  if (rol.activo === false) {
+    throw new BadRequestException(
+      `El rol ${rol.nombre ?? rol.codigo} está desactivado: no se puede asignar. Actívelo en Administración › Roles si de verdad se necesita.`,
+    );
+  }
+}
+
+/**
  * La contraseña inicial que elige el administrador cumple las mismas reglas que
  * el cambio de contraseña (auth/clave.ts). Lanza 400 con el detalle en español.
  */
@@ -471,7 +484,8 @@ export class UsuariosController {
     const jefaturas = await this.prisma.$queryRawUnsafe<{ unidadId: string; unidadTipo: string | null }[]>(
       `SELECT j.unidad_id AS "unidadId", un.tipo AS "unidadTipo" FROM unidad_jefe j JOIN unidad un ON un.id = j.unidad_id
         WHERE j.usuario_id = $1::uuid AND un.activa`, dto.reemplazadoId);
-    const roles = await this.prisma.rol.findMany({ where: { tenantId: usuario.tenantId }, select: { id: true, codigo: true, nombre: true } });
+    const roles = await this.prisma.rol.findMany({ where: { tenantId: usuario.tenantId }, select: { id: true, codigo: true, nombre: true, activo: true } });
+    const rolesInactivos = new Set(roles.filter((r) => r.activo === false).map((r) => r.id));
     const filas = filasReemplazo({
       asignaciones: reemplazado.usuarioRoles.map((a: any) => ({
         rolId: a.rolId, rolCodigo: a.rol.codigo, unidadId: a.unidadId ?? null, vigenteDesde: a.vigenteDesde, vigenteHasta: a.vigenteHasta,
@@ -480,7 +494,7 @@ export class UsuariosController {
       rolesPorCodigo: new Map(roles.map((r) => [r.codigo, r.id])),
       yaTiene: usuario.usuarioRoles.map((a: any) => ({ rolId: a.rolId, unidadId: a.unidadId ?? null })),
       ahora,
-    });
+    }).filter((f) => !rolesInactivos.has(f.rolId));
     if (!filas.length)
       throw new BadRequestException(`${reemplazado.nombreCompleto} no tiene roles vigentes que ${usuario.nombreCompleto} no tenga ya: no hay nada que traspasar.`);
     await this.prisma.$transaction(async (tx) => {
@@ -531,6 +545,7 @@ export class UsuariosController {
   private async validarAsignacion(rolId: string, unidadId: string | null, tenantId: string, estricto = true) {
     const rol = await this.prisma.rol.findFirst({ where: { id: rolId, tenantId } });
     if (!rol) throw new BadRequestException("rolId no existe");
+    verificarRolAsignable(rol);
     const alcance = alcanceDe({ rolCodigo: rol.codigo, aliasDe: rol.aliasDe, alcance: rol.alcance, unidadId });
     if (!estricto) {
       if (unidadId && !(await this.prisma.unidad.findFirst({ where: { id: unidadId, tenantId } }))) {

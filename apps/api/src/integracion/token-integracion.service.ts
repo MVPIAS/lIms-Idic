@@ -140,7 +140,7 @@ export class TokenIntegracionService {
     const tenantId = tenantDe(req);
     const [roles, unidades] = await Promise.all([
       this.prisma.$queryRawUnsafe<any[]>(
-        `SELECT id, codigo, nombre, alcance, alias_de FROM rol WHERE tenant_id = $1::uuid ORDER BY orden, nombre`,
+        `SELECT id, codigo, nombre, alcance, alias_de FROM rol WHERE tenant_id = $1::uuid AND activo ORDER BY orden, nombre`,
         tenantId,
       ),
       this.prisma.$queryRawUnsafe<any[]>(
@@ -175,6 +175,7 @@ export class TokenIntegracionService {
 
     const rol = await this.prisma.rol.findFirst({ where: { id: dto.rolId, tenantId } });
     if (!rol) throw new BadRequestException("El rol elegido no existe.");
+    if (rol.activo === false) throw new BadRequestException(`El rol ${rol.nombre} está desactivado: no se puede asignar.`);
     if (ROLES_PROHIBIDOS_TOKEN.includes(codigoCanonico(rol.aliasDe ?? rol.codigo))) {
       throw new BadRequestException(`El rol ${rol.nombre} no se puede asignar a un token de integración: elija un rol con permisos acotados.`);
     }

@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useState } from "react";
 import DataTable, { type DataColumn } from "@/components/DataTable";
 import {
-  ALCANCE, NIVELES_ROL, NIVEL_ROL, adminApi, descendientes, fechaCorta, metaTipo, textoAlcance, vigente,
+  ALCANCE, NIVELES_ROL, NIVEL_ROL, adminApi, descendientes, fechaCorta, metaTipo, rolesAsignables, textoAlcance, vigente,
   type Asignacion, type Rol, type Unidad, type Usuario,
 } from "@/lib/admin";
 import {
@@ -403,7 +403,7 @@ function TabRoles({ usuario, roles, rolPorId, unidades, onCambio }: {
               <select value={rolId} onChange={(e) => setRolId(e.target.value)} aria-label="Rol a asignar">
                 <option value="">— elegir rol —</option>
                 {NIVELES_ROL.map((n) => {
-                  const rs = roles.filter((r) => r.nivel === n.value);
+                  const rs = rolesAsignables(roles).filter((r) => r.nivel === n.value);
                   return rs.length ? (
                     <optgroup key={n.value} label={n.grupo}>
                       {rs.map((r) => <option key={r.id} value={r.id}>{r.nombre} — {ALCANCE[r.alcance]?.label ?? r.alcance}</option>)}

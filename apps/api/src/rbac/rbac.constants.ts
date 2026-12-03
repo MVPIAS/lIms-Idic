@@ -89,12 +89,14 @@ export const ROLES_SIEMPRE_GLOBALES = ["SUPERADMIN", "ADMIN", "DIRECTOR", "SUBDI
  *   · BPCH_CERT · registros nacionales de BPCH Certificación (Codificación
  *                 Única, Producción Nacional): toda la rama BPCH menos la D11.
  */
-export const AMBITOS: Record<string, { raiz: string; excluye?: string[]; globalSolo?: string[] }> = {
+export const AMBITOS: Record<string, { raiz: string; incluye?: string[]; excluye?: string[]; globalSolo?: string[] }> = {
   D11: { raiz: "D11", globalSolo: ["SUPERADMIN", "DIRECTOR", "SUBDIRECTOR", "LECTOR"] },
   BPCH: { raiz: "BPCH" },
   BPCH_CERT: { raiz: "BPCH", excluye: ["D11"] },
   DCO: { raiz: "DCO" },
-  SAM: { raiz: "SAM" },
+  // Metrología: el laboratorio SAM (con LMT, LMTE y LCAD) y el LNF, que desde el
+  // organigrama del 02-12-2026 cuelga de Ensayos Mecánicos y no de SAM.
+  SAM: { raiz: "SAM", incluye: ["LNF"] },
 };
 
 export function definicionAmbito(codigo: string) {

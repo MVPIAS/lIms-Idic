@@ -35,9 +35,14 @@ const RolCreate = z.object({
   alcance: z.enum(ALCANCES).optional(),
   orden: z.number().int().optional(),
 });
-const RolUpdate = RolCreate.partial();
+// activo = false saca el rol del esquema vigente (organigrama IDIC 02-12-2026):
+// deja de ofrecerse y de poder asignarse, y sus asignaciones abiertas se cierran.
+const RolUpdate = RolCreate.partial().extend({ activo: z.boolean().optional() });
 
 const PermisosBody = z.object({ codigos: z.array(z.string().min(1).max(80)) });
+
+/** Roles sin los que no se puede administrar ni dirigir el sistema. */
+export const ROLES_NO_DESACTIVABLES = ["SUPERADMIN", "ADMIN", "DIRECTOR"];
 
 function tenantDe(req: any): string | undefined {
   return req?.user?.tenantId;
@@ -106,13 +111,37 @@ export class RolesController {
       const dup = await this.prisma.rol.findFirst({ where: { tenantId: actual.tenantId, codigo: dto.codigo } });
       if (dup) throw new ConflictException(`Ya existe el rol ${dto.codigo}`);
     }
-    if (actual.codigo === "SUPERADMIN" && (dto.alcance || dto.nivel)) {
+    if (actual.codigo === "SUPERADMIN" && (dto.alcance || dto.nivel || dto.activo === false)) {
       throw new ForbiddenException("SUPERADMIN no es editable");
     }
-    const r = await this.prisma.rol.update({
-      where: { id },
-      data: dto,
-      include: { _count: { select: { rolPermisos: true, usuarioRoles: true } } },
+    if (dto.activo === false && ROLES_NO_DESACTIVABLES.includes(actual.codigo)) {
+      throw new ForbiddenException(`El rol ${actual.codigo} no se puede desactivar`);
+    }
+    const desactiva = dto.activo === false && actual.activo !== false;
+    const r = await this.prisma.$transaction(async (tx) => {
+      if (desactiva) {
+        // Las asignaciones abiertas se cierran (quedan en el historial) y esas
+        // personas vuelven a calcular sus permisos en el próximo ingreso.
+        const abiertas = await tx.usuarioRol.findMany({
+          where: { rolId: id, OR: [{ vigenteHasta: null }, { vigenteHasta: { gt: new Date() } }] },
+          select: { usuarioId: true },
+        });
+        if (abiertas.length) {
+          await tx.usuarioRol.updateMany({
+            where: { rolId: id, OR: [{ vigenteHasta: null }, { vigenteHasta: { gt: new Date() } }] },
+            data: { vigenteHasta: new Date() },
+          });
+          await tx.usuario.updateMany({
+            where: { id: { in: [...new Set(abiertas.map((a) => a.usuarioId))] } },
+            data: { tokenVersion: { increment: 1 } },
+          });
+        }
+      }
+      return tx.rol.update({
+        where: { id },
+        data: dto,
+        include: { _count: { select: { rolPermisos: true, usuarioRoles: true } } },
+      });
     });
     return aDto(r);
   }

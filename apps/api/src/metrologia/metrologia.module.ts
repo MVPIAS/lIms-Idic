@@ -15,7 +15,8 @@ import { RequierePermiso } from "../auth/permisos.decorator";
 import { Public } from "../auth/public.decorator";
 import { AmbitoUnidad } from "../rbac/ambito-unidad.guard";
 import { AlcanceService } from "../rbac/alcance.service";
-import { ancestroDeTipo, descendientes } from "../rbac/alcance";
+import { ancestroDeTipo, descendientes, resolverAmbito } from "../rbac/alcance";
+import { definicionAmbito } from "../rbac/rbac.constants";
 import { RbacModule } from "../rbac/rbac.module";
 import { registrarFuenteBandeja, type ItemBandeja } from "../rbac/bandeja.service";
 import { FirmasMatrizService } from "../rbac/firmas-matriz.controller";
@@ -346,8 +347,7 @@ export class MetrologiaController {
     if (!t || !yo || !tiene(req, "metrologia.ver")) return [];
     const filtro = await this.alcance.filtroUnidades(req, "metrologia.ver");
     const arbol = await this.alcance.arbol(t);
-    const sam = arbol.porCodigo.get("SAM");
-    const enSam = sam ? descendientes(arbol, sam.id, true) : [];
+    const enSam = [...(resolverAmbito(arbol, definicionAmbito("SAM"))?.unidades ?? [])];
     const unidades = filtro === null ? null : filtro.filter((u) => enSam.includes(u));
     if (unidades && !unidades.length) return [];
     const cals = await prisma.$queryRawUnsafe<any[]>(
@@ -634,7 +634,7 @@ export class MetrologiaController {
     const t = tenantId(req);
     const arbol = await this.alcance.arbol(t);
     const sam = arbol.porCodigo.get("SAM");
-    const ids = sam ? descendientes(arbol, sam.id, true) : [];
+    const ids = [...(resolverAmbito(arbol, definicionAmbito("SAM"))?.unidades ?? [])];
     const dsa = sam ? ancestroDeTipo(arbol, sam.id, "DEPARTAMENTO") : null;
     const sem = arbol.porCodigo.get("SEM");
     const unidades = [...ids, ...(dsa ? [dsa.id] : []), ...(sem ? [sem.id] : [])];

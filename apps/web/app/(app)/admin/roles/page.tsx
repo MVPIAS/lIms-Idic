@@ -108,7 +108,7 @@ function Roles() {
                     <button key={r.id} onClick={() => elegir(r.id)} aria-current={r.id === selId}
                       className={`w-full text-left rounded-md px-2 py-[6px] flex items-start gap-2 ${r.id === selId ? "bg-[#e6f4f6] ring-1 ring-[var(--accent)]" : "hover:bg-slate-50"}`}>
                       <div className="flex-1 min-w-0">
-                        <div className="font-semibold text-[12.5px] truncate">{r.nombre}</div>
+                        <div className={`font-semibold text-[12.5px] truncate ${r.activo === false ? "line-through text-[var(--muted)]" : ""}`}>{r.nombre}</div>
                         <div className="text-[10.5px] text-[var(--muted)] truncate"><span className="codigo text-[10px]">{r.codigo}</span> · {ALCANCE[r.alcance]?.label ?? r.alcance}</div>
                       </div>
                       <div className="text-right text-[10.5px] text-[var(--muted)] shrink-0 leading-tight">
@@ -159,7 +159,24 @@ function FichaRol({ rol, onGuardado }: { rol: Rol; onGuardado: () => Promise<voi
   const [f, setF] = useState(inicial);
   const [editando, setEditando] = useState(false);
   const [guardando, setGuardando] = useState(false);
+  const confirmar = useConfirm();
   const nivel = NIVEL_ROL[rol.nivel];
+
+  // Desactivar saca el rol de las listas de asignación y cierra sus asignaciones
+  // abiertas (quedan en el historial). No se borra nada.
+  async function cambiarActivo() {
+    const activar = rol.activo === false;
+    if (!activar && !(await confirmar({
+      titulo: `¿Desactivar el rol ${rol.nombre}?`, peligro: true, confirmar: "Desactivar",
+      mensaje: `Dejará de ofrecerse al asignar roles y se cerrarán sus ${rol.nUsuarios ?? 0} asignación(es) abiertas. Las firmas y registros antiguos se conservan.`,
+    }))) return;
+    setGuardando(true);
+    try {
+      await adminApi.actualizarRol(rol.id, { activo: activar });
+      toast.ok(activar ? "Rol activado." : "Rol desactivado.");
+      await onGuardado();
+    } catch (e) { toast.error(e); } finally { setGuardando(false); }
+  }
 
   async function guardar() {
     if (!f.nombre.trim()) { toast.error("El nombre es obligatorio."); return; }
@@ -182,6 +199,7 @@ function FichaRol({ rol, onGuardado }: { rol: Rol; onGuardado: () => Promise<voi
               <span className="codigo">{rol.codigo}</span>
               <span className={`pill ${nivel?.color ?? "gray"}`}>{nivel?.label ?? rol.nivel}</span>
               {rol.esSistema && <span className="pill gray">🔒 Rol de sistema</span>}
+              {rol.activo === false && <span className="pill amber">Desactivado: no se puede asignar</span>}
             </div>
             <div className="text-[12.5px] text-[var(--muted)] mt-1">{rol.descripcion || <i>Sin descripción</i>}</div>
             <div className="mt-2 text-[12.5px]">
@@ -192,6 +210,11 @@ function FichaRol({ rol, onGuardado }: { rol: Rol; onGuardado: () => Promise<voi
           <div className="flex gap-3 items-center text-[12px] text-[var(--muted)]">
             {rol.nUsuarios != null && <span>👤 {rol.nUsuarios} persona(s)</span>}
             <button className="btn outline sm" onClick={() => { setF(inicial); setEditando(true); }}>✎ Editar datos</button>
+            {!["SUPERADMIN", "ADMIN", "DIRECTOR"].includes(rol.codigo) && (
+              <button className="btn outline sm" disabled={guardando} onClick={cambiarActivo}>
+                {rol.activo === false ? "Activar" : "Desactivar"}
+              </button>
+            )}
           </div>
         </div>
       ) : (

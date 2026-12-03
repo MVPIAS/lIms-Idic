@@ -337,6 +337,8 @@ export function alcanceDePermisos(
  */
 export interface DefinicionAmbito {
   raiz: string;
+  /** Otras ramas que también forman parte del ámbito (con su descendencia). */
+  incluye?: readonly string[];
   excluye?: readonly string[];
   globalSolo?: readonly string[];
 }
@@ -356,6 +358,10 @@ export function resolverAmbito(arbol: Arbol, def: DefinicionAmbito, extra: reado
   const raiz = arbol.porCodigo.get(def.raiz);
   if (!raiz) return null;
   const unidades = new Set(descendientes(arbol, raiz.id, true));
+  for (const inc of def.incluye ?? []) {
+    const n = arbol.porCodigo.get(inc);
+    if (n) descendientes(arbol, n.id, true).forEach((i) => unidades.add(i));
+  }
   for (const ex of def.excluye ?? []) {
     const n = arbol.porCodigo.get(ex);
     if (n) descendientes(arbol, n.id, true).forEach((i) => unidades.delete(i));

@@ -998,7 +998,7 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
         tipo: "multiple",
         nombre: "Departamentos donde rige",
         opciones: [
-          { valor: "DSA", etiqueta: "Armamento y Munición (DSA)" },
+          { valor: "DSA", etiqueta: "Sistemas de Armas (DSA)" },
           { valor: "DQO", etiqueta: "Químico (DQO)" },
           { valor: "BPCH", etiqueta: "Banco de Pruebas (BPCH)" },
         ],

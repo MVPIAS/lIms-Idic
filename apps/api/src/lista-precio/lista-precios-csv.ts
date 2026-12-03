@@ -179,8 +179,8 @@ export const CENTROS: Record<string, DestinoCentro> = {
   LCNF: { centroCosto: "LNF-001", unidad: "LNF", familias: ["400450150"], confianza: "exacta", nota: "Laboratorio Custodio de Patrones Nacionales de Fuerza (LNF)" },
   LVM: { centroCosto: "SVM-001", unidad: "SVM", familias: ["4007"], confianza: "alias_por_confirmar", nota: "LVM (Vehículos Motorizados) se asocia a SVM · Laboratorio de Vehículos Militares" },
   LMI: { centroCosto: "LMB-001", unidad: "LMB", familias: ["7010"], confianza: "alias_por_confirmar", nota: "LMI se asocia a LMB · Laboratorio de Microbiología" },
-  CDOSECALI: { centroCosto: null, unidad: "SAL", familias: ["7007", "7008", "7009", "7010", "7012"], confianza: "sin_centro", nota: "No hay centro de costo CDOSECALI: se asocia a la unidad SAL · Sección Alimentos" },
-  CDOSECAYM: { centroCosto: null, unidad: "DSA", familias: ["4008"], confianza: "sin_centro", nota: "No hay centro de costo CDOSECAYM: se asocia a la unidad DSA · Departamento Armamento y Munición" },
+  CDOSECALI: { centroCosto: null, unidad: "DQO", familias: ["7007", "7008", "7009", "7010", "7012"], confianza: "sin_centro", nota: "No hay centro de costo CDOSECALI (ex Sección Alimentos, inactiva desde el 02-12-2026): se asocia a la unidad DQO · Departamento Químico" },
+  CDOSECAYM: { centroCosto: null, unidad: "DSA", familias: ["4008"], confianza: "sin_centro", nota: "No hay centro de costo CDOSECAYM: se asocia a la unidad DSA · Departamento Sistemas de Armas" },
   DCO: { centroCosto: null, unidad: "DCO", familias: [], confianza: "sin_centro", nota: "No hay centro de costo DCO: se asocia a la unidad DCO · Departamento Comercial" },
   SMU: { centroCosto: null, unidad: "MUE", familias: [], confianza: "sin_centro", nota: "No hay centro de costo SMU: se asocia a la unidad MUE · Sección Muestreo" },
 };

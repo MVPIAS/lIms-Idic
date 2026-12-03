@@ -300,8 +300,8 @@ function FormPaso({ inicial, roles, onGuardar, onCancelar }: {
         <select value={f.rolId} onChange={(e) => setF({ ...f, rolId: e.target.value })}>
           <option value="">— elegir —</option>
           {NIVELES_ROL.map((n) => {
-            const rs = roles.filter((r) => r.nivel === n.value);
-            return rs.length ? <optgroup key={n.value} label={n.grupo}>{rs.map((r) => <option key={r.id} value={r.id}>{r.nombre}</option>)}</optgroup> : null;
+            const rs = roles.filter((r) => r.nivel === n.value && (r.activo !== false || r.id === f.rolId));
+            return rs.length ? <optgroup key={n.value} label={n.grupo}>{rs.map((r) => <option key={r.id} value={r.id}>{r.nombre}{r.activo === false ? " (rol desactivado)" : ""}</option>)}</optgroup> : null;
           })}
         </select>
       </Campo>
@@ -318,7 +318,7 @@ function FormPaso({ inicial, roles, onGuardar, onCancelar }: {
         <select value={f.rolAlternativoId} onChange={(e) => setF({ ...f, rolAlternativoId: e.target.value })}>
           <option value="">Ninguno</option>
           {NIVELES_ROL.map((n) => {
-            const rs = roles.filter((r) => r.nivel === n.value && r.id !== f.rolId);
+            const rs = roles.filter((r) => r.nivel === n.value && r.id !== f.rolId && (r.activo !== false || r.id === f.rolAlternativoId));
             return rs.length ? <optgroup key={n.value} label={n.grupo}>{rs.map((r) => <option key={r.id} value={r.id}>{r.nombre}</option>)}</optgroup> : null;
           })}
         </select>

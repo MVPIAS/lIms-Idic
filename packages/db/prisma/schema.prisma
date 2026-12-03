@@ -152,6 +152,8 @@ model Rol {
   alcance       String?  @db.VarChar(20)
   orden         Int?     @default(0)
   aliasDe       String?  @map("alias_de") @db.VarChar(40)
+  // align_roles_0212.sql · false = fuera del esquema vigente: no se ofrece ni se asigna
+  activo        Boolean  @default(true)
   usuarioRoles  UsuarioRol[]
   rolPermisos   RolPermiso[]
   flujosFirma   FlujoFirma[]

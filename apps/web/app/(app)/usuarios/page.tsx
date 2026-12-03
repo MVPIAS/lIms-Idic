@@ -145,7 +145,7 @@ function UsuariosContenido() {
             <div className="field"><label>Rol <span className="req">*</span></label>
               <select required value={f.rolId} onChange={(e) => setF({ ...f, rolId: e.target.value })}>
                 <option value="">— seleccione un rol —</option>
-                {roles.map((r) => <option key={r.id} value={r.id}>{r.codigo} · {r.nombre}</option>)}
+                {roles.filter((r) => r.activo !== false).map((r) => <option key={r.id} value={r.id}>{r.codigo} · {r.nombre}</option>)}
               </select>
               {errores.rolId && <small style={errStyle}>{errores.rolId}</small>}
             </div>

@@ -165,7 +165,7 @@ describe("Enlace con el catálogo", () => {
   it("centros: exactos, alias por confirmar y los que no existen en el LIMS", () => {
     expect(destinoCentro("LCNF")).toMatchObject({ centroCosto: "LNF-001", unidad: "LNF", confianza: "exacta" });
     expect(destinoCentro("LVM").confianza).toBe("alias_por_confirmar");
-    expect(destinoCentro("CDOSECALI")).toMatchObject({ centroCosto: null, unidad: "SAL", confianza: "sin_centro" });
+    expect(destinoCentro("CDOSECALI")).toMatchObject({ centroCosto: null, unidad: "DQO", confianza: "sin_centro" });
     expect(destinoCentro("XYZ").nota).toMatch(/desconocido/);
   });
 });

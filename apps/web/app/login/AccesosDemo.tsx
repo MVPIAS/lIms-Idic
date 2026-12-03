@@ -32,7 +32,7 @@ const PESTANAS: Pestana[] = [
   { clave: "general", titulo: "Dirección y sistema", grupos: [null, "DIR", "DGC"] },
   { clave: "comercial", titulo: "Comercial", grupos: ["DCO", "DFZ", "SAB"] },
   { clave: "quimico", titulo: "Químico", grupos: ["DQO"] },
-  { clave: "dsa", titulo: "Armamento y Munición", grupos: ["DSA"] },
+  { clave: "dsa", titulo: "Sistemas de Armas", grupos: ["DSA"] },
   { clave: "bpch", titulo: "BPCH", grupos: ["BPCH"] },
 ];
 
