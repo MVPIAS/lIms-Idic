@@ -31,7 +31,9 @@ describe("roles 02-12 · un rol desactivado no se asigna", () => {
       unidad: { findFirst: jest.fn().mockResolvedValue({ id: LAB_ID, codigo: "LQC", activa: true }) },
       usuarioRol: { findFirst: jest.fn().mockResolvedValue(null), create: jest.fn().mockResolvedValue({}) },
     };
-    return { c: new UsuariosController(prisma), prisma };
+    // Administrador total: la delegación por departamento no interviene en esta prueba.
+    const deleg: any = { usuarios: jest.fn().mockResolvedValue({ modo: "total", actorId: "admin" }) };
+    return { c: new UsuariosController(prisma, deleg, {} as any, { invalidar: jest.fn() } as any), prisma };
   }
   const req = { user: { tenantId: "t1", sub: USUARIO_ID } };
 
@@ -43,9 +45,13 @@ describe("roles 02-12 · un rol desactivado no se asigna", () => {
 
   it("con un rol activo la asignación sigue su curso", async () => {
     const { c, prisma } = controlador(ROL_ACTIVO);
-    prisma.usuarioRol.create.mockResolvedValue({
+    const creada = {
       id: "a1", rol: { id: ROL_ACTIVO.id, codigo: "ANALISTA", nombre: "Analista", nivel: "OPERATIVO" }, unidad: { id: LAB_ID }, vigenteDesde: new Date(), vigenteHasta: null,
-    });
+    };
+    prisma.usuarioRol.create.mockResolvedValue(creada);
+    prisma.usuarioRol.findUniqueOrThrow = jest.fn().mockResolvedValue(creada);
+    prisma.$executeRawUnsafe = jest.fn().mockResolvedValue(1);
+    (c as any).deleg.auditar = jest.fn().mockResolvedValue(undefined);
     const r = await c.asignar(USUARIO_ID, { rolId: ROL_ACTIVO.id, unidadId: LAB_ID }, req);
     expect(r.rol.codigo).toBe("ANALISTA");
     expect(prisma.usuarioRol.create).toHaveBeenCalledTimes(1);
