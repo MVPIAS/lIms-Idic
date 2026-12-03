@@ -70,6 +70,12 @@ export interface Usuario {
   /** Contraseña temporal pendiente de cambio (alta o restablecimiento). */
   debeCambiarPassword?: boolean;
   ultimoLoginAt?: string | null;
+  /** LOCAL (creada en el LIMS) o AD (creada por su primer ingreso con la cuenta del dominio). */
+  origen?: "LOCAL" | "AD";
+  /** Atributo «department» del directorio (solo orienta; no da permisos). */
+  departamento?: string | null;
+  /** Sin roles vigentes: falta asignarle su perfil. */
+  sinPerfil?: boolean;
 }
 export interface Rol {
   id: string;

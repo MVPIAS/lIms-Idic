@@ -26,6 +26,9 @@ export interface Sesion {
   user: any;
   /** Contraseña temporal: hay que cambiarla antes de entrar al sistema. */
   debeCambiarPassword?: boolean;
+  /** Sin roles vigentes (p. ej. primera vez con la cuenta del dominio): falta asignarle perfil. */
+  sinPerfil?: boolean;
+  mensajeSinPerfil?: string;
 }
 
 /**
@@ -37,7 +40,7 @@ export const CLAVE_PERFIL_PREGUNTADO = "lims_perfil_preguntado";
 function guardarSesion(r: Sesion) {
   if (typeof window === "undefined") return;
   localStorage.setItem("lims_token", r.accessToken);
-  localStorage.setItem("lims_user", JSON.stringify(r.user ?? {}));
+  localStorage.setItem("lims_user", JSON.stringify({ ...(r.user ?? {}), sinPerfil: r.sinPerfil === true }));
 }
 
 async function request<T = any>(path: string, init: RequestInit = {}): Promise<T> {

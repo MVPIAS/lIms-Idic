@@ -146,13 +146,22 @@ export default function PerfilPage() {
         </div>
       )}
 
-      <div className="card">
-        <h2 style={{ margin: "0 0 4px", fontSize: 16 }}>Cambiar mi contraseña</h2>
-        <p className="subtitle" style={{ marginTop: 0 }}>
-          {me?.passwordCambiadaAt ? `Último cambio: ${fechaHora(me.passwordCambiadaAt)}. ` : ""}
-        </p>
-        <CambioClave username={me?.username} onCambiada={cargar} />
-      </div>
+      {me?.origen === "AD" ? (
+        <div className="card">
+          <h2 style={{ margin: "0 0 4px", fontSize: 16 }}>Contraseña</h2>
+          <p className="subtitle" style={{ marginTop: 0 }}>
+            Entra con su cuenta del dominio. La contraseña se cambia como en cualquier otro sistema del IDIC; el LIMS no la guarda.
+          </p>
+        </div>
+      ) : (
+        <div className="card">
+          <h2 style={{ margin: "0 0 4px", fontSize: 16 }}>Cambiar mi contraseña</h2>
+          <p className="subtitle" style={{ marginTop: 0 }}>
+            {me?.passwordCambiadaAt ? `Último cambio: ${fechaHora(me.passwordCambiadaAt)}. ` : ""}
+          </p>
+          <CambioClave username={me?.username} onCambiada={cargar} />
+        </div>
+      )}
 
       <div className="card">
         <div style={{ display: "flex", alignItems: "center", gap: 12, marginBottom: 12 }}>

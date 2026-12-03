@@ -14,6 +14,9 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   // Contraseña temporal pendiente de cambio: el servidor rechaza todo lo demás
   // (403 CAMBIO_CLAVE_REQUERIDO), así que solo se muestra el cambio.
   const [cambioPendiente, setCambioPendiente] = useState(false);
+  // Sesión sin roles vigentes (típicamente, primer ingreso con la cuenta del
+  // dominio): el sistema no tiene nada que mostrarle hasta que le asignen perfil.
+  const [sinPerfil, setSinPerfil] = useState(false);
   // Teléfono y tableta (contrato §4.7.3): bajo 900 px el menú lateral es un panel
   // desplegable que abre el botón ☰ de la barra superior y se cierra al navegar.
   // En escritorio el estado no se usa (el CSS lo ignora).
@@ -32,6 +35,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       router.replace("/login");
     } else {
       setCambioPendiente(sesionConCambioPendiente());
+      setSinPerfil(api.getUser()?.sinPerfil === true);
       setOk(true);
     }
   }, [router]);
@@ -40,6 +44,26 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
     return (
       <div className="min-h-screen flex items-center justify-center text-slate-400 text-sm">
         Cargando…
+      </div>
+    );
+  }
+
+  if (sinPerfil && !cambioPendiente) {
+    const usuario = api.getUser();
+    return (
+      <div className="login-bg">
+        <div className="login-card">
+          <h2 style={{ fontSize: 20, fontWeight: 700, color: "var(--primary)", margin: "0 0 4px" }}>Cuenta sin perfil</h2>
+          <p className="subtitle" style={{ marginBottom: 14 }}>
+            Hola{usuario?.nombreCompleto ? `, ${usuario.nombreCompleto}` : ""}. Su cuenta aún no tiene un perfil asignado; el
+            administrador del LIMS debe asignárselo.
+          </p>
+          <div className="alert info" style={{ fontSize: 12 }}>
+            Su ficha ya quedó registrada en Administración › Usuarios. Cuando el administrador le asigne su rol y su unidad,
+            salga y vuelva a entrar.
+          </div>
+          <button type="button" className="btn primary sm" style={{ marginTop: 12 }} onClick={() => api.logout()}>Salir</button>
+        </div>
       </div>
     );
   }

@@ -1,5 +1,5 @@
 "use client";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { api, ApiError } from "@/lib/api";
 import AccesosDemo from "./AccesosDemo";
@@ -23,6 +23,14 @@ export default function LoginPage() {
   const [paso, setPaso] = useState<Paso>("credenciales");
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Con el Active Directory encendido se entra con la cuenta del dominio.
+  const [directorio, setDirectorio] = useState(false);
+  useEffect(() => {
+    fetch(`${process.env.NEXT_PUBLIC_API_URL ?? "/api"}/auth/modo-ingreso`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => setDirectorio(d?.directorio === true))
+      .catch(() => { /* sin dato: texto de cuentas locales */ });
+  }, []);
 
   async function entrar(usuario: string, clave: string, totp?: string) {
     setLoading(true);
@@ -108,13 +116,15 @@ export default function LoginPage() {
             </p>
 
             <div className="alert info" style={{ fontSize: 11.5 }}>
-              🔐 <b>Autenticación</b> · cuentas locales del LIMS, administradas por el IDIC
+              🔐 <b>Autenticación</b> · {directorio
+                ? "entre con su usuario y contraseña del dominio del IDIC"
+                : "cuentas locales del LIMS, administradas por el IDIC"}
             </div>
 
             {paso === "credenciales" ? (
               <>
                 <div className="field" style={{ marginBottom: 12 }}>
-                  <label htmlFor="login-usuario">Usuario</label>
+                  <label htmlFor="login-usuario">{directorio ? "Usuario del dominio" : "Usuario"}</label>
                   <input id="login-usuario" type="text" value={username} autoFocus autoComplete="username" onChange={(e) => setUsername(e.target.value)} />
                 </div>
                 <div className="field" style={{ marginBottom: 12 }}>

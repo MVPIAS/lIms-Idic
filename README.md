@@ -141,7 +141,7 @@ Ver `docs/adr/` para registro formal de decisiones. Las clave:
 | 002 | Prisma para ORM | TypeSafety, migraciones, performance, comunidad activa |
 | 003 | NestJS sobre Express vainilla | Estructura modular, DI, decoradores, mantenibilidad |
 | 004 | Next.js App Router (no Pages) | RSC, Streaming, futuro de React |
-| 005 | LDAP con passport-ldapauth | Estándar maduro para AD del Ejército |
+| 005 | Active Directory por LDAPS con ldapjs (auth/directorio.ts) | Validación directa con conmutación entre controladores y grupo de acceso |
 | 006 | Motor BPM propio + bpmn-js | Diferenciador comercial (ver `01_analisis/motor_bpm_y_disenador.html`) |
 | 007 | Audit log particionado por mes | Performance + retención larga (NCh-ISO 17025) |
 | 008 | MinIO en lugar de filesystem | S3-compatible, on-premise IDIC, sin lock-in |

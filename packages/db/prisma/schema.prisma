@@ -124,6 +124,11 @@ model Usuario {
   grado            String?   @db.VarChar(80)
   cargo            String?   @db.VarChar(200)
   userLims         String?   @map("user_lims") @db.VarChar(50)
+  // align_ad_0212.sql · ingreso con el Active Directory: LOCAL (creada en el LIMS,
+  // contraseña propia) o AD (creada en su primer ingreso por el directorio, sin
+  // contraseña en el LIMS). departamento = atributo «department» del directorio.
+  origen           String    @default("LOCAL") @db.VarChar(10)
+  departamento     String?   @db.VarChar(200)
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz
   deletedAt        DateTime? @map("deleted_at") @db.Timestamptz
@@ -174,6 +179,9 @@ model UsuarioRol {
   unidadId      String?  @map("unidad_id") @db.Uuid
   vigenteDesde  DateTime @default(now()) @map("vigente_desde") @db.Timestamptz
   vigenteHasta  DateTime? @map("vigente_hasta") @db.Timestamptz
+  // align_ad_0212.sql · 'AD' = la puso el ingreso por directorio (grupo de
+  // administradores) y se quita sola al salir del grupo; NULL = asignación manual.
+  origen        String?  @db.VarChar(10)
 
   usuario       Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
   rol           Rol      @relation(fields: [rolId], references: [id], onDelete: Cascade)
