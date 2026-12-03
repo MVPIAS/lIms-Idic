@@ -117,18 +117,26 @@ services:
       JWT_REFRESH_EXPIRES_IN: ${JWT_REFRESH_EXPIRES_IN:-7d}
       AUTH_MAX_INTENTOS: ${AUTH_MAX_INTENTOS:-5}
       AUTH_LOCK_MINUTES: ${AUTH_LOCK_MINUTES:-15}
-      # Directorio Activo del Ejército (LDAP). Apagado por defecto: con
+      # Active Directory del IDIC (LDAPS). Apagado por defecto: con
       # LDAP_ENABLED=false solo entran los usuarios locales del LIMS. Para
-      # activarlo, TI del IDIC debe aportar URL, cuenta de servicio y base de
-      # búsqueda (ver GUIA_ONPREMISE.md §5.6). Los usuarios con contraseña local
-      # (p. ej. el administrador) siguen entrando aunque el directorio no responda.
+      # activarlo, TI del IDIC entrega los datos del anexo A de la «Guía para TI:
+      # Active Directory» (ver conf/env.onpremise.example y GUIA_ONPREMISE.md §5.6).
+      # Las cuentas locales (p. ej. el administrador) siguen entrando aunque el
+      # directorio no responda: son el acceso de emergencia.
       LDAP_ENABLED: ${LDAP_ENABLED:-false}
       LDAP_URL: ${LDAP_URL:-}
       LDAP_BIND_DN: ${LDAP_BIND_DN:-}
       LDAP_BIND_CREDENTIALS: ${LDAP_BIND_CREDENTIALS:-}
       LDAP_SEARCH_BASE: ${LDAP_SEARCH_BASE:-}
-      # Vacío = filtro por defecto de la API: (sAMAccountName={{username}})
+      # Vacío = (&(objectCategory=person)(objectClass=user)(sAMAccountName={{username}}))
       LDAP_SEARCH_FILTER: ${LDAP_SEARCH_FILTER:-}
+      LDAP_USER_ATTRIBUTE: ${LDAP_USER_ATTRIBUTE:-}
+      LDAP_GROUP_DN: ${LDAP_GROUP_DN:-}
+      LDAP_ADMIN_GROUP_DN: ${LDAP_ADMIN_GROUP_DN:-}
+      # Certificado raíz del dominio, montado desde ${LDAP_CERTS_DIR:-./certs} (abajo).
+      LDAP_TLS_CA_FILE: ${LDAP_TLS_CA_FILE:-}
+      LDAP_TLS_REJECT_UNAUTHORIZED: ${LDAP_TLS_REJECT_UNAUTHORIZED:-}
+      LDAP_TIMEOUT_MS: ${LDAP_TIMEOUT_MS:-}
       # URL que se imprime (y codifica en el QR) en informes y certificados para
       # verificar su autenticidad. Por defecto, el propio servidor interno.
       URL_VERIFICACION: ${URL_VERIFICACION:-https://${DOMAIN}/verificar}
@@ -162,6 +170,9 @@ services:
       # Instrumentos (§4.4.6): cada instrumento deja su archivo en una subcarpeta
       # (la del perfil de importación); la API la lee cada INSTRUMENTOS_INTERVALO_S.
       - ${INSTRUMENTOS_HOST_DIR:-./instrumentos}:/data/instrumentos
+      # Certificado raíz del Active Directory (público, no es un secreto): dejar el
+      # .cer del anexo A como certs/ldap-ca.cer y poner LDAP_TLS_CA_FILE=/certs/ldap-ca.cer.
+      - ${LDAP_CERTS_DIR:-./certs}:/certs:ro
     expose: ["3001"]
     healthcheck:
       # /api/health devuelve status=degraded si la BD no responde, pero HTTP 200

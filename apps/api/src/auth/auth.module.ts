@@ -5,7 +5,7 @@ import { PassportModule } from "@nestjs/passport";
 import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
 import { JwtStrategy } from "./jwt.strategy";
-import { LdapStrategy } from "./ldap.strategy";
+import { DirectorioService } from "./directorio";
 import { getJwtSecret } from "../common/jwt-secret";
 // Tokens de integración (§4.7.4): JwtStrategy los valida contra token_integracion.
 import { IntegracionModule } from "../integracion/integracion.module";
@@ -24,7 +24,7 @@ import { IntegracionModule } from "../integracion/integracion.module";
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, LdapStrategy],
+  providers: [AuthService, JwtStrategy, DirectorioService],
   exports: [AuthService],
 })
 export class AuthModule {}

@@ -1,7 +1,7 @@
 import { hayVariosPerfiles, opcionesPerfil } from "../rbac/perfil-activo";
 import { esVigente } from "../rbac/alcance";
 import { LOCK_MS, MAX_INTENTOS_FALLIDOS } from "./bloqueo";
-import { Injectable, Logger, UnauthorizedException, BadRequestException, Inject } from "@nestjs/common";
+import { Injectable, Logger, UnauthorizedException, BadRequestException, ServiceUnavailableException } from "@nestjs/common";
 import { TopeFallidos, filaIngreso, ipAdmisible, type EventoIngreso, type OrigenIngreso } from "./registro-ingresos";
 import { JwtService } from "@nestjs/jwt";
 import { PrismaClient } from "@prisma/client";
@@ -12,6 +12,7 @@ import * as QRCode from "qrcode";
 import { createHash, timingSafeEqual } from "crypto";
 import { AlcanceService } from "../rbac/alcance.service";
 import { erroresNuevaClave } from "./clave";
+import { DirectorioService, directorioHabilitado, normalizarUsuario, leerConfigDirectorio, type MotivoRechazo } from "./directorio";
 
 // Ventana de tolerancia ±1 período (30 s) para compensar el desfase de reloj
 // entre el servidor y la app autenticadora del usuario.
@@ -76,6 +77,33 @@ export interface AccesoDemo {
 export const MENSAJE_INGRESO_FALLIDO =
   "Usuario o contraseña incorrectos. Tras varios intentos fallidos la cuenta se bloquea unos minutos.";
 
+/** Cuenta del dominio con la contraseña correcta, pero fuera del grupo de acceso del LIMS. */
+export const MENSAJE_SIN_ACCESO =
+  "Su cuenta no tiene acceso al LIMS. Pida a TI que la agregue al grupo de usuarios del LIMS.";
+
+/** Ningún controlador de dominio respondió (o la configuración del servidor no sirve). */
+export const MENSAJE_DIRECTORIO_NO_DISPONIBLE =
+  "No se pudo validar su cuenta con el directorio del dominio. Intente en unos minutos; si persiste, avise a TI.";
+
+/** Persona que entró pero aún no tiene roles vigentes. */
+export const MENSAJE_SIN_PERFIL =
+  "Su cuenta aún no tiene un perfil asignado; el administrador del LIMS debe asignárselo.";
+
+/** Texto de la bitácora para cada rechazo del directorio. */
+const MOTIVO_DIRECTORIO: Record<MotivoRechazo, string> = {
+  "no-encontrado": "Directorio: la cuenta no existe o no está en el grupo de acceso",
+  clave: "Directorio: contraseña incorrecta",
+  deshabilitada: "Directorio: cuenta deshabilitada en el dominio",
+  "sin-grupo": "Directorio: la cuenta no pertenece al grupo de acceso del LIMS",
+  "no-disponible": "Directorio no disponible",
+  configuracion: "Directorio mal configurado en el servidor",
+};
+
+/** Origen de la ficha: creada en el LIMS o desde el directorio. */
+export type OrigenUsuario = "LOCAL" | "AD";
+
+type Traza = { usuario: { id: string; tenantId: string } | null; motivo: string | null; nota?: string | null };
+
 @Injectable()
 export class AuthService {
   // En módulo real se inyecta PrismaService; aquí instanciamos para simplicidad
@@ -85,6 +113,7 @@ export class AuthService {
   constructor(
     private readonly jwt: JwtService,
     private readonly alcance: AlcanceService,
+    private readonly directorio: DirectorioService,
   ) {}
 
   private readonly logger = new Logger(AuthService.name);
@@ -123,10 +152,10 @@ export class AuthService {
 
   /** Ingreso con su registro en la bitácora (correcto o fallido, con la IP). */
   async login(username: string, password: string, totp?: string, origen?: OrigenIngreso) {
-    const traza: { usuario: { id: string; tenantId: string } | null; motivo: string | null } = { usuario: null, motivo: null };
+    const traza: Traza = { usuario: null, motivo: null, nota: null };
     try {
       const sesion = await this.autenticar(username, password, totp, traza, origen);
-      void this.registrarIngreso("ingreso", username, traza.usuario, null, origen);
+      void this.registrarIngreso("ingreso", username, traza.usuario, traza.nota ?? null, origen);
       return sesion;
     } catch (e) {
       // Contraseña correcta a la espera del código 2FA: aún no es un fallo.
@@ -139,10 +168,11 @@ export class AuthService {
     username: string,
     password: string,
     totp: string | undefined,
-    traza: { usuario: { id: string; tenantId: string } | null; motivo: string | null },
+    traza: Traza,
     origen?: OrigenIngreso,
   ) {
     traza.motivo = "Usuario inexistente o inactivo";
+    const ldapEnabled = directorioHabilitado();
     const usuario = await this.prisma.usuario.findFirst({
       where: {
         username,
@@ -150,6 +180,13 @@ export class AuthService {
         estado: "activo",
       },
     });
+
+    // Con el directorio encendido, toda cuenta que no sea LOCAL se valida contra
+    // el Active Directory. Las cuentas locales (la de emergencia, p. ej. admin)
+    // siguen entrando con su contraseña del LIMS aunque el directorio no responda.
+    if (ldapEnabled && (!usuario || origenDe(usuario) === "AD")) {
+      return this.autenticarDirectorio(username, password, totp, traza, origen);
+    }
 
     if (!usuario) {
       // El usuario no existe: se realiza igualmente una verificación argon2
@@ -163,27 +200,21 @@ export class AuthService {
     traza.usuario = { id: usuario.id, tenantId: usuario.tenantId };
     traza.motivo = "Contraseña incorrecta";
 
-    // Bloqueo temporal por fuerza bruta: si se superó el umbral de intentos
-    // fallidos y aún estamos dentro de la ventana de bloqueo, se rechaza sin
-    // evaluar la contraseña. Pasada la ventana, se permite reintentar.
-    if (usuario.intentosFallidos >= MAX_INTENTOS_FALLIDOS) {
-      const ultimoIntento = usuario.updatedAt?.getTime() ?? 0;
-      if (Date.now() - ultimoIntento < LOCK_MS) {
-        // Mismo mensaje y mismo tiempo que una contraseña incorrecta: un aviso
-        // propio de «cuenta bloqueada» confirmaba a un atacante que el usuario
-        // existe (hallazgo S8 de las pruebas de seguridad del 24-11-2026).
-        await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
-        traza.motivo = "Cuenta bloqueada por intentos fallidos";
-        throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
-      }
+    // Cuenta del directorio con el ingreso por directorio apagado: no tiene
+    // contraseña en el LIMS y no puede usar ninguna (ni el atajo de desarrollo).
+    if (origenDe(usuario) === "AD") {
+      await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
+      traza.motivo = "Cuenta del directorio con el ingreso por directorio desactivado";
+      throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
     }
+
+    await this.rechazarSiBloqueada(usuario, password, traza);
 
     // Verificación de credenciales:
     //  - Si el usuario tiene passwordHash local -> SIEMPRE se valida con argon2
     //    (esto cubre al admin y a usuarios locales, tanto en pre-prod como prod).
-    //  - LDAP (ad.ejercito.cl) se resuelve en LdapStrategy por su ruta dedicada.
+    //  - Las cuentas del directorio (origen AD) se validan en autenticarDirectorio.
     //  - Solo en desarrollo sin hash se admite el atajo password="demo".
-    const ldapEnabled = process.env.LDAP_ENABLED === "true";
     const demo = accesosDemo();
     if (!usuario.passwordHash && demo.habilitado && (await this.esUsuarioDemo(usuario.id))) {
       // Usuario de prueba: sin contraseña propia, entra con la clave compartida
@@ -199,13 +230,178 @@ export class AuthService {
         throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
       }
     } else if (ldapEnabled) {
-      throw new UnauthorizedException("Usuario sin credenciales locales; use el ingreso LDAP");
+      // Cuenta local sin contraseña con el directorio encendido: no tiene con qué entrar.
+      traza.motivo = "Cuenta local sin contraseña";
+      throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
     } else if (process.env.NODE_ENV !== "production") {
       if (password !== "demo") throw new UnauthorizedException('En desarrollo: use la contraseña "demo"');
     } else {
       throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
     }
 
+    return this.completarIngreso(usuario, totp, traza);
+  }
+
+  /**
+   * Bloqueo temporal por fuerza bruta: si se superó el umbral de intentos
+   * fallidos y aún estamos dentro de la ventana de bloqueo, se rechaza sin
+   * evaluar la contraseña. Pasada la ventana, se permite reintentar.
+   */
+  private async rechazarSiBloqueada(
+    usuario: { intentosFallidos: number; updatedAt: Date | null },
+    password: string,
+    traza: Traza,
+  ): Promise<void> {
+    if (usuario.intentosFallidos >= MAX_INTENTOS_FALLIDOS) {
+      const ultimoIntento = usuario.updatedAt?.getTime() ?? 0;
+      if (Date.now() - ultimoIntento < LOCK_MS) {
+        // Mismo mensaje y mismo tiempo que una contraseña incorrecta: un aviso
+        // propio de «cuenta bloqueada» confirmaba a un atacante que el usuario
+        // existe (hallazgo S8 de las pruebas de seguridad del 24-11-2026).
+        await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
+        traza.motivo = "Cuenta bloqueada por intentos fallidos";
+        throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
+      }
+    }
+  }
+
+  /**
+   * Ingreso con la cuenta del Active Directory (LDAP_ENABLED=true). El
+   * directorio valida la contraseña y la pertenencia al grupo de acceso; el LIMS
+   * crea o actualiza la ficha (sin roles la primera vez) y, para el grupo de
+   * administradores, asegura el rol ADMIN. La contraseña no se guarda.
+   */
+  private async autenticarDirectorio(
+    escrito: string,
+    password: string,
+    totp: string | undefined,
+    traza: Traza,
+    origen?: OrigenIngreso,
+  ) {
+    const cfg = leerConfigDirectorio();
+    const username = normalizarUsuario(escrito, cfg.atributoUsuario);
+    const existente = username
+      ? await this.prisma.usuario.findFirst({ where: { username, deletedAt: null } })
+      : null;
+
+    if (existente) {
+      traza.usuario = { id: existente.id, tenantId: existente.tenantId };
+      // Una cuenta local (p. ej. desactivada) no se convierte en cuenta del directorio.
+      if (origenDe(existente) !== "AD") {
+        await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
+        traza.motivo = "Cuenta local inactiva";
+        throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
+      }
+      await this.rechazarSiBloqueada(existente, password, traza);
+    }
+
+    const r = await this.directorio.autenticar(username, password);
+    if (!r.ok) {
+      traza.motivo = r.detalle && (r.motivo === "no-disponible" || r.motivo === "configuracion")
+        ? `${MOTIVO_DIRECTORIO[r.motivo]}: ${r.detalle}`.slice(0, 500)
+        : MOTIVO_DIRECTORIO[r.motivo];
+      if (r.motivo === "sin-grupo") throw new UnauthorizedException(MENSAJE_SIN_ACCESO);
+      if (r.motivo === "no-disponible" || r.motivo === "configuracion")
+        throw new ServiceUnavailableException(MENSAJE_DIRECTORIO_NO_DISPONIBLE);
+      if (existente) await this.sumarFallo(existente, origen);
+      throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
+    }
+
+    if (existente && existente.estado !== "activo") {
+      // El dominio la acepta, pero el administrador del LIMS la desactivó o bloqueó.
+      traza.motivo = `Cuenta ${existente.estado} en el LIMS`;
+      throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
+    }
+
+    const p = r.persona;
+    const notas: string[] = [];
+    const tenantId =
+      existente?.tenantId ??
+      ((await this.prisma.tenant.findFirst({ where: { codigo: "IDIC" }, select: { id: true } })) ??
+        (await this.prisma.tenant.findFirst({ select: { id: true } })))?.id;
+    if (!tenantId) {
+      traza.motivo = "No hay tenant en la base";
+      throw new ServiceUnavailableException(MENSAJE_DIRECTORIO_NO_DISPONIBLE);
+    }
+    // El correo es único por tenant: si ya lo usa otra ficha, no se copia.
+    let email = p.email;
+    if (email) {
+      const otro = await this.prisma.usuario.findFirst({
+        where: { tenantId, email, ...(existente ? { NOT: { id: existente.id } } : {}) },
+        select: { id: true },
+      });
+      if (otro) {
+        this.logger.warn(`El correo de ${p.usuario} en el directorio ya pertenece a otra ficha del LIMS: no se copia.`);
+        email = existente?.email ?? null;
+      }
+    }
+    const datos = { nombreCompleto: p.nombre, email, cargo: p.cargo, departamento: p.departamento };
+
+    const usuario = existente
+      ? await this.prisma.usuario.update({ where: { id: existente.id }, data: { ...datos, updatedAt: new Date() } })
+      : await this.prisma.usuario.create({
+          data: {
+            tenantId,
+            username: p.usuario,
+            ...datos,
+            origen: "AD",
+            passwordHash: null,
+            estado: "activo",
+            debeCambiarPassword: false,
+          },
+        });
+    if (!existente) notas.push("Directorio: primera vez, ficha creada sin perfil");
+    traza.usuario = { id: usuario.id, tenantId: usuario.tenantId };
+
+    const cambioAdmin = await this.sincronizarAdmin(usuario.id, usuario.tenantId, r.esAdmin);
+    if (cambioAdmin) notas.push(cambioAdmin);
+    traza.nota = notas.length ? notas.join(" · ") : null;
+    traza.motivo = null;
+
+    return this.completarIngreso(usuario, totp, traza);
+  }
+
+  /**
+   * Rol ADMIN de los miembros del grupo de administradores del directorio. Se
+   * asegura en cada ingreso y se quita al salir del grupo, pero SOLO la
+   * asignación que puso el directorio (usuario_rol.origen = 'AD'): una que dio a
+   * mano el administrador del LIMS no se toca. ADMIN es un rol global: igual que
+   * las asignaciones existentes, va sin unidad.
+   */
+  async sincronizarAdmin(usuarioId: string, tenantId: string, esAdmin: boolean): Promise<string | null> {
+    const rol = await this.prisma.rol.findFirst({ where: { tenantId, codigo: "ADMIN" }, select: { id: true } });
+    if (!rol) {
+      if (esAdmin) this.logger.error("No existe el rol ADMIN: no se pudo dar el rol al grupo de administradores del directorio.");
+      return null;
+    }
+    const actual = await this.prisma.usuarioRol.findFirst({ where: { usuarioId, rolId: rol.id, unidadId: null } });
+    const ahora = new Date();
+    if (esAdmin) {
+      if (!actual) {
+        await this.prisma.usuarioRol.create({ data: { usuarioId, rolId: rol.id, unidadId: null, origen: "AD" } });
+        return "Directorio: rol ADMIN asignado (grupo de administradores)";
+      }
+      if (actual.vigenteHasta && actual.vigenteHasta <= ahora) {
+        await this.prisma.usuarioRol.update({ where: { id: actual.id }, data: { vigenteHasta: null, origen: "AD" } });
+        return "Directorio: rol ADMIN reactivado (grupo de administradores)";
+      }
+      return null;
+    }
+    if (actual && actual.origen === "AD") {
+      await this.prisma.usuarioRol.delete({ where: { id: actual.id } });
+      // Las sesiones abiertas con ADMIN dejan de renovarse.
+      await this.prisma.usuario.update({ where: { id: usuarioId }, data: { tokenVersion: { increment: 1 } } });
+      return "Directorio: rol ADMIN retirado (ya no está en el grupo de administradores)";
+    }
+    return null;
+  }
+
+  /** Segundo factor, marca del ingreso y emisión de la sesión (local y directorio). */
+  private async completarIngreso(
+    usuario: Parameters<AuthService["emitirSesion"]>[0] & { totpActivo: boolean; totpSecret: string | null },
+    totp: string | undefined,
+    traza: Traza,
+  ) {
     // Segundo factor (TOTP). Solo se exige a usuarios con 2FA activo, por lo que
     // el flujo de quienes no lo tienen (p. ej. el admin actual) no cambia.
     if (usuario.totpActivo) {
@@ -298,6 +494,9 @@ export class AuthService {
       refreshToken,
       // La pantalla de ingreso pide el cambio antes de entrar al sistema.
       debeCambiarPassword: cambioClave,
+      // Sin roles vigentes: la pantalla de ingreso avisa que falta el perfil.
+      sinPerfil: roles.length === 0,
+      ...(roles.length === 0 ? { mensajeSinPerfil: MENSAJE_SIN_PERFIL } : {}),
       user: {
         id: usuario.id,
         username: usuario.username,
@@ -318,6 +517,11 @@ export class AuthService {
   async cambiarPassword(usuarioId: string, actual: string, nueva: string, perfilUnidad: string | null = null) {
     const usuario = await this.prisma.usuario.findFirst({ where: { id: usuarioId, deletedAt: null, estado: "activo" } });
     if (!usuario) throw new UnauthorizedException();
+    if (origenDe(usuario) === "AD") {
+      throw new BadRequestException(
+        "Su contraseña es la del dominio: cámbiela como en cualquier otro sistema del IDIC, no en el LIMS.",
+      );
+    }
     if (!usuario.passwordHash) {
       if (await this.esUsuarioDemo(usuario.id)) {
         throw new BadRequestException("Los usuarios de prueba comparten una contraseña fija y no pueden cambiarla.");
@@ -537,6 +741,7 @@ export class AuthService {
         totpActivo: true,
         debeCambiarPassword: true,
         passwordCambiadaAt: true,
+        origen: true,
         usuarioRoles: {
           include: { rol: true },
         },
@@ -648,4 +853,9 @@ export class AuthService {
     });
     return { ok: true };
   }
+}
+
+/** Origen de la ficha (usuario.origen, align_ad_0212.sql): todo lo que no sea AD es local. */
+export function origenDe(u: { origen?: string | null } | null | undefined): OrigenUsuario {
+  return u?.origen === "AD" ? "AD" : "LOCAL";
 }

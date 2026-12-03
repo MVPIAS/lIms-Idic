@@ -103,6 +103,9 @@ const SELECT_USUARIO = {
   ultimoLoginAt: true,
   createdAt: true,
   tenantId: true,
+  // align_ad_0212.sql · LOCAL o AD (ficha creada por el ingreso con el Active Directory).
+  origen: true,
+  departamento: true,
 } as const;
 
 const INCLUDE_ASIGNACIONES = {
@@ -124,10 +127,19 @@ function aDto(u: any) {
     vigenteDesde: ur.vigenteDesde,
     vigenteHasta: ur.vigenteHasta ?? null,
   }));
+  const ahora = Date.now();
+  const vigentes = usuarioRoles.filter(
+    (ur: any) =>
+      (!ur.vigenteDesde || new Date(ur.vigenteDesde).getTime() <= ahora) &&
+      (!ur.vigenteHasta || new Date(ur.vigenteHasta).getTime() > ahora),
+  );
   return {
     ...rest,
     nombre: rest.nombreCompleto,
     activo: rest.estado === "activo",
+    // Ficha creada por el Active Directory que aún no tiene roles vigentes: el
+    // administrador debe asignarle su perfil (Administración › Usuarios).
+    sinPerfil: vigentes.length === 0,
     // Bloqueada por el administrador o por intentos fallidos (auth/bloqueo.ts).
     bloqueado: cuentaBloqueada(rest),
     motivoBloqueo: motivoBloqueo(rest),
@@ -418,6 +430,11 @@ export class UsuariosController {
   @Post(":id/reset-password")
   async resetPassword(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
     const actual = await this.cargar(id, tenantDe(req));
+    if (actual.origen === "AD") {
+      throw new BadRequestException(
+        "Esta persona entra con su cuenta del dominio: la contraseña la cambia TI en el Active Directory, no el LIMS.",
+      );
+    }
     // Reset del administrador: la temporal también cumple las reglas de clave.ts.
     const passwordTemporal_ = passwordTemporal(actual?.username ?? "");
     const passwordHash = await hashArgon2(passwordTemporal_);

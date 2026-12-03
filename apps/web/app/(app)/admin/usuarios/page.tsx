@@ -37,6 +37,8 @@ function Usuarios() {
   const [fRol, setFRol] = useState("");
   const [fEstado, setFEstado] = useState<"todos" | "activos" | "inactivos" | "bloqueados">("activos");
   const [fSinRol, setFSinRol] = useState(false);
+  // Fichas creadas por el Active Directory que esperan su perfil.
+  const [fSinPerfil, setFSinPerfil] = useState(false);
   const [selId, setSelId] = useState<string | null>(null);
   const [creando, setCreando] = useState(false);
   const [tabInicial, setTabInicial] = useState<Tab>("datos");
@@ -47,6 +49,7 @@ function Usuarios() {
     const p = new URLSearchParams(window.location.search);
     if (p.get("unidad")) setFUnidad(p.get("unidad"));
     if (p.get("sinRol") === "1") { setFSinRol(true); setFEstado("todos"); }
+    if (p.get("sinPerfil") === "1") setFSinPerfil(true);
     if (p.get("estado") === "bloqueado") setFEstado("bloqueados");
     else if (p.get("estado") === "inactivos") setFEstado("inactivos");
   }, []);
@@ -60,6 +63,7 @@ function Usuarios() {
     if (fEstado === "bloqueados") out = out.filter((u) => u.bloqueado);
     else if (fEstado !== "todos") out = out.filter((u) => u.activo === (fEstado === "activos"));
     if (fSinRol) out = out.filter((u) => u.asignaciones.length === 0);
+    if (fSinPerfil) out = out.filter((u) => u.origen === "AD" && u.sinPerfil);
     if (fRol) out = out.filter((u) => u.asignaciones.some((a) => a.rol.id === fRol));
     if (fUnidad) {
       const ids = conDependientes ? descendientes(fUnidad, listaUnidades) : new Set<string>();
@@ -67,7 +71,8 @@ function Usuarios() {
       out = out.filter((u) => u.asignaciones.some((a) => a.unidad && ids.has(a.unidad.id)));
     }
     return out;
-  }, [usuarios.data, fEstado, fRol, fSinRol, fUnidad, conDependientes, listaUnidades]);
+  }, [usuarios.data, fEstado, fRol, fSinRol, fSinPerfil, fUnidad, conDependientes, listaUnidades]);
+  const nSinPerfil = useMemo(() => (usuarios.data ?? []).filter((u) => u.origen === "AD" && u.sinPerfil && u.activo).length, [usuarios.data]);
 
   const sel = selId ? (usuarios.data ?? []).find((u) => u.id === selId) ?? null : null;
 
@@ -84,14 +89,24 @@ function Usuarios() {
         </div>
       ),
     },
-    { key: "username", label: "Usuario", render: (u: Usuario) => <span className="codigo">{u.username}</span> },
+    {
+      key: "username", label: "Usuario",
+      render: (u: Usuario) => (
+        <span className="inline-flex items-center gap-1">
+          <span className="codigo">{u.username}</span>
+          {u.origen === "AD" && <span className="pill gray" title="Entra con su cuenta del dominio (Active Directory)">Dominio</span>}
+        </span>
+      ),
+    },
     { key: "cargo", label: "Cargo", value: (u: Usuario) => u.cargo ?? "", render: (u: Usuario) => u.cargo || <span className="text-[var(--muted)]">—</span> },
     {
       key: "roles", label: "Roles · Unidad", sortable: false,
       value: (u: Usuario) => u.asignaciones.map((a) => `${a.rol.nombre} ${a.rol.codigo} ${a.unidad?.codigo ?? "IDIC"}`).join(" "),
       render: (u: Usuario) => (
         <div className="flex flex-wrap gap-1">
-          {u.asignaciones.length === 0 && <span className="pill amber">Sin rol</span>}
+          {u.origen === "AD" && u.sinPerfil
+            ? <span className="pill amber" title={u.departamento ? `Departamento en el directorio: ${u.departamento}` : undefined}>Sin perfil asignado</span>
+            : u.asignaciones.length === 0 && <span className="pill amber">Sin rol</span>}
           {u.asignaciones.map((a) => <ChipAsignacion key={a.id} a={a} />)}
         </div>
       ),
@@ -155,8 +170,14 @@ function Usuarios() {
                   Solo personas sin rol
                 </label>
               )}
-              {(fUnidad || fRol || fSinRol || fEstado !== "activos") && (
-                <button className="text-[var(--accent)] font-semibold" onClick={() => { setFUnidad(null); setFRol(""); setFSinRol(false); setFEstado("activos"); }}>Limpiar filtros</button>
+              {(fSinPerfil || nSinPerfil > 0) && (
+                <label className="inline-flex items-center gap-1 cursor-pointer">
+                  <input type="checkbox" checked={fSinPerfil} onChange={(e) => setFSinPerfil(e.target.checked)} />
+                  Solo cuentas del dominio sin perfil asignado{nSinPerfil > 0 ? ` (${nSinPerfil})` : ""}
+                </label>
+              )}
+              {(fUnidad || fRol || fSinRol || fSinPerfil || fEstado !== "activos") && (
+                <button className="text-[var(--accent)] font-semibold" onClick={() => { setFUnidad(null); setFRol(""); setFSinRol(false); setFSinPerfil(false); setFEstado("activos"); }}>Limpiar filtros</button>
               )}
               {unidades.error ? <span className="text-[var(--amber)]">No se pudo cargar la estructura para filtrar por unidad.</span> : null}
             </div>
@@ -591,6 +612,12 @@ function TabAcciones({ usuario, onCambio }: { usuario: Usuario; onCambio: () => 
       )}
       <div className="card" style={{ marginBottom: 0 }}>
         <h2>Contraseña</h2>
+        {usuario.origen === "AD" ? (
+          <p className="text-[12px] text-[var(--muted)]">
+            Entra con su cuenta del dominio. El LIMS no guarda esa contraseña: si la olvidó o la cuenta está bloqueada en el
+            dominio, lo resuelve TI en el Active Directory.
+          </p>
+        ) : (<>
         {usuario.debeCambiarPassword && (
           <div className="alert info" style={{ marginBottom: 8 }}>
             Tiene una contraseña temporal: en su próximo ingreso deberá elegir una propia antes de usar el sistema.
@@ -601,6 +628,7 @@ function TabAcciones({ usuario, onCambio }: { usuario: Usuario; onCambio: () => 
           <button className="btn primary sm" disabled={ocupado || !usuario.activo} onClick={restablecer}>🔑 Restablecer contraseña</button>
         )}
         {!usuario.activo && !clave && <div className="text-[11.5px] text-[var(--muted)] mt-2">Reactiva la cuenta para poder restablecer su contraseña.</div>}
+        </>)}
       </div>
     </div>
   );

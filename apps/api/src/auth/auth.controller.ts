@@ -8,6 +8,7 @@ import { AuthService } from "./auth.service";
 import { Public } from "./public.decorator";
 import { PermiteCambioClavePendiente } from "./cambio-clave.decorator";
 import { CLAVE_MAX } from "./clave";
+import { directorioHabilitado } from "./directorio";
 
 const LoginSchema = z.object({
   username: z.string().min(1).max(80),
@@ -38,8 +39,9 @@ export class AuthController {
 
   /**
    * POST /api/auth/login
-   * Valida con LDAP si LDAP_ENABLED=true, sino con usuarios locales.
-   * Devuelve JWT + datos del usuario.
+   * Con LDAP_ENABLED=true las cuentas del dominio se validan contra el Active
+   * Directory (auth/directorio.ts); las cuentas LOCALES (la de emergencia)
+   * siguen entrando con su contraseña del LIMS. Devuelve JWT + datos del usuario.
    */
   @Post("login")
   @Public()
@@ -55,6 +57,16 @@ export class AuthController {
     // envía (o falla) `totp`, el service responde 401 con { requiere2fa: true }
     // y el cliente reintenta el mismo POST añadiendo el código.
     return this.auth.login(username, password, totp, { ip: req?.ip ?? req?.socket?.remoteAddress, userAgent: req?.headers?.["user-agent"] });
+  }
+
+  /**
+   * GET /api/auth/modo-ingreso
+   * Para el texto de la pantalla de ingreso: si se entra con la cuenta del dominio.
+   */
+  @Get("modo-ingreso")
+  @Public()
+  modoIngreso() {
+    return { directorio: directorioHabilitado() };
   }
 
   /**

@@ -349,27 +349,37 @@ sudo ./instalar-onpremise.sh --con-datos-demo    # NUNCA sobre datos reales
 
 ---
 
-### 5.6 Ingreso con las cuentas del dominio (LDAP)
+### 5.6 Ingreso con las cuentas del dominio (Active Directory)
 
-El LIMS arranca con **usuarios locales** (`LDAP_ENABLED=false`). Para que el personal entre con su cuenta del Directorio Activo del Ejército, TI del IDIC debe aportar cuatro datos y abrir una regla de red:
+El LIMS arranca con **usuarios locales** (`LDAP_ENABLED=false`). Para que el personal entre con su cuenta del Active Directory del IDIC, TI entrega los datos del anexo A de la «Guía para TI: Active Directory» y abre TCP 636 desde el servidor del LIMS hacia los controladores.
 
-| Variable del `.env` | Qué es | Quién lo aporta |
-|---|---|---|
-| `LDAP_URL` | `ldap://<controlador>:389` o `ldaps://<controlador>:636` | TI del IDIC |
-| `LDAP_BIND_DN` | Cuenta de servicio de **solo lectura** (DN completo) | TI del IDIC |
-| `LDAP_BIND_CREDENTIALS` | Contraseña de esa cuenta | TI del IDIC |
-| `LDAP_SEARCH_BASE` | OU donde están los usuarios del IDIC | TI del IDIC |
-| `LDAP_SEARCH_FILTER` | Vacío = `(sAMAccountName={{username}})` | — |
+| Variable del `.env` | Qué es |
+|---|---|
+| `LDAP_ENABLED` | `true` para encender el ingreso por directorio |
+| `LDAP_URL` | Uno o más controladores separados por espacio o coma: `ldaps://dc01.<dominio>:636 ldaps://dc02.<dominio>:636`. Si el primero no responde se usa el siguiente |
+| `LDAP_BIND_DN` | DN de la cuenta de servicio de **solo lectura** |
+| `LDAP_BIND_CREDENTIALS` | Su contraseña. La escribe TI en el servidor el día de la instalación; nunca en el repositorio ni por correo |
+| `LDAP_SEARCH_BASE` | Base de búsqueda de usuarios |
+| `LDAP_GROUP_DN` | DN de LIMS-Usuarios (grupo de acceso; admite grupos anidados). Obligatorio, salvo que el filtro ya lleve `memberOf` |
+| `LDAP_ADMIN_GROUP_DN` | DN de LIMS-Administradores: reciben el rol ADMIN y lo pierden al salir del grupo |
+| `LDAP_TLS_CA_FILE` | `/certs/ldap-ca.cer`: copiar el certificado raíz (.cer Base-64) a `/opt/lims-idic/certs/ldap-ca.cer` |
+| `LDAP_USER_ATTRIBUTE` | Vacío = `sAMAccountName` (usuario corto). `userPrincipalName` = usuario@dominio |
+| `LDAP_SEARCH_FILTER` | Vacío = `(&(objectCategory=person)(objectClass=user)(<atributo>={{username}}))` |
+| `LDAP_TIMEOUT_MS` | Espera por controlador (vacío = 5000) |
 
 ```bash
-sudo nano /opt/lims-idic/.env        # LDAP_ENABLED=true y los cuatro valores
+sudo mkdir -p /opt/lims-idic/certs && sudo cp ldap-ca.cer /opt/lims-idic/certs/
+sudo nano /opt/lims-idic/.env        # LDAP_ENABLED=true y los valores de la tabla
 cd /opt/lims-idic && docker compose -f docker-compose.onpremise.yml --env-file .env up -d api
 ```
 
-- El servidor del LIMS debe alcanzar el controlador de dominio por la red interna (puerto 389 o 636).
-- El directorio **autentica**; los **permisos** se siguen asignando en el LIMS (Administración → Usuarios y roles). Un usuario del dominio sin rol asignado no ve nada.
-- Los usuarios con contraseña local (el administrador) siguen entrando aunque el directorio no responda: es la vía de acceso de emergencia.
-- No se ha probado contra el directorio real del Ejército: hay que validarlo en la puesta en marcha con una cuenta de prueba.
+Cómo se comporta:
+
+- La persona entra con su usuario y contraseña del dominio; el LIMS **no guarda** esa contraseña. Los certificados no válidos se rechazan.
+- La primera vez se crea su ficha **sin roles** (nombre, correo, cargo y departamento del directorio, que se refrescan en cada ingreso). Ve el aviso «Su cuenta aún no tiene un perfil asignado» y en Administración › Usuarios aparece como **«Sin perfil asignado»** hasta que el administrador le asigne rol y unidad.
+- Quien no está en LIMS-Usuarios ve «Su cuenta no tiene acceso al LIMS». Contraseña errónea o cuenta deshabilitada: «Usuario o contraseña incorrectos». Todo intento queda en la bitácora de ingresos.
+- Las cuentas **locales** (p. ej. el administrador creado por el instalador) siguen entrando con su contraseña del LIMS aunque el directorio no responda: es la vía de emergencia. Una cuenta creada por el directorio no puede entrar con contraseña local.
+- Probado contra un directorio de pruebas (ldapjs) en el laboratorio de Aiuken. Falta la prueba de aceptación contra el Active Directory real del IDIC (guía para TI, sección 4).
 
 ### 5.7 BI (Metabase) en `https://bi.<dominio>`
 
