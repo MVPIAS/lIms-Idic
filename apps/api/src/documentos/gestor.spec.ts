@@ -1,4 +1,4 @@
-import { arbolCarpetas, derechosDocumento, esDescendiente, nombreSeguro, subarbol, tipoArchivo } from "./gestor";
+import { arbolCarpetas, derechosDocumento, esDescendiente, nombreSeguro, subarbol, tipoArchivo, gestionaEnUnidad } from "./gestor";
 
 const C = [
   { id: "r", padreId: null, nombre: "Calidad", unidadId: null },
@@ -80,5 +80,20 @@ describe("gestor documental · derechos por documento (§4.6.3)", () => {
   it("quien subió el documento lo edita aunque no gestione el gestor, pero no lo administra", () => {
     const r = derechosDocumento({ gestiona: false, global: false, restringido: false, esCreador: true, nivelAcceso: null });
     expect(r).toEqual({ edita: true, administra: false });
+  });
+});
+
+describe("gestionaEnUnidad (documento.gestionar limitado a la unidad)", () => {
+  it("el perfil global gestiona en toda unidad y en lo común", () => {
+    expect(gestionaEnUnidad(true, null, "U1")).toBe(true);
+    expect(gestionaEnUnidad(true, null, null)).toBe(true);
+  });
+  it("un permiso en una unidad solo vale en esa unidad, no en lo común", () => {
+    expect(gestionaEnUnidad(true, ["U1"], "U1")).toBe(true);
+    expect(gestionaEnUnidad(true, ["U1"], "U2")).toBe(false);
+    expect(gestionaEnUnidad(true, ["U1"], null)).toBe(false);
+  });
+  it("sin el permiso no gestiona nada", () => {
+    expect(gestionaEnUnidad(false, null, "U1")).toBe(false);
   });
 });

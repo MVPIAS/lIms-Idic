@@ -112,6 +112,17 @@ export function subarbol(filas: CarpetaFila[], id: string): string[] {
 }
 
 /**
+ * ¿Gestiona documentos en esta unidad? `gestionaEn` null = perfil global (en
+ * todas). Una carpeta sin unidad (común) solo la gestiona el perfil global: un
+ * permiso puntual o de jefatura en una unidad no alcanza lo común.
+ */
+export function gestionaEnUnidad(gestiona: boolean, gestionaEn: readonly string[] | null, unidadId: string | null): boolean {
+  if (!gestiona) return false;
+  if (gestionaEn === null) return true;
+  return !!unidadId && gestionaEn.includes(unidadId);
+}
+
+/**
  * Qué puede hacer una persona con UN documento que ya ve.
  *   · edita: subir versión, publicar y cambiar título, descripción y vínculos.
  *     La tienen quienes gestionan documentos (si el documento es restringido,

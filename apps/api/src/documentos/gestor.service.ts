@@ -4,7 +4,7 @@ import { createHash } from "crypto";
 import { anioChile, SQL_ZONA } from "../common/fecha-chile";
 import { AlcanceService } from "../rbac/alcance.service";
 import { esDeSoloLectura } from "./registro";
-import { arbolCarpetas, condicionOtEnAlcance, derechosDocumento, esDescendiente, nombreSeguro, subarbol, tipoArchivo, type CarpetaFila, type CarpetaNodo } from "./gestor";
+import { arbolCarpetas, condicionOtEnAlcance, derechosDocumento, esDescendiente, gestionaEnUnidad, nombreSeguro, subarbol, tipoArchivo, type CarpetaFila, type CarpetaNodo } from "./gestor";
 
 // ===========================================================================
 // Gestor documental (contrato §4.6.1, §4.6.2, §4.6.3) · packages/db/align_gestor_documental.sql
@@ -24,6 +24,10 @@ import { arbolCarpetas, condicionOtEnAlcance, derechosDocumento, esDescendiente,
 //     deja subir y publicar versiones y cambiar título, descripción y vínculos
 //     aunque la persona no tenga documento.gestionar; mover de carpeta, cambiar
 //     permisos y eliminar siguen siendo de quien gestiona (derechosDocumento).
+//   · documento.gestionar vale en las unidades donde se tiene (por rol o por
+//     permiso puntual): crear y cambiar carpetas, subir y administrar
+//     documentos solo en carpetas de esas unidades. Las carpetas sin unidad
+//     (comunes) y la raíz las gestiona solo un perfil global.
 // Todos los valores viajan como parámetros posicionales.
 // ===========================================================================
 
@@ -76,6 +80,8 @@ interface Contexto {
   usuarioId: string | null;
   unidades: string[] | null; // null = global
   gestiona: boolean;
+  /** Unidades donde gestiona documentos; null = en todas (perfil global). */
+  gestionaEn: string[] | null;
 }
 
 @Injectable()
@@ -85,12 +91,33 @@ export class GestorDocumentalService {
   constructor(private readonly alcance: AlcanceService) {}
 
   private async ctx(req: any): Promise<Contexto> {
+    const gestiona = tiene(req, "documento.gestionar");
     return {
       tenantId: tenantDe(req),
       usuarioId: usuarioDe(req),
       unidades: await this.alcance.filtroUnidades(req, "documento.ver"),
-      gestiona: tiene(req, "documento.gestionar"),
+      gestiona,
+      gestionaEn: gestiona ? (esSuper(req) ? null : await this.alcance.filtroUnidades(req, "documento.gestionar")) : [],
     };
+  }
+
+  /** ¿Gestiona documentos en esta unidad? (null = carpeta común: solo el perfil global). */
+  private gestionaEn(k: Contexto, unidadId: string | null | undefined) {
+    return gestionaEnUnidad(k.gestiona, k.gestionaEn, unidadId ?? null);
+  }
+
+  /** Carpetas (de las visibles) donde la persona gestiona documentos. */
+  private gestionables(k: Contexto, vis: CarpetaNodo[]): string[] {
+    return vis.filter((c) => this.gestionaEn(k, c.unidadEfectiva)).map((c) => c.id);
+  }
+
+  private exigirGestion(k: Contexto, unidadId: string | null | undefined, que: string) {
+    if (!this.gestionaEn(k, unidadId))
+      throw new ForbiddenException(
+        unidadId
+          ? `No gestiona documentos en la unidad de ${que}.`
+          : `${que[0].toUpperCase()}${que.slice(1)} es común (sin unidad): la gestiona un perfil global (Calidad, Dirección o Administración).`,
+      );
   }
 
   /* ----------------------------------------------------------- carpetas --- */
@@ -127,7 +154,7 @@ export class GestorDocumentalService {
     const vis = await this.carpetasVisibles(k);
     // Cuenta solo los documentos que esta persona ve (restringidos y borradores aparte).
     const argsCuenta: any[] = [k.tenantId];
-    const wCuenta = this.condicionVisible(k, vis.map((c) => c.id), argsCuenta);
+    const wCuenta = this.condicionVisible(k, vis.map((c) => c.id), argsCuenta, this.gestionables(k, vis));
     const cuenta = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT d.carpeta_id, count(*)::int AS n FROM doc_documento d WHERE d.tenant_id = $1::uuid AND d.deleted_at IS NULL ${wCuenta} GROUP BY d.carpeta_id`,
       ...argsCuenta,
@@ -137,8 +164,12 @@ export class GestorDocumentalService {
     const u = new Map(unidades.map((x) => [x.id, `${x.codigo} · ${x.nombre}`]));
     return {
       puedeGestionar: k.gestiona,
+      gestionaRaiz: k.gestiona && k.gestionaEn === null,
+      // Unidades donde gestiona (null = todas): las que puede dar a una carpeta.
+      gestionaEn: k.gestiona ? k.gestionaEn : [],
       carpetas: vis.map((c) => ({
         ...c,
+        gestionable: !c.sistema && this.gestionaEn(k, c.unidadEfectiva),
         unidad: c.unidadId ? u.get(c.unidadId) ?? null : null,
         unidadHeredada: !c.unidadId && c.unidadEfectiva ? u.get(c.unidadEfectiva) ?? null : null,
         documentos: n.get(c.id) ?? 0,
@@ -147,8 +178,8 @@ export class GestorDocumentalService {
   }
 
   private async exigirUnidadPropia(k: Contexto, unidadId: string | null) {
-    if (unidadId && k.unidades && !k.unidades.includes(unidadId))
-      throw new ForbiddenException("Solo puede restringir carpetas a unidades de su alcance.");
+    if (unidadId && k.gestionaEn && !k.gestionaEn.includes(unidadId))
+      throw new ForbiddenException("Solo puede restringir carpetas a unidades donde gestiona documentos.");
   }
 
   async crearCarpeta(req: any, b: any) {
@@ -156,10 +187,13 @@ export class GestorDocumentalService {
     const nombre = texto(b?.nombre, 120, "el nombre de la carpeta", true)!;
     if (/[\/\\]/.test(nombre)) throw new BadRequestException("El nombre no puede llevar / ni \\.");
     const padreId = uuidOpcional(b?.padreId, "Carpeta padre");
-    if (padreId) this.exigirCarpetaManual(await this.carpeta(k, padreId));
-    else if (k.unidades) throw new ForbiddenException("Las carpetas raíz las crea un perfil global (Calidad, Dirección o Administración).");
+    const padre = padreId ? await this.carpeta(k, padreId) : null;
+    if (padre) this.exigirCarpetaManual(padre);
+    else if (k.gestionaEn) throw new ForbiddenException("Las carpetas raíz las crea un perfil global (Calidad, Dirección o Administración).");
     const unidadId = uuidOpcional(b?.unidadId, "Unidad");
     await this.exigirUnidadPropia(k, unidadId);
+    // La carpeta nueva queda en la unidad indicada o en la que hereda del padre.
+    this.exigirGestion(k, unidadId ?? padre?.unidadEfectiva, "la carpeta");
     try {
       const r = await this.prisma.$queryRawUnsafe<any[]>(
         `INSERT INTO doc_carpeta (tenant_id, padre_id, nombre, descripcion, unidad_id, creado_por)
@@ -183,6 +217,7 @@ export class GestorDocumentalService {
     const k = await this.ctx(req);
     const c = await this.carpeta(k, id);
     this.exigirCarpetaManual(c);
+    this.exigirGestion(k, c.unidadEfectiva, "la carpeta");
     const sets: string[] = [];
     const args: any[] = [id, k.tenantId];
     if (b?.nombre !== undefined) {
@@ -194,16 +229,19 @@ export class GestorDocumentalService {
     if (b?.padreId !== undefined) {
       const padreId = uuidOpcional(b.padreId, "Carpeta padre");
       if (padreId) {
-        this.exigirCarpetaManual(await this.carpeta(k, padreId));
+        const padre = await this.carpeta(k, padreId);
+        this.exigirCarpetaManual(padre);
         if (esDescendiente(await this.filasCarpetas(k.tenantId), id, padreId)) throw new BadRequestException("No se puede mover una carpeta dentro de sí misma.");
-      } else if (k.unidades) throw new ForbiddenException("Solo un perfil global deja una carpeta en la raíz.");
+        // Si la carpeta no tiene unidad propia, pasa a heredar la del nuevo padre.
+        if (!c.unidadId && b?.unidadId === undefined) this.exigirGestion(k, padre.unidadEfectiva, "la carpeta de destino");
+      } else if (k.gestionaEn) throw new ForbiddenException("Solo un perfil global deja una carpeta en la raíz.");
       args.push(padreId);
       sets.push(`padre_id = $${args.length}::uuid`);
     }
     if (b?.unidadId !== undefined) {
       const unidadId = uuidOpcional(b.unidadId, "Unidad");
       await this.exigirUnidadPropia(k, unidadId);
-      if (!unidadId && c.unidadId && k.unidades) throw new ForbiddenException("Solo un perfil global quita la restricción de unidad.");
+      if (!unidadId && c.unidadId && k.gestionaEn) throw new ForbiddenException("Solo un perfil global quita la restricción de unidad.");
       args.push(unidadId);
       sets.push(`unidad_id = $${args.length}::uuid`);
     }
@@ -226,7 +264,9 @@ export class GestorDocumentalService {
 
   async borrarCarpeta(req: any, id: string) {
     const k = await this.ctx(req);
-    this.exigirCarpetaManual(await this.carpeta(k, id));
+    const c = await this.carpeta(k, id);
+    this.exigirCarpetaManual(c);
+    this.exigirGestion(k, c.unidadEfectiva, "la carpeta");
     const r = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT (SELECT count(*)::int FROM doc_carpeta WHERE padre_id = $1::uuid AND deleted_at IS NULL) AS hijas,
               (SELECT count(*)::int FROM doc_documento WHERE carpeta_id = $1::uuid AND deleted_at IS NULL) AS docs`,
@@ -244,7 +284,7 @@ export class GestorDocumentalService {
    * parámetros a `args`. Un documento sin versión publicada solo lo ve quien
    * puede editarlo (misma regla que derechosDocumento).
    */
-  private condicionVisible(k: Contexto, carpetas: string[], args: any[]): string {
+  private condicionVisible(k: Contexto, carpetas: string[], args: any[], gestionables?: string[]): string {
     args.push(carpetas);
     let s = ` AND d.carpeta_id = ANY($${args.length}::uuid[])`;
     // Un documento subido a mano y vinculado a una OT (o a una muestra) solo lo ve
@@ -257,14 +297,18 @@ export class GestorDocumentalService {
       const u = `$${args.length}::uuid[]`;
       s += ` AND (CASE WHEN d.origen <> 'MANUAL' AND d.unidad_id IS NOT NULL THEN d.unidad_id = ANY(${u}) ELSE (TRUE${ot}) END)`;
     }
-    if (!(k.gestiona && !k.unidades)) {
+    if (!(k.gestiona && !k.unidades && k.gestionaEn === null)) {
       args.push(k.usuarioId);
       const u = `$${args.length}::uuid`;
       const editaPorAcceso = `EXISTS (SELECT 1 FROM doc_acceso a WHERE a.documento_id = d.id AND a.usuario_id = ${u} AND a.nivel = 'editar')`;
       s += ` AND (NOT d.restringido OR d.creado_por = ${u} OR EXISTS (SELECT 1 FROM doc_acceso a WHERE a.documento_id = d.id AND a.usuario_id = ${u}))`;
-      s += k.gestiona
-        ? ` AND (d.version_publicada IS NOT NULL OR NOT d.restringido OR d.creado_por = ${u} OR ${editaPorAcceso})`
-        : ` AND (d.version_publicada IS NOT NULL OR ${editaPorAcceso})`;
+      // Los borradores los ve quien gestiona documentos en la carpeta del documento.
+      const gestionadas = gestionables ?? [];
+      if (gestionadas.length) {
+        args.push(gestionadas);
+        const g = `$${args.length}::uuid[]`;
+        s += ` AND (d.version_publicada IS NOT NULL OR (d.carpeta_id = ANY(${g}) AND (NOT d.restringido OR d.creado_por = ${u})) OR ${editaPorAcceso})`;
+      } else s += ` AND (d.version_publicada IS NOT NULL OR ${editaPorAcceso})`;
     }
     return s;
   }
@@ -291,7 +335,8 @@ export class GestorDocumentalService {
       ids = verdadero(q.subcarpetas) ? subarbol(vis, carpetaId).filter((x) => ids.includes(x)) : [carpetaId];
     }
     const args: any[] = [k.tenantId];
-    let w = this.condicionVisible(k, ids, args);
+    const gest = this.gestionables(k, vis);
+    let w = this.condicionVisible(k, ids, args, gest);
     for (const [col, v, que] of [
       ["ot_id", q.otId, "OT"],
       ["muestra_id", q.muestraId, "Muestra"],
@@ -370,9 +415,10 @@ export class GestorDocumentalService {
       ...args,
     );
     const ruta = new Map(vis.map((c) => [c.id, c.ruta]));
-    // Quien no gestiona documentos no sabe de borradores salvo en los que tiene «Ver y editar».
+    // Quien no gestiona documentos en la carpeta no sabe de borradores salvo en los que tiene «Ver y editar».
+    const enGestion = new Set(gest);
     let editables: Set<string> | null = null;
-    if (!k.gestiona && filas.length) {
+    if (filas.some((f) => !enGestion.has(f.carpeta_id))) {
       const e = await this.prisma.$queryRawUnsafe<any[]>(
         `SELECT documento_id FROM doc_acceso WHERE usuario_id = $1::uuid AND nivel = 'editar' AND documento_id = ANY($2::uuid[])`,
         k.usuarioId,
@@ -389,7 +435,7 @@ export class GestorDocumentalService {
       carpeta: ruta.get(f.carpeta_id) ?? null,
       restringido: f.restringido,
       versionPublicada: f.version_publicada,
-      ultimaVersion: editables && !editables.has(f.id) ? f.version_publicada : f.ultima_version,
+      ultimaVersion: !enGestion.has(f.carpeta_id) && editables && !editables.has(f.id) ? f.version_publicada : f.ultima_version,
       archivo: f.archivo,
       origen: f.origen,
       tipo: f.tipo_documental,
@@ -418,7 +464,7 @@ export class GestorDocumentalService {
   private async documento(k: Contexto, id: string) {
     const vis = await this.carpetasVisibles(k);
     const args: any[] = [k.tenantId, id];
-    const w = this.condicionVisible(k, vis.map((c) => c.id), args);
+    const w = this.condicionVisible(k, vis.map((c) => c.id), args, this.gestionables(k, vis));
     const f = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT d.* FROM doc_documento d WHERE d.tenant_id = $1::uuid AND d.id = $2::uuid AND d.deleted_at IS NULL ${w}`,
       ...args,
@@ -430,8 +476,9 @@ export class GestorDocumentalService {
       id,
       k.usuarioId,
     );
+    const carpetaDoc = vis.find((c) => c.id === d.carpeta_id);
     const { edita, administra } = derechosDocumento({
-      gestiona: k.gestiona,
+      gestiona: this.gestionaEn(k, carpetaDoc?.unidadEfectiva),
       global: !k.unidades,
       restringido: !!d.restringido,
       esCreador: !!k.usuarioId && d.creado_por === k.usuarioId,
@@ -618,7 +665,9 @@ export class GestorDocumentalService {
     const a = this.validarArchivo(archivo);
     const carpetaId = uuidOpcional(b?.carpetaId, "Carpeta");
     if (!carpetaId) throw new BadRequestException("Indique la carpeta.");
-    this.exigirCarpetaManual(await this.carpeta(k, carpetaId));
+    const c = await this.carpeta(k, carpetaId);
+    this.exigirCarpetaManual(c);
+    this.exigirGestion(k, c.unidadEfectiva, "la carpeta");
     return this.insertarManual(req, k, a, b, carpetaId);
   }
 
@@ -736,8 +785,12 @@ export class GestorDocumentalService {
     if (b?.carpetaId !== undefined) {
       const carpetaId = uuidOpcional(b.carpetaId, "Carpeta");
       if (!carpetaId) throw new BadRequestException("Indique la carpeta.");
-      if (carpetaId !== d.carpeta_id) this.exigirAdministracion(administra);
-      await this.carpeta(k, carpetaId);
+      if (carpetaId !== d.carpeta_id) {
+        this.exigirAdministracion(administra);
+        const destino = await this.carpeta(k, carpetaId);
+        this.exigirCarpetaManual(destino);
+        this.exigirGestion(k, destino.unidadEfectiva, "la carpeta de destino");
+      }
       args.push(carpetaId);
       sets.push(`carpeta_id = $${args.length}::uuid`);
     }

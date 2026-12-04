@@ -29,7 +29,11 @@ interface Carpeta {
   documentos: number;
   /** Carpetas de «Documentos del sistema»: las llena el LIMS, no se tocan a mano. */
   sistema: boolean;
+  /** Quien consulta gestiona documentos en esta carpeta (su unidad está en su permiso). */
+  gestionable: boolean;
 }
+/** Unidades donde la persona gestiona documentos; null = todas (perfil global). */
+type GestionaEn = string[] | null;
 interface DocFila {
   id: string;
   codigo: string;
@@ -134,6 +138,8 @@ export default function GestorDocumentalPage() {
   const tipos = useTipos();
   const [carpetas, setCarpetas] = useState<Carpeta[]>([]);
   const [gestiona, setGestiona] = useState(false);
+  const [gestionaRaiz, setGestionaRaiz] = useState(false);
+  const [gestionaEn, setGestionaEn] = useState<GestionaEn>([]);
   const [esAdmin, setEsAdmin] = useState(false);
   const [sel, setSel] = useState<string | null>(null);
   const [docs, setDocs] = useState<DocFila[]>([]);
@@ -154,9 +160,11 @@ export default function GestorDocumentalPage() {
 
   const cargarArbol = useCallback(async () => {
     try {
-      const r = await llamar<{ puedeGestionar: boolean; carpetas: Carpeta[] }>("GET", "/documentos/carpetas");
+      const r = await llamar<{ puedeGestionar: boolean; gestionaRaiz: boolean; gestionaEn: GestionaEn; carpetas: Carpeta[] }>("GET", "/documentos/carpetas");
       setCarpetas(r.carpetas);
       setGestiona(r.puedeGestionar);
+      setGestionaRaiz(!!r.gestionaRaiz);
+      setGestionaEn(r.gestionaEn ?? []);
       setError("");
     } catch (e: any) {
       setError(e.message);
@@ -272,7 +280,7 @@ export default function GestorDocumentalPage() {
         <nav className="card" aria-label="Carpetas" style={{ padding: 10 }}>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: 6 }}>
             <strong style={{ fontSize: 13 }}>Carpetas</strong>
-            {gestiona && !actual?.sistema && (
+            {gestiona && (actual ? !actual.sistema && (actual.gestionable || !(actual.unidad || actual.unidadHeredada)) : gestionaRaiz) && (
               <button type="button" className="btn ghost sm" onClick={() => setPanel("carpeta")} title={actual ? `Nueva subcarpeta en ${actual.nombre}` : "Nueva carpeta raíz"}>
                 + Carpeta
               </button>
@@ -342,7 +350,7 @@ export default function GestorDocumentalPage() {
                   Incluir subcarpetas
                 </label>
               )}
-              {gestiona && actual && !actual.sistema && (
+              {gestiona && actual?.gestionable && (
                 <>
                   <button type="button" className="btn sm" onClick={() => setPanel("editarCarpeta")}>Renombrar / mover carpeta</button>
                   <button type="button" className="btn primary sm" onClick={() => setPanel("subir")}>Subir documento</button>
@@ -354,11 +362,18 @@ export default function GestorDocumentalPage() {
               <p className="subtitle" style={{ margin: "4px 0 0" }}>Carpeta del sistema: la llena el LIMS con lo que emite. Aquí no se suben documentos ni se cambia la carpeta.</p>
             )}
             {gestiona && !sel && <p className="subtitle" style={{ margin: "8px 0 0" }}>Elija una carpeta para subir documentos.</p>}
+            {gestiona && actual && !actual.sistema && !actual.gestionable && (
+              <p className="subtitle" style={{ margin: "4px 0 0" }}>
+                {actual.unidad || actual.unidadHeredada
+                  ? "Usted no gestiona documentos en la unidad de esta carpeta: aquí solo consulta."
+                  : "Carpeta común: los documentos los sube un perfil global (Calidad, Dirección o Administración). Usted puede crear aquí la subcarpeta de su unidad."}
+              </p>
+            )}
           </div>
 
-          {panel === "carpeta" && !actual?.sistema && <NuevaCarpeta padre={actual} onListo={async () => { setPanel(""); await cargarArbol(); }} onCancelar={() => setPanel("")} />}
+          {panel === "carpeta" && !actual?.sistema && <NuevaCarpeta padre={actual} gestionaEn={gestionaEn} onListo={async () => { setPanel(""); await cargarArbol(); }} onCancelar={() => setPanel("")} />}
           {panel === "editarCarpeta" && actual && !actual.sistema && (
-            <EditarCarpeta carpeta={actual} carpetas={carpetas} onListo={async (borrada) => { setPanel(""); if (borrada) setSel(null); await refrescar(); }} onCancelar={() => setPanel("")} />
+            <EditarCarpeta carpeta={actual} carpetas={carpetas} gestionaEn={gestionaEn} onListo={async (borrada) => { setPanel(""); if (borrada) setSel(null); await refrescar(); }} onCancelar={() => setPanel("")} />
           )}
           {panel === "subir" && actual && !actual.sistema && <SubirDocumento carpeta={actual} tipos={tipos} onListo={async (id) => { setPanel(""); await refrescar(id); }} onCancelar={() => setPanel("")} />}
 
@@ -461,11 +476,17 @@ function useUnidades() {
   return u;
 }
 
-function NuevaCarpeta({ padre, onListo, onCancelar }: { padre: Carpeta | null; onListo: () => void; onCancelar: () => void }) {
-  const unidades = useUnidades();
+function NuevaCarpeta({ padre, gestionaEn, onListo, onCancelar }: { padre: Carpeta | null; gestionaEn: GestionaEn; onListo: () => void; onCancelar: () => void }) {
+  const todas = useUnidades();
+  const unidades = useMemo(() => (gestionaEn ? todas.filter((u) => gestionaEn.includes(u.id)) : todas), [todas, gestionaEn]);
+  // En una carpeta común que la persona no gestiona, la subcarpeta debe ser de una unidad suya.
+  const exigeUnidad = !!padre && !padre.gestionable;
   const [nombre, setNombre] = useState("");
   const [descripcion, setDescripcion] = useState("");
   const [unidadId, setUnidadId] = useState("");
+  useEffect(() => {
+    if (exigeUnidad && !unidadId && unidades.length) setUnidadId(unidades[0].id);
+  }, [exigeUnidad, unidadId, unidades]);
   const [ocupado, setOcupado] = useState(false);
   return (
     <form
@@ -489,9 +510,9 @@ function NuevaCarpeta({ padre, onListo, onCancelar }: { padre: Carpeta | null; o
       <div className="form-grid" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 10 }}>
         <div className="field"><label htmlFor="nc-nombre">Nombre</label><input id="nc-nombre" required maxLength={120} value={nombre} onChange={(e) => setNombre(e.target.value)} /></div>
         <div className="field">
-          <label htmlFor="nc-unidad">Restringir a un laboratorio (opcional)</label>
-          <select id="nc-unidad" value={unidadId} onChange={(e) => setUnidadId(e.target.value)}>
-            <option value="">{padre?.unidad || padre?.unidadHeredada ? `Hereda: ${padre.unidad ?? padre.unidadHeredada}` : "Visible para todos"}</option>
+          <label htmlFor="nc-unidad">{exigeUnidad ? "Unidad de la carpeta" : "Restringir a un laboratorio (opcional)"}</label>
+          <select id="nc-unidad" required={exigeUnidad} value={unidadId} onChange={(e) => setUnidadId(e.target.value)}>
+            {!exigeUnidad && <option value="">{padre?.unidad || padre?.unidadHeredada ? `Hereda: ${padre.unidad ?? padre.unidadHeredada}` : "Visible para todos"}</option>}
             {unidades.map((u) => <option key={u.id} value={u.id}>{u.codigo} · {u.nombre}</option>)}
           </select>
         </div>
@@ -505,12 +526,17 @@ function NuevaCarpeta({ padre, onListo, onCancelar }: { padre: Carpeta | null; o
   );
 }
 
-function EditarCarpeta({ carpeta, carpetas, onListo, onCancelar }: { carpeta: Carpeta; carpetas: Carpeta[]; onListo: (borrada?: boolean) => void; onCancelar: () => void }) {
-  const unidades = useUnidades();
+function EditarCarpeta({ carpeta, carpetas, gestionaEn, onListo, onCancelar }: { carpeta: Carpeta; carpetas: Carpeta[]; gestionaEn: GestionaEn; onListo: (borrada?: boolean) => void; onCancelar: () => void }) {
+  const todas = useUnidades();
+  const unidades = useMemo(() => (gestionaEn ? todas.filter((u) => gestionaEn.includes(u.id) || u.id === carpeta.unidadId) : todas), [todas, gestionaEn, carpeta.unidadId]);
   const [nombre, setNombre] = useState(carpeta.nombre);
   const [padreId, setPadreId] = useState(carpeta.padreId ?? "");
   const [unidadId, setUnidadId] = useState(carpeta.unidadId ?? "");
-  const destinos = useMemo(() => carpetas.filter((c) => c.id !== carpeta.id && !c.ruta.startsWith(`${carpeta.ruta} / `)), [carpetas, carpeta]);
+  // Destinos: carpetas manuales donde gestiona, o comunes si la carpeta tiene unidad propia.
+  const destinos = useMemo(
+    () => carpetas.filter((c) => c.id !== carpeta.id && !c.sistema && !c.ruta.startsWith(`${carpeta.ruta} / `) && (c.gestionable || (!!carpeta.unidadId && !c.unidad && !c.unidadHeredada))),
+    [carpetas, carpeta],
+  );
   return (
     <form
       className="card"
@@ -532,14 +558,16 @@ function EditarCarpeta({ carpeta, carpetas, onListo, onCancelar }: { carpeta: Ca
         <div className="field">
           <label htmlFor="ec-padre">Ubicación</label>
           <select id="ec-padre" value={padreId} onChange={(e) => setPadreId(e.target.value)}>
-            <option value="">(raíz)</option>
+            {(gestionaEn === null || !carpeta.padreId) && <option value="">(raíz)</option>}
             {destinos.map((c) => <option key={c.id} value={c.id}>{c.ruta}</option>)}
           </select>
         </div>
         <div className="field">
           <label htmlFor="ec-unidad">Restringida a</label>
           <select id="ec-unidad" value={unidadId} onChange={(e) => setUnidadId(e.target.value)}>
-            <option value="">{carpeta.unidadHeredada ? `Hereda: ${carpeta.unidadHeredada}` : "Visible para todos"}</option>
+            {(gestionaEn === null || !!carpeta.unidadHeredada || !carpeta.unidadId) && (
+              <option value="">{carpeta.unidadHeredada ? `Hereda: ${carpeta.unidadHeredada}` : "Visible para todos"}</option>
+            )}
             {unidades.map((u) => <option key={u.id} value={u.id}>{u.codigo} · {u.nombre}</option>)}
           </select>
         </div>
@@ -736,7 +764,7 @@ function FichaDocumento({ ficha, carpetas, tipos, onCambio, onBorrado }: { ficha
       )}
 
       {editable && modo === "version" && <NuevaVersion ficha={ficha} onListo={(f) => { onCambio(f); setModo(""); }} />}
-      {editable && modo === "editar" && <EditarDocumento ficha={ficha} carpetas={carpetas.filter((c) => !c.sistema)} tipos={tipos} onGuardar={(b) => accion(() => llamar("PATCH", `/documentos/archivos/${ficha.id}`, b), "Documento actualizado.")} />}
+      {editable && modo === "editar" && <EditarDocumento ficha={ficha} carpetas={carpetas.filter((c) => !c.sistema && (c.gestionable || c.id === ficha.carpetaId))} tipos={tipos} onGuardar={(b) => accion(() => llamar("PATCH", `/documentos/archivos/${ficha.id}`, b), "Documento actualizado.")} />}
       {administrable && modo === "permisos" && <Permisos ficha={ficha} onGuardar={(b) => accion(() => llamar("PUT", `/documentos/archivos/${ficha.id}/accesos`, b), "Permisos guardados.")} />}
 
       <h3 style={{ fontSize: 13, margin: "14px 0 6px" }}>Historial de versiones</h3>
