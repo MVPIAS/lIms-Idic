@@ -128,7 +128,9 @@ export function derechosDocumento(p: {
   nivelAcceso: "ver" | "editar" | null;
 }): { edita: boolean; administra: boolean } {
   const porGestion = p.gestiona && (p.global || !p.restringido || p.esCreador || p.nivelAcceso === "editar");
-  return { edita: porGestion || p.nivelAcceso === "editar", administra: porGestion };
+  // Quien subió el documento (p. ej. desde la Carpeta de Trabajo de una OT, sin
+  // documento.gestionar) puede corregirlo y subir otra versión, no administrarlo.
+  return { edita: porGestion || p.nivelAcceso === "editar" || p.esCreador, administra: porGestion };
 }
 
 /**

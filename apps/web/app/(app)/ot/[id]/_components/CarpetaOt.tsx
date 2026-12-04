@@ -18,6 +18,7 @@ import { ESTADO_OFICIO } from "@/lib/oficios";
 import { textoMedio } from "@/lib/etiquetas";
 import { useMediosEnvio } from "@/lib/lista-parametro";
 import { descargarAdjunto } from "@/lib/d11";
+import AdjuntarDocumentoOt from "@/components/documentos/AdjuntarDocumentoOt";
 
 export default function CarpetaOt({ otId }: { otId: string }) {
   useMediosEnvio(); // frente f5: textos de los medios de envío (Parámetros del sistema)
@@ -38,10 +39,13 @@ export default function CarpetaOt({ otId }: { otId: string }) {
       setError(e.message);
     }
   }, [otId]);
+  const cargarGestor = useCallback(() => {
+    llamar<any[]>("GET", `/documentos/archivos?otId=${otId}&orden=fecha`).then(setGestor).catch(() => setGestor(null));
+  }, [otId]);
   useEffect(() => {
     cargar();
-    llamar<any[]>("GET", `/documentos/archivos?otId=${otId}&orden=fecha`).then(setGestor).catch(() => setGestor(null));
-  }, [cargar, otId]);
+    cargarGestor();
+  }, [cargar, cargarGestor]);
 
   if (error) return <div className="alert warn" role="alert">{error}</div>;
   if (!c) return <p className="subtitle" style={{ margin: 0 }}>Cargando la carpeta…</p>;
@@ -65,6 +69,42 @@ export default function CarpetaOt({ otId }: { otId: string }) {
         )}
       </div>
 
+      {gestor !== null && !c.archivada && (
+        <div style={{ marginBottom: 8 }}>
+          <AdjuntarDocumentoOt otId={otId} onListo={cargarGestor} />
+        </div>
+      )}
+      {gestor !== null &&
+        seccion(
+          "Documentos de la OT en el gestor documental (emitidos, adjuntos y subidos a mano)",
+          gestor.length,
+          <table className="data">
+            <thead><tr><th>Documento</th><th>Tipo</th><th>Origen</th><th>Fecha</th><th>Versión</th><th /></tr></thead>
+            <tbody>
+              {gestor.map((d: any) => {
+                const anulado = /^(anulad|reemplazad|eliminad)/i.test(String(d.estadoOrigen ?? ""));
+                return (
+                  <tr key={d.id} style={anulado ? { color: "var(--muted)" } : undefined}>
+                    <td>
+                      <span className="codigo">{d.numeroOficial ?? d.codigo}</span> · {d.titulo}
+                      {anulado ? <span className="pill gray" style={{ marginLeft: 6 }}>{d.estadoOrigen}</span> : null}
+                    </td>
+                    <td>{d.tipoNombre ?? "—"}</td>
+                    <td>{d.origen === "SISTEMA" ? "Emitido por el LIMS" : d.origen === "ADJUNTO" ? "Adjunto" : "Subido a mano"}</td>
+                    <td>{fechaDia(d.fechaEmision ?? d.creadoEn)}</td>
+                    <td>{d.versionPublicada ? `v${d.versionPublicada}` : "sin publicar"}</td>
+                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
+                      {d.versionPublicada ? (
+                        <button type="button" className="btn ghost sm" onClick={() => descargarAdjunto(`/documentos/archivos/${d.id}/descargar`, d.archivo || d.codigo).catch((x) => toast.error(x.message))}>Descargar</button>
+                      ) : null}
+                      <Link href={`/documentos/gestor?doc=${d.id}` as any} className="btn ghost sm">Ver</Link>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>,
+        )}
       {seccion(
         "Informes y certificados (todas las versiones)",
         s.documentos.length,
@@ -121,37 +161,6 @@ export default function CarpetaOt({ otId }: { otId: string }) {
           ))}
         </ul>,
       )}
-      {gestor !== null &&
-        seccion(
-          "Gestor documental: todo lo de la OT con su PDF guardado (emitido, adjuntos y subido a mano)",
-          gestor.length,
-          <table className="data">
-            <thead><tr><th>Documento</th><th>Tipo</th><th>Origen</th><th>Fecha</th><th>Versión</th><th /></tr></thead>
-            <tbody>
-              {gestor.map((d: any) => {
-                const anulado = /^(anulad|reemplazad|eliminad)/i.test(String(d.estadoOrigen ?? ""));
-                return (
-                  <tr key={d.id} style={anulado ? { color: "var(--muted)" } : undefined}>
-                    <td>
-                      <span className="codigo">{d.numeroOficial ?? d.codigo}</span> · {d.titulo}
-                      {anulado ? <span className="pill gray" style={{ marginLeft: 6 }}>{d.estadoOrigen}</span> : null}
-                    </td>
-                    <td>{d.tipoNombre ?? "—"}</td>
-                    <td>{d.origen === "SISTEMA" ? "Emitido por el LIMS" : d.origen === "ADJUNTO" ? "Adjunto" : "Subido a mano"}</td>
-                    <td>{fechaDia(d.fechaEmision ?? d.creadoEn)}</td>
-                    <td>{d.versionPublicada ? `v${d.versionPublicada}` : "sin publicar"}</td>
-                    <td style={{ textAlign: "right", whiteSpace: "nowrap" }}>
-                      {d.versionPublicada ? (
-                        <button type="button" className="btn ghost sm" onClick={() => descargarAdjunto(`/documentos/archivos/${d.id}/descargar`, d.archivo || d.codigo).catch((x) => toast.error(x.message))}>Descargar</button>
-                      ) : null}
-                      <Link href={`/documentos/gestor?doc=${d.id}` as any} className="btn ghost sm">Ver</Link>
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>,
-        )}
       {seccion("Muestreos", s.muestreos.length, <ul style={{ margin: 0, paddingLeft: 18, fontSize: 12.5 }}>{s.muestreos.map((m: any) => <li key={m.numero}>Nº {m.numero} · {m.estado} · {fechaDia(m.createdAt)}</li>)}</ul>)}
       {seccion(
         "Órdenes internas",

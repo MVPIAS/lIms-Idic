@@ -146,8 +146,13 @@ export class RegistroDocumentalService implements OnModuleInit, OnModuleDestroy 
     }
   }
 
+  /** Carpeta donde caen los documentos que se adjuntan desde la Carpeta de Trabajo de una OT. */
+  carpetaAdjuntosOt(tenantId: string, unidadId: string | null, fechaOt: Date): Promise<string> {
+    return this.carpetaSistema(this.prisma, { tenantId, unidadId, fechaEmision: fechaOt, grupo: "Documentos adjuntos a las OT" });
+  }
+
   /** Carpeta del sistema para la unidad, el año y el grupo (la crea si falta). */
-  async carpetaSistema(tx: any, d: DocumentoARegistrar): Promise<string> {
+  async carpetaSistema(tx: any, d: Pick<DocumentoARegistrar, "tenantId" | "unidadId" | "fechaEmision" | "grupo">): Promise<string> {
     let unidad: { id: string; codigo: string; nombre: string } | null = null;
     if (d.unidadId) {
       const u = await tx.$queryRawUnsafe(`SELECT id, codigo, nombre FROM unidad WHERE id = $1::uuid`, d.unidadId);

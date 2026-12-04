@@ -121,6 +121,9 @@ export const nombresResponsables = (responsables: unknown): string =>
 
 // ───────────────────── Gestor documental: tipos y origen ─────────────────────
 
+/** Formatos que admite el gestor documental al subir (el servidor vuelve a comprobarlos). */
+export const ACEPTA_GESTOR = ".pdf,.png,.jpg,.jpeg,.docx,.xlsx,.pptx,.doc,.xls,.txt,.csv";
+
 /** Tipo documental del catálogo (GET /documentos/tipos). */
 export interface TipoDocumental {
   codigo: string;

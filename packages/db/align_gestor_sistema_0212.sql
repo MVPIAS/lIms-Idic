@@ -50,6 +50,15 @@ INSERT INTO doc_tipo_documental (codigo, nombre, origen, grupo, orden) VALUES
   ('CERT_PROVEEDOR_CAL',     'Certificado de calibración de proveedor externo', 'ADJUNTO', 'Adjuntos',            60),
   ('ESPECIFICACION_TECNICA', 'Especificación técnica',                      'ADJUNTO', 'Adjuntos',                61),
   ('DOC_OT',                 'Documento de la OT (no informe)',             'ADJUNTO', 'Adjuntos',                62),
+  -- Subidos a mano desde la Carpeta de Trabajo de la OT
+  ('CARTA_CLIENTE',          'Carta o solicitud del cliente',               'MANUAL',  'Documentos de la OT',     80),
+  ('ACTA_RECEPCION',         'Acta o registro de recepción de muestras',    'MANUAL',  'Documentos de la OT',     81),
+  ('CADENA_CUSTODIA',        'Cadena de custodia',                          'MANUAL',  'Documentos de la OT',     82),
+  ('DOC_TRANSPORTE',         'Guía de despacho o documento de transporte',  'MANUAL',  'Documentos de la OT',     83),
+  ('NORMA_CLIENTE',          'Norma o especificación entregada por el cliente', 'MANUAL', 'Documentos de la OT',  84),
+  ('REGISTRO_ENSAYO',        'Registro de ensayo u hoja de trabajo',        'MANUAL',  'Documentos de la OT',     85),
+  ('EVIDENCIA',              'Evidencia fotográfica o registro de terreno', 'MANUAL',  'Documentos de la OT',     86),
+  ('CORRESPONDENCIA',        'Correo o correspondencia',                    'MANUAL',  'Documentos de la OT',     87),
   -- Subidos a mano
   ('PROCEDIMIENTO',          'Procedimiento',                               'MANUAL',  NULL, 100),
   ('INSTRUCTIVO',            'Instructivo',                                 'MANUAL',  NULL, 101),

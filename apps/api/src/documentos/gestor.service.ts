@@ -619,6 +619,31 @@ export class GestorDocumentalService {
     const carpetaId = uuidOpcional(b?.carpetaId, "Carpeta");
     if (!carpetaId) throw new BadRequestException("Indique la carpeta.");
     this.exigirCarpetaManual(await this.carpeta(k, carpetaId));
+    return this.insertarManual(req, k, a, b, carpetaId);
+  }
+
+  /**
+   * Documento adjuntado desde la Carpeta de Trabajo de una OT (§4.6.1/§4.6.2):
+   * cualquier persona que trabaje la OT (documento.ver con la OT en su alcance)
+   * sube el archivo con la misma ficha que en el gestor (tipo, título,
+   * descripción, muestra, análisis). Queda en «Documentos del sistema / Unidad
+   * / Año de la OT / Documentos adjuntos a las OT», vinculado a la OT; lo
+   * edita quien lo subió. Con la carpeta física archivada ya no se adjunta.
+   * `carpetaDe` resuelve (o crea) esa carpeta para la unidad y la fecha de la OT.
+   */
+  async adjuntarAOt(req: any, otId: string, archivo: Archivo, b: any, carpetaDe: (unidadId: string | null, fecha: Date) => Promise<string>) {
+    const k = await this.ctx(req);
+    const o = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT unidad_principal, created_at, carpeta_archivada_at FROM orden_trabajo WHERE id = $1::uuid AND tenant_id = $2::uuid`, otId, k.tenantId);
+    if (!o.length) throw new NotFoundException("OT no encontrada.");
+    await this.alcance.exigirUnidad(req, o[0].unidad_principal, "la OT", "documento.ver");
+    if (o[0].carpeta_archivada_at) throw new ConflictException("La Carpeta de Trabajo de esta OT ya está archivada: no admite documentos nuevos.");
+    const a = this.validarArchivo(archivo);
+    const carpetaId = await carpetaDe(o[0].unidad_principal ?? null, o[0].created_at);
+    return this.insertarManual(req, k, a, { ...b, otId, otCodigo: undefined }, carpetaId);
+  }
+
+  private async insertarManual(req: any, k: Contexto, a: { nombre: string; mime: string; datos: Buffer }, b: any, carpetaId: string) {
     const titulo = texto(b?.titulo, 200, "el título") ?? a.nombre.replace(/\.[^.]+$/, "");
     const v = await this.vinculos(k, req, b);
     const tipo = await this.tipoManual(b?.tipo);

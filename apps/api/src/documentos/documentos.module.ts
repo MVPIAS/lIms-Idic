@@ -377,6 +377,18 @@ export class GestorDocumentalController {
     return this.g.crear(req, archivo, b);
   }
 
+  /**
+   * Adjuntar un documento a una OT desde su Carpeta de Trabajo: basta con
+   * documento.ver y la OT en el alcance (el servicio lo comprueba).
+   */
+  @Post("ot/:otId")
+  @RequierePermiso("documento.ver")
+  @UseInterceptors(SUBIDA)
+  adjuntarAOt(@Param("otId", UUID) otId: string, @UploadedFile() archivo: any, @Body() b: any, @Req() req: any) {
+    const tenantId = req.user?.tenantId;
+    return this.g.adjuntarAOt(req, otId, archivo, b, (unidadId, fecha) => this.reg.carpetaAdjuntosOt(tenantId, unidadId, fecha));
+  }
+
   @Get("archivos/:id")
   @RequierePermiso("documento.ver")
   ver(@Param("id", UUID) id: string, @Req() req: any) {

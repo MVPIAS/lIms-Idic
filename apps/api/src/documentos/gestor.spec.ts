@@ -76,4 +76,9 @@ describe("gestor documental · derechos por documento (§4.6.3)", () => {
     expect(derechosDocumento({ ...g, restringido: true, global: true }).administra).toBe(true);
     expect(derechosDocumento({ ...g, restringido: true, nivelAcceso: "editar" }).administra).toBe(true);
   });
+
+  it("quien subió el documento lo edita aunque no gestione el gestor, pero no lo administra", () => {
+    const r = derechosDocumento({ gestiona: false, global: false, restringido: false, esCreador: true, nivelAcceso: null });
+    expect(r).toEqual({ edita: true, administra: false });
+  });
 });

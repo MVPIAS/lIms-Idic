@@ -14,7 +14,7 @@ import { llamar, qs } from "@/lib/laboratorio";
 import { subirFormulario, descargarAdjunto } from "@/lib/d11";
 import { fechaHora } from "@/lib/format";
 import { leerAcceso } from "@/lib/admin";
-import { origenDoc, estadoOrigenAnulado, tiposAgrupados, type TipoDocumental } from "@/lib/documentos";
+import { ACEPTA_GESTOR, origenDoc, estadoOrigenAnulado, tiposAgrupados, type TipoDocumental } from "@/lib/documentos";
 import { toast } from "@/components/ui/feedback";
 
 interface Carpeta {
@@ -105,7 +105,7 @@ const ESTADO_VERSION: Record<string, { texto: string; pill: string }> = {
   PUBLICADA: { texto: "Publicada", pill: "green" },
   REEMPLAZADA: { texto: "Reemplazada", pill: "gray" },
 };
-const ACEPTA = ".pdf,.png,.jpg,.jpeg,.docx,.xlsx,.pptx,.doc,.xls,.txt,.csv";
+const ACEPTA = ACEPTA_GESTOR;
 const POR_PAGINA = 50;
 const tamano = (b: number) => (b < 1024 ? `${b} B` : b < 1048576 ? `${(b / 1024).toFixed(0)} KB` : `${(b / 1048576).toFixed(1)} MB`);
 
