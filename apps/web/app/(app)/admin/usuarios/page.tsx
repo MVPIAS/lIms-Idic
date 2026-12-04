@@ -670,6 +670,13 @@ function TabPuntuales({ usuario, unidades, delegada }: { usuario: Usuario; unida
     return l.slice(0, 200);
   }, [buscar, catalogo]);
   const elegido = catalogo.find((p) => p.id === f.permisoId);
+  // La lista filtrada siempre deja un permiso elegido: si el buscador oculta el
+  // elegido, se toma el primero visible (antes el navegador lo resaltaba sin
+  // elegirlo y «Dar permiso» quedaba apagado sin explicación).
+  useEffect(() => {
+    if (!filtrados.some((p) => p.id === f.permisoId)) setF((x) => ({ ...x, permisoId: filtrados[0]?.id ?? "" }));
+  }, [filtrados, f.permisoId]);
+  const falta = !f.permisoId ? "Elija el permiso." : delegada && !f.unidadId ? "Elija la unidad donde vale." : f.motivo.trim().length < 5 ? "Escriba el motivo (al menos 5 caracteres)." : "";
 
   async function crear() {
     if (!f.permisoId) { toast.error("Elija el permiso."); return; }
@@ -731,9 +738,10 @@ function TabPuntuales({ usuario, unidades, delegada }: { usuario: Usuario; unida
           </Campo>
         </div>
         <div className="flex gap-2 mt-3">
-          <button className="btn primary sm" disabled={ocupado || !f.permisoId || f.motivo.trim().length < 5 || (delegada && !f.unidadId)} onClick={crear}>
+          <button className="btn primary sm" disabled={ocupado || !!falta} onClick={crear}>
             {f.efecto === "CONCEDER" ? "Dar permiso" : "Quitar permiso"}
           </button>
+          {falta && <small className="text-[11px] text-[var(--muted)] self-center">{falta}</small>}
         </div>
       </div>
       <div className="card" style={{ marginBottom: 0 }}>

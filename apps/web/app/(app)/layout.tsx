@@ -55,12 +55,12 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
         <div className="login-card">
           <h2 style={{ fontSize: 20, fontWeight: 700, color: "var(--primary)", margin: "0 0 4px" }}>Cuenta sin perfil</h2>
           <p className="subtitle" style={{ marginBottom: 14 }}>
-            Hola{usuario?.nombreCompleto ? `, ${usuario.nombreCompleto}` : ""}. Su cuenta aún no tiene un perfil asignado; el
-            administrador del LIMS debe asignárselo.
+            Hola{usuario?.nombreCompleto ? `, ${usuario.nombreCompleto}` : ""}. Su cuenta aún no tiene un perfil asignado: se lo
+            asigna Administración o la jefatura de su departamento.
           </p>
           <div className="alert info" style={{ fontSize: 12 }}>
-            Su ficha ya quedó registrada en Administración › Usuarios. Cuando el administrador le asigne su rol y su unidad,
-            salga y vuelva a entrar.
+            Su ficha ya quedó registrada en Administración › Usuarios. Cuando le asignen su rol y su unidad, salga y vuelva
+            a entrar.
           </div>
           <button type="button" className="btn primary sm" style={{ marginTop: 12 }} onClick={() => api.logout()}>Salir</button>
         </div>
