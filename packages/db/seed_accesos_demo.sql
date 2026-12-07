@@ -87,7 +87,8 @@ SELECT 'demo.' || lower(u.codigo) || '.jefe',
   FROM unidad u
  WHERE u.activa
    AND u.codigo IN ('DCO','DQO','DSA','BPCH',          -- departamentos
-                    'SQU','SAL','SVE','SEM','SAM','SCC') -- secciones
+                    'SQU','SAL','SVE','SEM','SAM','SCC',  -- secciones
+                    'SVT')  -- Sección Ventas: revisa la cotización (esquema IDIC 02-12-2026)
 ON CONFLICT DO NOTHING;
 
 -- --- Laboratorios: jefe + revisor + 2 analistas (metrólogos en Metrología) ----
