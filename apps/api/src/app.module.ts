@@ -72,6 +72,7 @@ import { ReglasCapturaModule } from "./formularios/reglas-captura.service";
 import { IntegracionModule } from "./integracion/integracion.module";
 import { IntegracionArmasModule } from "./integracion/armas/integracion-armas.module";
 import { SistemaModule } from "./sistema/sistema.module";
+import { CABECERAS_REDACTADAS } from "./common/log-redaccion";
 
 /**
  * En desarrollo embellecemos los logs con `pino-pretty`, pero es una
@@ -100,6 +101,8 @@ function prettyTransport() {
       pinoHttp: {
         level: process.env.LOG_LEVEL ?? "info",
         transport: prettyTransport(),
+        // SAST-32: nunca al log el JWT, las cookies ni las firmas de integración.
+        redact: { paths: CABECERAS_REDACTADAS, censor: "[REDACTADO]" },
       },
     }),
     // Rate limiting global. UN SOLO throttler: en @nestjs/throttler v5 CADA
