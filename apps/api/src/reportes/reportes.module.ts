@@ -286,7 +286,18 @@ const ETIQUETA_FORMATO: Record<string, string> = {
   factura: "Facturas",
   certificado: "Certificados",
 };
-const etiquetaEntidad = (k: string) => ENTIDADES[k]?.etiqueta ?? ETIQUETA_FORMATO[k] ?? k;
+const etiquetaEntidad = (k: string) => entidadDef(k)?.etiqueta ?? ETIQUETA_FORMATO[k] ?? k;
+
+/**
+ * SAST-05: búsquedas en las listas blancas solo por claves PROPIAS. Con `in` o
+ * con ENTIDADES[x] también valían claves heredadas del prototipo (toString,
+ * constructor), que acababan en un 500.
+ */
+export function entidadDef(clave: unknown): EntidadDef | undefined {
+  const k = String(clave ?? "");
+  return Object.hasOwn(ENTIDADES, k) ? ENTIDADES[k] : undefined;
+}
+export const esColumna = (def: EntidadDef, c: string) => Object.hasOwn(def.columnas, c);
 
 /** Valor de celda para el Excel: números como números, fechas legibles. */
 function celdaXlsx(v: unknown): Celda {
@@ -811,7 +822,7 @@ export class ReportesController extends ReportesBase {
   ) {
     const tenantId = this.tenantId(req);
 
-    const def = ENTIDADES[String(entidad ?? "")];
+    const def = entidadDef(entidad);
     if (!def) {
       throw new BadRequestException(
         `entidad inválida. Válidas: ${Object.keys(ENTIDADES).join(", ")}`,
@@ -829,7 +840,7 @@ export class ReportesController extends ReportesBase {
       .filter(Boolean);
     const claves = solicitados.length ? solicitados : Object.keys(def.columnas);
 
-    const invalidos = claves.filter((c) => !(c in def.columnas));
+    const invalidos = claves.filter((c) => !esColumna(def, c));
     if (invalidos.length) {
       throw new BadRequestException(
         `campos no permitidos para '${entidad}': ${invalidos.join(", ")}. Permitidos: ${Object.keys(def.columnas).join(", ")}`,
@@ -1009,11 +1020,11 @@ export class ReportesController extends ReportesBase {
   private validarPlantilla(b: any) {
     const nombre = typeof b?.nombre === "string" ? b.nombre.trim() : "";
     if (!nombre || nombre.length > 120) throw new BadRequestException("Indique un nombre (máx. 120 caracteres).");
-    const def = ENTIDADES[String(b?.entidad ?? "")];
+    const def = entidadDef(b?.entidad);
     if (!def) throw new BadRequestException(`entidad inválida. Válidas: ${Object.keys(ENTIDADES).join(", ")}`);
     const campos: string[] = Array.isArray(b?.campos) ? b.campos.map(String) : [];
     if (!campos.length) throw new BadRequestException("Elija al menos una columna.");
-    const malos = campos.filter((c) => !(c in def.columnas));
+    const malos = campos.filter((c) => !esColumna(def, c));
     if (malos.length) throw new BadRequestException(`campos no permitidos: ${malos.join(", ")}`);
     const f = b?.filtros ?? {};
     const filtros: Record<string, unknown> = {};
