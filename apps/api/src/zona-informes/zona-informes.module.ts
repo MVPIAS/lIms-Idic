@@ -147,11 +147,12 @@ export class ZonaInformesController {
     if (!def) throw new NotFoundException("Informe no encontrado");
     if (!tienePermiso(req, def.permiso)) throw new ForbiddenException(`Permiso insuficiente. Requiere: ${def.permiso}`);
     if (!filtrosDe(def).includes("proyecto")) return [];
+    // SAST-13: un perfil acotado solo ve los proyectos con alguna OT de sus unidades.
+    const unidades = await this.alcance.filtroUnidades(req, def.permiso);
     const filas = await this.prisma.$queryRawUnsafe<{ id: string; codigo: string; nombre: string; activo: boolean; cliente: string | null }[]>(
-      `SELECT p.id::text AS id, p.codigo, p.nombre, COALESCE(p.activo, TRUE) AS activo, c.razon_social AS cliente
-         FROM proyecto p LEFT JOIN cliente c ON c.id = p.cliente_id
-        WHERE p.tenant_id = $1::uuid ORDER BY COALESCE(p.activo, TRUE) DESC, p.created_at DESC LIMIT 1000`,
+      SQL_PROYECTOS_ZONA,
       req?.user?.tenantId,
+      unidades,
     );
     return filas.map((f) => ({ valor: f.id, texto: `${f.codigo} · ${f.nombre}${f.cliente ? ` (${f.cliente})` : ""}${f.activo ? "" : " · inactivo"}` }));
   }
@@ -162,7 +163,11 @@ export class ZonaInformesController {
     // El filtro «Proyecto» se anota con su código, no con el id.
     const filtros: Record<string, unknown> = { ...r.filtros };
     if (r.filtros.proyecto) {
-      const p = await this.prisma.$queryRawUnsafe<{ t: string }[]>(`SELECT codigo || ' · ' || nombre AS t FROM proyecto WHERE id = $1::uuid`, r.filtros.proyecto);
+      const p = await this.prisma.$queryRawUnsafe<{ t: string }[]>(
+        `SELECT codigo || ' · ' || nombre AS t FROM proyecto WHERE id = $1::uuid AND tenant_id = $2::uuid`,
+        r.filtros.proyecto,
+        req?.user?.tenantId,
+      );
       if (p[0]) filtros.proyecto = p[0].t;
     }
     if (r.filtros.origen) filtros.origen = r.filtros.origen === "MIGRACION" ? "OT migradas" : "OT nuevas";
@@ -172,6 +177,21 @@ export class ZonaInformesController {
     res.send(b);
   }
 }
+
+/**
+ * Proyectos del filtro «Proyecto» (SAST-13): del tenant ($1) y, si $2 no es null
+ * (perfil acotado), solo los que tienen alguna OT de esas unidades (laboratorio
+ * responsable o destino de una orden interna), la misma regla que los informes.
+ */
+export const SQL_PROYECTOS_ZONA = `SELECT p.id::text AS id, p.codigo, p.nombre, COALESCE(p.activo, TRUE) AS activo, c.razon_social AS cliente
+   FROM proyecto p LEFT JOIN cliente c ON c.id = p.cliente_id
+  WHERE p.tenant_id = $1::uuid
+    AND ($2::uuid[] IS NULL OR EXISTS (
+          SELECT 1 FROM orden_trabajo o
+           WHERE o.proyecto_id = p.id
+             AND (o.unidad_principal = ANY($2::uuid[])
+                  OR EXISTS (SELECT 1 FROM orden_interna oix WHERE oix.ot_id = o.id AND oix.deleted_at IS NULL AND oix.destino_lab = ANY($2::uuid[])))))
+  ORDER BY COALESCE(p.activo, TRUE) DESC, p.created_at DESC LIMIT 1000`;
 
 /** Fechas a texto DD-MM-AAAA (o con hora, en hora de Chile), números a número, códigos a texto legible. */
 export function normalizar(def: InformeFijo, f: Record<string, unknown>): Record<string, unknown> {
