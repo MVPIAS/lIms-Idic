@@ -161,16 +161,21 @@ docker --version && docker compose version   # debe responder ambas
 
 ### 3.2 Cortafuegos
 
+Use el guion del kit `endurecer-servidor.sh` (§3.5). Crea una tabla propia de nftables con **política DROP**: 80/443 solo desde la red de usuarios, 22 solo desde la red de administración y, mientras exista el soporte por ZeroTier, su puerto UDP 9993. Filtra también los puertos que publica Docker (80/443 de Caddy), que **no** pasan por la cadena INPUT y que `ufw` no ve: por eso no se recomienda `ufw` en este servidor.
+
 ```bash
-sudo ufw allow 22/tcp      # administración (restrinja el origen si es posible)
-sudo ufw allow 80/tcp      # redirección a HTTPS
-sudo ufw allow 443/tcp     # LIMS
-sudo ufw --force enable
-sudo ufw status verbose
+# En /etc/lims-idic/endurecer.conf (o en el .env del LIMS):
+ENDURECER_RED_USUARIOS="10.20.0.0/16"          # quién abre el LIMS (80/443)
+ENDURECER_RED_ADMIN="10.99.0.0/24"             # quién entra por SSH (22)
+ENDURECER_ZEROTIER=si                          # solo mientras exista el soporte remoto
+ENDURECER_RED_ZEROTIER="<red ZeroTier>/24"
+
+sudo ./endurecer-servidor.sh --simular --sin-ssh --sin-fail2ban --sin-actualizaciones   # revisar
+sudo ./endurecer-servidor.sh --sin-ssh --sin-fail2ban --sin-actualizaciones             # aplicar
+sudo nft list table inet lims_idic
 ```
 
-> **Recomendación.** Limite el acceso SSH a la subred de administración:
-> `sudo ufw allow from 10.x.x.0/24 to any port 22 proto tcp`
+No toca el resto de reglas (las de Docker siguen intactas) y se recarga en cada arranque con `lims-cortafuegos.service`. Si la sesión SSH desde la que se ejecuta no está en `ENDURECER_RED_ADMIN`, **no lo aplica** (para no dejarle fuera).
 
 ### 3.3 Hora del sistema (no es un detalle menor)
 
@@ -191,6 +196,23 @@ El instalador puede diagnosticar sin tocar nada:
 ```bash
 sudo ./instalar-onpremise.sh --solo-verificar
 ```
+
+### 3.5 Endurecimiento del sistema operativo (opcional, recomendado)
+
+`endurecer-servidor.sh` (en la raíz del kit) corrige los hallazgos del pentest de infraestructura del servidor. Es **idempotente** y con `--simular` solo muestra lo que haría. Cada parte se puede omitir (`--sin-cortafuegos`, `--sin-ssh`, `--sin-fail2ban`, `--sin-actualizaciones`).
+
+| Parte | Qué deja | Hallazgo |
+|---|---|---|
+| Cortafuegos | nftables, política DROP (§3.2) | INF-45 |
+| SSH | `/etc/ssh/sshd_config.d/10-lims-endurecido.conf`: `PasswordAuthentication no`, `PermitRootLogin no`, `X11Forwarding no`, `AllowTcpForwarding no`, sin compresión, solo KEX/cifrados/MAC modernos; `AllowUsers` si se define `ENDURECER_SSH_USUARIOS` | INF-37..41 |
+| fail2ban | Jaula `sshd` (si el paquete está en el repositorio interno) | INF-43 |
+| Actualizaciones | `unattended-upgrades` solo de seguridad, **sin reinicio automático** y sin tocar Docker | INF-46/47 |
+
+Protecciones: **no desactiva la contraseña de SSH** si la cuenta que lo ejecuta no tiene una llave en `~/.ssh/authorized_keys` (aplica el resto y avisa); valida con `sshd -t` y `nft -c` antes de activar; deja copia de cada fichero anterior (`*.lims-antes-<fecha>`). Tras aplicar la parte SSH, **pruebe a entrar desde otra terminal antes de cerrar la sesión actual**.
+
+**No modifica `/etc/sudoers.d`**: por decisión del IDIC (09-12-2026) se mantiene sudo sin contraseña para las cuentas de instalación; el hallazgo INF-48 queda abierto (§12.5).
+
+**Parches mensuales.** Si el servidor no tiene salida a Internet ni espejo apt interno, `unattended-upgrades` no puede descargar nada: programe una ventana mensual con `apt update && apt full-upgrade` desde el repositorio interno (incluidos `docker-ce` y `containerd`, que se excluyen del automático porque reiniciarlos detiene el LIMS) y reinicie si existe `/var/run/reboot-required`.
 
 ---
 
@@ -316,9 +338,9 @@ sudo ./instalar-onpremise.sh
 2. **Integridad**: verifica el SHA-256 de cada artefacto. Si uno falla, **aborta**.
 3. **Carga de imágenes**: `docker load` de cada `.tar.gz`. Sin red.
 4. **Código y configuración** a `/opt/lims-idic`.
-5. **`.env`**: lo genera con `openssl rand` o valida el existente. **Falla si un secreto está vacío, es corto o conserva un valor de ejemplo.** Si un `.env` de una versión anterior no trae `METABASE_LECTURA_PASSWORD`, la genera (sin mostrarla).
+5. **`.env`**: lo genera con `openssl rand` o valida el existente. **Falla si un secreto está vacío, es corto o conserva un valor de ejemplo.** Si un `.env` de una versión anterior no trae `METABASE_LECTURA_PASSWORD`, `LIMS_APP_PASSWORD` o `METABASE_DB_PASSWORD`, las genera (sin mostrarlas). En una instalación de producción (sin `--con-datos-demo`) **retira** `ACCESOS_DEMO`, `ACCESOS_DEMO_CLAVE` y `ACCESOS_DEMO_MOSTRAR_CLAVE` si el `.env` los traía.
 6. **Datos y certificado**: crea el árbol y valida que certificado y clave se correspondan y cubran `DOMAIN` (si el certificado se sustituyó después del último arranque, reinicia Caddy en el paso 7 para que lo sirva). Decide si activa el BI (`BI_ACTIVO`, §5.7) y deja `URL_BI` coherente con esa decisión.
-7. **Arranque**: `docker compose up -d`, sin build y sin pull.
+7. **Arranque**: primero solo PostgreSQL; crea o ajusta los roles `lims_app` y `lims_metabase` (§5.9) y la base de Metabase; después `docker compose up -d` del resto. Sin build y sin pull.
 8. **Base de datos**: aplica todos los SQL del manifiesto `packages/db/ORDEN_SQL.txt` en su orden (§5.5). Si falta alguno en el kit, **aborta**. Los errores SQL se cuentan y se listan al final; con `--estricto` el primero detiene la instalación.
 9. **BI, administrador y temporizadores**: si el BI está activado, habilita el usuario de solo lectura `lims_lectura` (§5.7); crea el usuario `admin` **solo si no existe** (§5.8) y activa respaldo y chequeo.
 10. **Verificación final**: espera a que cada servicio esté en marcha y sano y pide la pantalla de ingreso a través del proxy. Si el LIMS no está en condiciones de uso termina con **INSTALACIÓN INCOMPLETA** y código de error; ya no muestra el mensaje de éxito con un servicio caído. Metabase tarda varios minutos en su primer arranque: si aún no está sano, avisa sin dar la instalación por fallida.
@@ -397,6 +419,8 @@ El contenedor de Metabase se levanta siempre, pero el BI solo queda **activado**
 
 Para activarlo más tarde: obtenga un certificado con `bi.<dominio>` en el SAN (§4.2) o ponga `BI_ACTIVO=si`, y **vuelva a ejecutar el instalador** (es idempotente).
 
+**Solo desde la red interna.** Metabase publica su versión y su configuración sin sesión, y eso no se puede ocultar. Caddy solo deja llegar a `bi.<dominio>` a las redes de `BI_IPS_PERMITIDAS` (separadas por espacio; por defecto, solo direcciones privadas); el resto recibe **403** sin tocar Metabase. Recomendado: solo la red de los usuarios del BI, p. ej. `BI_IPS_PERMITIDAS=10.20.30.0/24`. Tras cambiarla: `docker compose ... up -d caddy`.
+
 Último paso, manual (necesita el administrador de Metabase que usted elija): dar de alta la base del LIMS y los tableros iniciales.
 
 ```bash
@@ -421,20 +445,35 @@ sudo docker compose -f docker-compose.onpremise.yml --env-file .env exec api \
   node dist/cli/crear-admin.js --usuario admin --restablecer
 ```
 
+### 5.9 Roles de base de datos
+
+Ninguna aplicación entra en PostgreSQL como superusuario (pentest INF-81/85):
+
+| Rol | Quién lo usa | Qué puede |
+|---|---|---|
+| `POSTGRES_USER` (`lims`) | Instalador, SQL de `ORDEN_SQL.txt`, respaldos, mantenimiento | Dueño de todo (superusuario). **La API no lo usa** |
+| `lims_app` | La API (`DATABASE_URL`) | Solo `SELECT/INSERT/UPDATE/DELETE` en las tablas, secuencias y funciones; sin `SUPERUSER`, `CREATEROLE` ni `CREATEDB`, y sin crear objetos. Contraseña `LIMS_APP_PASSWORD` |
+| `lims_metabase` | Metabase, para **su** base interna (`METABASE_DB`) | Dueño solo de esa base. Contraseña `METABASE_DB_PASSWORD` |
+| `lims_lectura` | Metabase, para **leer** la base del LIMS | Solo lectura, sin secretos (§5.7) |
+
+Los permisos de `lims_app` los da `align_rol_app_0912.sql` (último del manifiesto) con `ALTER DEFAULT PRIVILEGES`: las tablas que añadan versiones futuras quedan cubiertas sin tocar nada. Tras una restauración, `post-restauracion.sh` los repone (§7.4). Las contraseñas viajan a `psql` por variable de entorno y con `log_statement=none`: no quedan en `ps` ni en el registro de PostgreSQL.
+
 ## 6. Verificación
 
-Recorra esta lista tras instalar. **No dé el sistema por entregado hasta que los ocho puntos pasen.**
+Recorra esta lista tras instalar. **No dé el sistema por entregado hasta que los diez puntos pasen.**
 
 | # | Comprobación | Orden | Esperado |
 |---|---|---|---|
 | 1 | Contenedores | `docker compose -f /opt/lims-idic/docker-compose.onpremise.yml ps` | 7, todos `running`/`healthy` |
-| 2 | API | `curl -k https://$DOMAIN/api/health` | `{"status":"ok",...}` |
+| 2 | API | `curl -k https://$DOMAIN/api/health` | `{"status":"ok"}` (sin más detalle; el detalle está en `/api/health/detalle`, con sesión de administración) |
 | 3 | Certificado | `echo \| openssl s_client -connect localhost:443 -servername $DOMAIN 2>/dev/null \| openssl x509 -noout -subject -dates` | CN y fechas correctos |
 | 4 | Base de datos | `docker exec lims-postgres psql -U lims -d lims_idic -c "SELECT count(*) FROM metodo"` | > 100 métodos |
 | 5 | Puertos | `ss -tlnp \| grep -E ':(5432\|6379\|9000)'` | **Vacío**: no deben estar publicados |
 | 6 | Web | Abrir `https://<dominio>` e iniciar sesión con `admin` y su contraseña temporal (§5.8) | Entra sin aviso de certificado y pide cambiar la contraseña antes de seguir |
 | 7 | Respaldo | `sudo /opt/lims-idic/scripts/backup/backup.sh --tipo diario` | "COPIA CORRECTA Y VERIFICADA" |
 | 8 | Chequeo | `sudo /opt/lims-idic/monitorizacion/chequeo-salud.sh --verboso` | "Todo correcto" |
+| 9 | Redes | `docker run --rm --network lims-idic-frontend postgres:16.16-alpine pg_isready -h postgres -t 3` | `no response` o error de nombre: PostgreSQL no se alcanza desde la red de Caddy |
+| 10 | Redis | `docker exec lims-redis redis-cli ping` | `NOAUTH`: Redis exige contraseña |
 
 > **El punto 5 es de seguridad.** Si aparece algo, alguien ha añadido `ports:` a un servicio interno y ha expuesto la base de datos a la red del cuartel.
 
@@ -454,11 +493,14 @@ sudo /opt/lims-idic/monitorizacion/chequeo-salud.sh --probar-correo
 
 | Fichero | Contenido | Por qué |
 |---|---|---|
-| `lims_idic-<fecha>.dump` | PostgreSQL (`pg_dump -Fc -Z6`) | Todo el laboratorio: muestras, ensayos, resultados, custodia |
-| `minio-<fecha>.tar.gz` | Objetos de MinIO | Hoy MinIO no guarda nada (§1.2): los documentos van dentro del dump. Se respalda por si una versión futura lo usa |
-| `config-<fecha>.tar.gz` | `.env`, certificados, compose | **Sin el `.env`, un dump no reconstruye el servicio**: otro `JWT_SECRET` invalida las sesiones y se pierden las claves de respaldo (`RESPALDO_CLAVE`) y del BI |
+| `lims_idic-<fecha>.dump.enc` | PostgreSQL (`pg_dump -Fc -Z6`), cifrado | Todo el laboratorio: muestras, ensayos, resultados, custodia |
+| `metabase-<fecha>.dump.enc` | Base interna de Metabase, cifrada | Paneles y consultas del BI |
+| `minio-<fecha>.tar.gz.enc` | Objetos de MinIO, cifrados | Hoy MinIO no guarda nada (§1.2): los documentos van dentro del dump. Se respalda por si una versión futura lo usa |
+| `config-<fecha>.tar.gz.enc` | `.env`, certificados, compose, cifrados | **Sin el `.env`, un dump no reconstruye el servicio**: otro `JWT_SECRET` invalida las sesiones y se pierden las claves de respaldo (`RESPALDO_CLAVE`) y del BI |
 | `SHA256SUMS` | Checksums | Detección de corrupción |
 | `MANIFIESTO.txt` | Fecha, versión, tipo | Trazabilidad |
+
+**Todo va cifrado** (pentest INF-77/78) con `RESPALDO_CLAVE` del `.env`: AES-256 con clave derivada por PBKDF2 (600 000 iteraciones), el mismo esquema que la exportación portable (§7.8). El volcado se cifra **en la tubería**, sin pasar por el disco en claro; los ficheros quedan con permisos 600 en directorios 700. Lo mismo vale para los basebackups (`base.tar.gz.enc`, `pg_wal.tar.gz.enc`) y para el volcado de seguridad previo a una restauración. **Guarde `RESPALDO_CLAVE` fuera del servidor** (sobre lacrado o gestor de claves del IDIC): sin ella ninguna copia se puede restaurar. `restore.sh` y `restore-pitr.sh` descifran solos con la clave del `.env`; las copias antiguas en claro se siguen aceptando.
 
 ### 7.2 Rotación GFS
 
@@ -468,7 +510,7 @@ Se hace **un solo `pg_dump` al día**. La copia nace como diaria y se *promocion
 
 ### 7.3 Verificación de integridad
 
-Una copia que no se puede restaurar no es una copia. `backup.sh` **no da por buena** una copia hasta que `pg_restore --list` recorre la tabla de contenidos del dump y encuentra más de 100 objetos. Un `pg_dump` interrumpido a medias produce un fichero de tamaño convincente pero ilegible: comprobar solo el tamaño no detecta ese caso. **Si la verificación falla, la copia se descarta y se emite una alerta.**
+Una copia que no se puede restaurar no es una copia. `backup.sh` **no da por buena** una copia hasta que la descifra en memoria y `pg_restore --list` recorre la tabla de contenidos del dump y encuentra más de 100 objetos (lo que también prueba que la clave es la buena). Un `pg_dump` interrumpido a medias produce un fichero de tamaño convincente pero ilegible: comprobar solo el tamaño no detecta ese caso. **Si la verificación falla, la copia se descarta y se emite una alerta.**
 
 ### 7.4 Simulacro de restauración (trimestral, obligatorio)
 
@@ -486,9 +528,9 @@ docker exec lims-postgres psql -U lims -d postgres -c 'DROP DATABASE "simulacro_
 
 El script muestra el recuento de filas por tabla para contrastarlo con la producción. **Registre el resultado en el libro de operación del IDIC.**
 
-`--desde` acepta un directorio de copia (busca su `lims_idic-*.dump`) **o la ruta de cualquier volcado `.dump`** en formato personalizado de `pg_dump` (`-Fc`), por ejemplo el que sale de una recuperación PITR (`PITR.md` §7). El script comprueba que el fichero exista y sea de verdad un volcado de ese formato antes de tocar nada.
+`--desde` acepta un directorio de copia (busca su `lims_idic-*.dump.enc`, o `.dump` en copias antiguas) **o la ruta de cualquier volcado `.dump` o `.dump.enc`** en formato personalizado de `pg_dump` (`-Fc`), por ejemplo el que sale de una recuperación PITR (`PITR.md` §7). El script comprueba que el fichero exista y sea de verdad un volcado de ese formato antes de tocar nada.
 
-**Ajustes post-restauración.** El volcado se restaura con `--no-owner --no-privileges`, así que no trae la zona horaria por defecto de la base ni los permisos del usuario de solo lectura del BI (`lims_lectura`). Al terminar, `restore.sh` ejecuta `scripts/backup/post-restauracion.sh`, que reaplica los SQL de ajuste de su lista (hoy `align_zona_horaria.sql` y `align_brechas_6.sql`, ambos idempotentes; `post-restauracion.sh --listar` los muestra). Si restaura de otra forma (a mano, o con `restaurar-portable.sh --a-bd`), ejecútelo usted:
+**Ajustes post-restauración.** El volcado se restaura con `--no-owner --no-privileges`, así que no trae la zona horaria por defecto de la base ni los permisos del usuario de solo lectura del BI (`lims_lectura`). Al terminar, `restore.sh` ejecuta `scripts/backup/post-restauracion.sh`, que reaplica los SQL de ajuste de su lista (hoy `align_zona_horaria.sql`, `align_brechas_6.sql` y `align_rol_app_0912.sql`, los permisos del rol de la API; todos idempotentes; `post-restauracion.sh --listar` los muestra). Si restaura de otra forma (a mano, o con `restaurar-portable.sh --a-bd`), ejecútelo usted:
 
 ```bash
 sudo /opt/lims-idic/scripts/backup/post-restauracion.sh <base>
@@ -507,10 +549,10 @@ Salvaguardas del script:
 
 1. Verifica los checksums y la legibilidad del dump; si fallan, **no restaura**.
 2. Exige teclear literalmente `RESTAURAR PRODUCCION`. No basta con "s".
-3. **Respalda el estado actual antes de sobrescribirlo** (`pre-restauracion-<fecha>.dump`). Si la copia elegida resulta ser la equivocada, ese fichero es la única vuelta atrás.
+3. **Respalda el estado actual antes de sobrescribirlo** (`pre-restauracion-<fecha>.dump.enc`, cifrado). Si la copia elegida resulta ser la equivocada, ese fichero es la única vuelta atrás.
 4. Detiene `api` y `web` para liberar conexiones (si no, el `DROP DATABASE` falla).
 5. Verifica el resultado y muestra el recuento por tabla.
-6. Reaplica los ajustes post-restauración (zona horaria y permisos de `lims_lectura`, §7.4) antes de volver a arrancar `api` y `web`.
+6. Reaplica los ajustes post-restauración (zona horaria y permisos de `lims_lectura` y `lims_app`, §7.4) antes de volver a arrancar `api` y `web`.
 
 Los objetos de MinIO **no** se restauran salvo que añada `--con-minio`. Hoy MinIO no guarda documentos del LIMS (§1.2), así que normalmente no hace falta.
 
@@ -767,6 +809,7 @@ sudo /opt/lims-idic/scripts/backup/restore.sh --desde <copia> --sobre-produccion
 ```
 kit-lims-idic-<versión>/
 ├── instalar-onpremise.sh        Instalador (idempotente)
+├── endurecer-servidor.sh       Endurecimiento opcional del SO (§3.5)
 ├── GUIA_ONPREMISE.md            Este documento
 ├── PITR.md                      WAL archiving y recuperación a un instante (§7.7)
 ├── MANIFIESTO.txt               Versión, digests de origen y checksums
@@ -782,6 +825,7 @@ kit-lims-idic-<versión>/
 │   ├── scripts/backup/          backup.sh, restore.sh, post-restauracion.sh (pg_dump/GFS)
 │   │                            archive-wal.sh, basebackup.sh, restore-pitr.sh (PITR)
 │   │                            exportar-portable.sh, restaurar-portable.sh (SQL/CSV cifrado)
+│   │                            cifrado.sh (cifrado común de todas las copias)
 │   └── scripts/metabase/        crear-usuario-lectura.sh, configurar-metabase.py (BI, §5.7)
 └── conf/
     ├── Caddyfile.onpremise      TLS propio, sin ACME
@@ -854,11 +898,14 @@ docker exec -it lims-postgres psql -U lims -d lims_idic
 3. **Servidor único.** Sin alta disponibilidad: una avería de hardware implica restaurar en otro equipo (§11.3). Un LIMS de laboratorio con horario de oficina lo admite; si el IDIC exige HA, es un cambio de alcance.
 4. **Copia externa manual.** El kit deja las copias en el propio servidor (§7.6).
 5. **Renovación del certificado manual.** Inevitable sin ACME. Mitigado con el aviso a 30 días.
-7. **MinIO sin actualizaciones.** La imagen empaquetada es la última pública que se validó (septiembre de 2025) y el fabricante ya no publica nuevas. Funciona y no está expuesta fuera de la red interna de Docker, pero no recibirá parches. Como hoy el LIMS no guarda nada en MinIO (ni usa Redis, §1.2), queda por decidir si se retira del despliegue o se sustituye por otro almacén compatible con S3 mantenido.
+7. **MinIO sin actualizaciones (riesgo residual aceptado, INF-68/69/74).** La imagen empaquetada es la última pública (septiembre de 2025, fijada por digest) y el fabricante ya no publica nuevas ni deja escanearla: no recibirá parches. Se mantiene porque hoy el LIMS **no guarda nada en MinIO** (§1.2) y porque sustituirla (compilarla desde fuente o pasar a SeaweedFS/Garage) es un cambio de alcance que no aporta mientras no se use. Mitigación aplicada: solo en la red interna `backend` (sin salida ni acceso desde Caddy, web o Metabase), sin puertos publicados, consola no publicada, sin root (uid 1000), `no-new-privileges` y `cap_drop: ALL`, credenciales propias. Decisión pendiente del IDIC: retirarlo del despliegue o sustituirlo cuando una versión del LIMS lo necesite.
 8. **Restaurar Metabase es manual.** `restore.sh` restaura la base del LIMS. Los paneles del BI se recuperan con `pg_restore -d lims_metabase metabase-<fecha>.dump`.
 6. **El volcado de MinIO es un `tar` en caliente.** Consistente por objeto; un fichero subido *durante* el volcado podría no entrar. Hoy no afecta: MinIO no guarda documentos del LIMS.
+9. **El WAL archivado va en claro.** Los segmentos de `${LIMS_BACKUP_DIR}/wal` los escribe PostgreSQL dentro de su contenedor y no se cifran (el resto de copias sí, §7.1). Quedan en un directorio 700 del disco de respaldo; si salen del servidor, deben ir a un medio cifrado.
+10. **sudo sin contraseña (INF-48).** Se mantiene por decisión del IDIC (09-12-2026) para las cuentas de instalación. Mitigación: SSH solo por llave y cortafuegos (§3.5). Cuando se autorice: borrar `/etc/sudoers.d/90-*` con `visudo` y usar sudo con contraseña para un grupo de administración.
+11. **Disco sin cifrar (INF-52).** Los volúmenes del servidor no usan LUKS; cifrarlos exige reinstalar. Mitigado con las copias cifradas (§7.1).
 
 ---
 
-**AIUKEN** · LIMS IDIC · Guía de despliegue on-premise · v1.1 · Octubre 2026
+**AIUKEN** · LIMS IDIC · Guía de despliegue on-premise · v1.2 · Diciembre 2026
 Documento técnico para el Instituto de Investigaciones y Control del Ejército de Chile.
