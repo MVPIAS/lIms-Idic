@@ -76,8 +76,12 @@ if ! mv "$TMP" "$DEST"; then
   exit 1
 fi
 
-# fsync del directorio (best-effort): garantiza que la entrada del nuevo fichero
-# llega a disco. Si `sync` no esta, no es fatal: el mv ya publico el dato.
-sync 2>/dev/null || true
+# fsync del segmento y del directorio (best-effort): garantiza que el fichero y
+# su entrada llegan a disco. Solo ESOS dos: un `sync` sin argumentos vacia todos
+# los sistemas de ficheros del servidor y, si uno no responde (un NAS o un
+# montaje de red colgado), el archivador se queda bloqueado para siempre, el WAL
+# se acumula y un DROP DATABASE espera sin fin (ensayo del kit rc6, 09-12-2026).
+# Si `sync` no esta, no es fatal: el mv ya publico el dato.
+sync "$DEST" "$ARCHIVO_DIR" 2>/dev/null || true
 
 exit 0
