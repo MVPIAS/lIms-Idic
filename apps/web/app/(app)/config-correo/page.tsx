@@ -32,6 +32,8 @@ interface ConfigCorreo {
   usuario: string;
   passwordDefinida: boolean;
   password: string;
+  /** false si el servidor no tiene CLAVE_CIFRADO_SECRETOS: no se puede guardar una contraseña nueva. */
+  cifradoDisponible?: boolean;
   remitenteNombre: string;
   remitenteEmail: string;
   activo: boolean;
@@ -222,6 +224,11 @@ function ConfigCorreoContenido() {
                 placeholder={cfg.passwordDefinida ? "•••• (sin cambios)" : "Contraseña del relay"}
                 autoComplete="new-password"
               />
+              {cfg.cifradoDisponible === false && (
+                <small style={{ color: "var(--danger, #b42318)" }}>
+                  El servidor no tiene definida la clave de cifrado (CLAVE_CIFRADO_SECRETOS): no se puede guardar una contraseña nueva.
+                </small>
+              )}
             </div>
           </div>
 

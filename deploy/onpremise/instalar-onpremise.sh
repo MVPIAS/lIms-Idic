@@ -162,7 +162,7 @@ command -v openssl >/dev/null || fatal "Falta openssl (necesario para generar se
 if [ ! -f "$APP_DIR/.env" ]; then
   log "No existe .env: se genera desde la plantilla con secretos aleatorios..."
   cp "$KIT_DIR/conf/env.onpremise.example" "$APP_DIR/.env"
-  for var in POSTGRES_PASSWORD JWT_SECRET MINIO_ROOT_PASSWORD RESPALDO_CLAVE METABASE_LECTURA_PASSWORD; do
+  for var in POSTGRES_PASSWORD JWT_SECRET CLAVE_CIFRADO_SECRETOS MINIO_ROOT_PASSWORD RESPALDO_CLAVE METABASE_LECTURA_PASSWORD; do
     sec="$(generar_secreto)"
     # Delimitador '|' para no chocar con '/' del base64.
     sed -i "s|^${var}=<<GENERAR>>|${var}=${sec}|" "$APP_DIR/.env"
@@ -206,6 +206,16 @@ if ! grep -qE '^METABASE_ADMIN_PASSWORD=.{16,}' "$APP_DIR/.env"    || grep -qE '
   ok "Generada la contraseña del administrador de Metabase (METABASE_ADMIN_PASSWORD, en el .env)"
 fi
 grep -qE '^METABASE_ADMIN_EMAIL=.+@' "$APP_DIR/.env" || fijar_env METABASE_ADMIN_EMAIL "bi-admin@idic.local"
+# Clave de cifrado de secretos (pentest SAST-37/36). Un .env anterior no la trae:
+# se genera UNA vez y no se vuelve a tocar (cambiarla deja ilegibles los secretos).
+if ! grep -qE '^CLAVE_CIFRADO_SECRETOS=.{32,}' "$APP_DIR/.env"    || grep -qE '^CLAVE_CIFRADO_SECRETOS=<<GENERAR>>' "$APP_DIR/.env"; then
+  if grep -qE '^CLAVE_CIFRADO_SECRETOS=.+' "$APP_DIR/.env" && ! grep -qE '^CLAVE_CIFRADO_SECRETOS=<<GENERAR>>' "$APP_DIR/.env"; then
+    warn "CLAVE_CIFRADO_SECRETOS tiene menos de 32 caracteres: se deja como está; corríjala a mano."
+  else
+    fijar_env CLAVE_CIFRADO_SECRETOS "$(generar_secreto)$(generar_secreto | cut -c1-8)"
+    ok "Generada la clave de cifrado de secretos (CLAVE_CIFRADO_SECRETOS, en el .env): guárdela con los respaldos"
+  fi
+fi
 
 set -a; . "$APP_DIR/.env"; set +a
 
@@ -235,6 +245,7 @@ exigir POSTGRES_PASSWORD   "${POSTGRES_PASSWORD:-}"   20
 # La API aborta el arranque si JWT_SECRET < 32; se exige aquí para fallar antes
 # y con un mensaje comprensible, no con un contenedor en bucle de reinicio.
 exigir JWT_SECRET          "${JWT_SECRET:-}"          32
+exigir CLAVE_CIFRADO_SECRETOS "${CLAVE_CIFRADO_SECRETOS:-}" 32
 exigir RESPALDO_CLAVE      "${RESPALDO_CLAVE:-}"      20
 exigir MINIO_ROOT_USER     "${MINIO_ROOT_USER:-}"     3
 exigir MINIO_ROOT_PASSWORD "${MINIO_ROOT_PASSWORD:-}" 20

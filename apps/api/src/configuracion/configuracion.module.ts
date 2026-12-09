@@ -1,8 +1,10 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   Get,
   Injectable,
+  Logger,
   Module,
   NotFoundException,
   Put,
@@ -17,6 +19,7 @@ import * as nodemailer from "nodemailer";
 import { z } from "zod";
 import { PermisoGuard } from "../auth/permiso.guard";
 import { RequierePermiso } from "../auth/permisos.decorator";
+import { ClaveCifradoAusente, cifrarSecreto, estaCifrado, hayClaveCifrado, leerSecreto } from "../common/cifrado-secretos";
 
 // ---------------------------------------------------------------------------
 // Módulo CONFIGURACIÓN · Zona de administrador del sistema.
@@ -34,7 +37,9 @@ import { RequierePermiso } from "../auth/permisos.decorator";
 //
 // La tabla `configuracion_correo` la crea packages/db/align_configuracion.sql y
 // se modela en Prisma (`ConfiguracionCorreo`). Una fila por tenant. La clave del
-// relay se guarda en `password_cifrada` y NUNCA se re-expone en los GET.
+// relay se guarda en `password_cifrada` CIFRADA con AES-256-GCM (clave derivada
+// de CLAVE_CIFRADO_SECRETOS, common/cifrado-secretos.ts · pentest SAST-37) y
+// NUNCA se re-expone en los GET. Un valor antiguo en claro se cifra al leerlo.
 //
 // Permiso: `admin.usuarios` — el permiso de administración de sistema del
 // seed_rbac.sql (lo tienen SUPERADMIN y ADMIN). SUPERADMIN pasa siempre.
@@ -98,6 +103,7 @@ export interface ConfigCorreo {
 @Injectable()
 export class MailService {
   private prisma = new PrismaClient();
+  private readonly logger = new Logger("MailService");
 
   /** Resuelve el tenant del JWT. Sin tenant no se sirve nada. */
   tenantId(req: any): string {
@@ -117,11 +123,30 @@ export class MailService {
       puerto: row.puerto,
       seguridad: (row.seguridad as ConfigCorreo["seguridad"]) ?? "starttls",
       usuario: row.usuario,
-      password: row.passwordCifrada,
+      password: await this.claveSmtp(tenantId, row.passwordCifrada),
       remitenteNombre: row.remitenteNombre,
       remitenteEmail: row.remitenteEmail,
       activo: row.activo,
     };
+  }
+
+  /**
+   * Contraseña SMTP en claro para el envío (SAST-37). Un valor antiguo guardado
+   * en claro se vuelve a guardar cifrado si el servidor tiene la clave. Si está
+   * cifrado y falta la clave (o no corresponde), se registra y se envía sin ella.
+   */
+  private async claveSmtp(tenantId: string, guardada: string | null): Promise<string | null> {
+    try {
+      const { texto, migrar } = leerSecreto(guardada);
+      if (migrar) {
+        await this.prisma.configuracionCorreo.update({ where: { tenantId }, data: { passwordCifrada: migrar } });
+        this.logger.log("Contraseña SMTP antigua cifrada en la base (SAST-37).");
+      }
+      return texto;
+    } catch (e) {
+      this.logger.warn(`No se pudo descifrar la contraseña SMTP: ${e instanceof Error ? e.message : String(e)}`);
+      return null;
+    }
   }
 
   /** Vista pública de la config: sin la clave (se enmascara si existe). */
@@ -149,6 +174,8 @@ export class MailService {
       passwordDefinida: !!cfg.password,
       // Nunca se devuelve la clave real; solo un marcador si hay una guardada.
       password: cfg.password ? PASSWORD_MASK : "",
+      // Sin CLAVE_CIFRADO_SECRETOS no se puede guardar una contraseña nueva.
+      cifradoDisponible: hayClaveCifrado(),
       remitenteNombre: cfg.remitenteNombre ?? "",
       remitenteEmail: cfg.remitenteEmail ?? "",
       activo: cfg.activo,
@@ -168,8 +195,18 @@ export class MailService {
     // marcador de enmascarado. En cualquier otro caso se preserva la actual.
     const passwordEntrante =
       d.password && d.password !== PASSWORD_MASK ? d.password : undefined;
+    // SAST-37: la contraseña se guarda cifrada. Sin clave en el servidor se
+    // rechaza el guardado de una contraseña nueva (nunca se guarda en claro).
+    if (passwordEntrante !== undefined && !hayClaveCifrado()) {
+      throw new BadRequestException(new ClaveCifradoAusente().message + " Pida al administrador del servidor que la defina en el .env y reinicie la API.");
+    }
+    const conservada = actual?.passwordCifrada ?? null;
     const passwordCifrada =
-      passwordEntrante !== undefined ? passwordEntrante : (actual?.passwordCifrada ?? null);
+      passwordEntrante !== undefined
+        ? cifrarSecreto(passwordEntrante)
+        : conservada && !estaCifrado(conservada) && hayClaveCifrado()
+          ? cifrarSecreto(conservada) // valor antiguo en claro: se migra al guardar
+          : conservada;
 
     const datos = {
       host: d.host ?? actual?.host ?? null,

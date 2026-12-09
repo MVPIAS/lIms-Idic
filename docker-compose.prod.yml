@@ -43,6 +43,10 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET}
+      # Clave de cifrado de secretos guardados en la base (contraseña SMTP y
+      # secreto 2FA · AES-256-GCM, pentest SAST-37/36). Al menos 32 caracteres.
+      # NO cambiarla ni perderla: los secretos cifrados quedarían ilegibles.
+      CLAVE_CIFRADO_SECRETOS: ${CLAVE_CIFRADO_SECRETOS:-}
       # CORS restringido al dominio público (obligatorio en producción).
       CORS_ORIGINS: https://${DOMAIN}
       # URL impresa en el pie y en el QR de los documentos (pantalla /verificar/<código>).

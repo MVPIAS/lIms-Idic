@@ -101,6 +101,10 @@ services:
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
       REDIS_URL: redis://redis:6379
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET en .env}
+      # Clave de cifrado de secretos guardados en la base (contraseña SMTP y
+      # secreto 2FA · AES-256-GCM, pentest SAST-37/36). Al menos 32 caracteres.
+      # NO cambiarla ni perderla: los secretos cifrados quedarían ilegibles.
+      CLAVE_CIFRADO_SECRETOS: ${CLAVE_CIFRADO_SECRETOS:-}
       # CORS restringido al dominio interno. Sin comodines.
       CORS_ORIGINS: https://${DOMAIN}
       S3_ENDPOINT: http://minio:9000
