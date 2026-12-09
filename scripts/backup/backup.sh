@@ -113,7 +113,9 @@ verificar_dump() {
   # la buena, falla aquí. Comprobar solo el tamaño no detecta un pg_dump
   # interrumpido a medias.
   local objetos
-  objetos="$(descifrar "$dump_host" | $COMPOSE exec -T postgres pg_restore --list 2>/dev/null | grep -cv '^;' || true)"
+  # pg_restore --list deja de leer al acabar el índice: openssl avisa entonces
+  # de la tubería cerrada («error writing output file»), sin importancia.
+  objetos="$(descifrar "$dump_host" 2>/dev/null | $COMPOSE exec -T postgres pg_restore --list 2>/dev/null | grep -cv '^;' || true)"
   [ "${objetos:-0}" -gt 100 ] || { log "  el dump solo declara ${objetos:-0} objetos (se esperan >100)"; return 1; }
   log "  dump legible y coherente: $objetos objetos"
   return 0

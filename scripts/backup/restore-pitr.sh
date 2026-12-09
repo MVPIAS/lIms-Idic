@@ -239,6 +239,10 @@ touch "$DEST/recovery.signal"; chown "$PG_UID:$PG_GID" "$DEST/recovery.signal"
   # ambigüedad respecto al reloj del contenedor.
   echo "timezone = 'America/Santiago'"
   echo "log_timezone = 'America/Santiago'"
+  # La recuperación exige al menos los mismos max_connections que el servidor
+  # de origen (docker-compose.onpremise.yml fija 200); con el valor por defecto
+  # (100) PostgreSQL aborta con «insufficient parameter settings».
+  echo "max_connections = 200"
   if [ -n "$TARGET_TIME" ]; then
     echo "recovery_target_time = '$TARGET_TIME'"
     echo "recovery_target_inclusive = on"
