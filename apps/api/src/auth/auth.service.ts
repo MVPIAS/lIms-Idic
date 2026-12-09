@@ -34,19 +34,30 @@ const DUMMY_ARGON2_HASH =
 
 /**
  * Accesos de prueba por perfil (docs/ACCESOS_DEMO.md). Solo existen cuando el
- * servidor declara ACCESOS_DEMO=true y una clave compartida de al menos 8
- * caracteres. Sin ambas, los usuarios de prueba (usuario.es_demo) son inertes.
+ * servidor declara ACCESOS_DEMO=true Y una clave compartida ACCESOS_DEMO_CLAVE
+ * de al menos 12 caracteres. Sin ambas, los usuarios de prueba (usuario.es_demo)
+ * son inertes. Ya no hay clave embebida en el código (pentest SAST-24): si se
+ * pide ACCESOS_DEMO=true sin clave válida, quedan apagados y se avisa en el log.
+ * La clave solo se muestra en la pantalla de ingreso con ACCESOS_DEMO_MOSTRAR_CLAVE=true.
  */
-// Contraseña TEMPORAL común de los usuarios de prueba (fase de validación).
-// Se muestra en la pantalla de ingreso y cada perfil la carga con un clic.
-// ACCESOS_DEMO_CLAVE la sustituye. Antes de producción se elimina todo esto.
-export const CLAVE_DEMO_EMBEBIDA = "LimsIdic2026";
+export const LARGO_MINIMO_CLAVE_DEMO = 12;
+let avisoClaveDemo = false;
 
 export function accesosDemo(): { habilitado: boolean; clave: string; mostrarClave: boolean } {
-  const clave = process.env.ACCESOS_DEMO_CLAVE || CLAVE_DEMO_EMBEBIDA;
-  const habilitado = process.env.ACCESOS_DEMO === "true" && clave.length >= 8;
-  // Visible por defecto; ACCESOS_DEMO_MOSTRAR_CLAVE=false la oculta.
-  return { habilitado, clave, mostrarClave: habilitado && process.env.ACCESOS_DEMO_MOSTRAR_CLAVE !== "false" };
+  const pedido = process.env.ACCESOS_DEMO === "true";
+  const clave = process.env.ACCESOS_DEMO_CLAVE ?? "";
+  const habilitado = pedido && clave.length >= LARGO_MINIMO_CLAVE_DEMO;
+  if (pedido && !habilitado && !avisoClaveDemo) {
+    avisoClaveDemo = true;
+    new Logger("AccesosDemo").warn(
+      `ACCESOS_DEMO=true sin ACCESOS_DEMO_CLAVE de al menos ${LARGO_MINIMO_CLAVE_DEMO} caracteres: los accesos de prueba quedan apagados.`,
+    );
+  }
+  return {
+    habilitado,
+    clave: habilitado ? clave : "",
+    mostrarClave: habilitado && process.env.ACCESOS_DEMO_MOSTRAR_CLAVE === "true",
+  };
 }
 
 /** Comparación en tiempo constante (sobre SHA-256, para igualar longitudes). */

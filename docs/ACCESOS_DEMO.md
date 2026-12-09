@@ -13,15 +13,18 @@ En el `.env` del servidor (preproducción usa `docker-compose.prod.yml`):
 
 ```
 ACCESOS_DEMO=true
+ACCESOS_DEMO_CLAVE=<clave compartida de al menos 12 caracteres>
+ACCESOS_DEMO_MOSTRAR_CLAVE=true   # opcional: la muestra en la pantalla de ingreso
 ```
 
-- Todos los usuarios de prueba comparten una contraseña **temporal embebida en
-  el código** (`CLAVE_DEMO_EMBEBIDA` en `apps/api/src/auth/auth.service.ts`).
-  Se muestra en la pantalla de ingreso: al pulsar un perfil se cargan su
-  usuario y su contraseña en el formulario y se entra con «Entrar al sistema».
-- Decisión de la fase de validación: se cambiará antes de producción.
-  `ACCESOS_DEMO_CLAVE` la sustituye sin tocar el código y
-  `ACCESOS_DEMO_MOSTRAR_CLAVE=false` la oculta de la pantalla.
+- Todos los usuarios de prueba comparten la contraseña `ACCESOS_DEMO_CLAVE`.
+  Desde el pentest de diciembre de 2026 (SAST-24) **no hay clave embebida en el
+  código**: sin `ACCESOS_DEMO_CLAVE` de 12 caracteres o más, los accesos de
+  prueba quedan apagados aunque `ACCESOS_DEMO=true`, y la API lo avisa en el log.
+- La clave se muestra en la pantalla de ingreso solo con
+  `ACCESOS_DEMO_MOSTRAR_CLAVE=true` (por defecto no se muestra). Si no se
+  muestra, quien prueba la escribe en «Contraseña» y pulsa el perfil.
+- La clave se entrega por canal seguro; nunca se escribe en el repositorio.
 
 Después: `docker compose -f docker-compose.prod.yml --env-file .env up -d api`.
 
