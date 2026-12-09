@@ -33,6 +33,9 @@ case "$METABASE_LECTURA_PASSWORD" in CAMBIAR*) echo "ERROR: METABASE_LECTURA_PAS
 export LECTURA_PWD="$METABASE_LECTURA_PASSWORD"
 docker compose -f "$COMPOSE_FILE" --env-file .env exec -T -e LECTURA_PWD postgres \
   psql -X -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -f - <<'SQL'
+-- Sin registro de esta sentencia en el log de PostgreSQL: con log_statement=ddl
+-- la contraseña quedaría escrita en claro.
+SET log_statement = 'none';
 \getenv pwd LECTURA_PWD
 DO $$ BEGIN
   IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lims_lectura') THEN

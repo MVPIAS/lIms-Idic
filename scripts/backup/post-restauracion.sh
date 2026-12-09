@@ -5,7 +5,8 @@
 # Un volcado restaurado con `pg_restore --no-owner --no-privileges` (restore.sh,
 # o a mano) NO trae dos cosas que viven fuera de las tablas:
 #   · la zona horaria por defecto de la base (ALTER DATABASE … SET timezone),
-#   · los permisos del usuario de solo lectura del BI (`lims_lectura`).
+#   · los permisos del usuario de solo lectura del BI (`lims_lectura`) y los del
+#     rol de la API (`lims_app`), que el volcado (--no-privileges) no lleva.
 # Este paso las vuelve a dejar como las deja el instalador, reaplicando los SQL
 # de ajuste de la lista SQL_AJUSTE (todos idempotentes: una pasada deja lo mismo
 # que dos). Si un SQL nuevo deja estado fuera de las tablas, se añade AQUÍ.
@@ -23,6 +24,7 @@ set -euo pipefail
 SQL_AJUSTE=(
   align_zona_horaria.sql   # zona horaria por defecto de la base (America/Santiago)
   align_brechas_6.sql      # vistas bi_* y permisos de lims_lectura (BI de solo lectura)
+  align_rol_app_0912.sql   # permisos de lims_app, el rol de la API (pentest INF-81/85)
 )
 
 APP_DIR="${APP_DIR:-/opt/lims-idic}"
