@@ -19,6 +19,8 @@ import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "crypto"
 export const VARIABLE_CLAVE_CIFRADO = "CLAVE_CIFRADO_SECRETOS";
 export const LARGO_MINIMO_CLAVE_CIFRADO = 32;
 const PREFIJO = "enc:v1:";
+const LARGO_IV = 12;
+const LARGO_ETIQUETA = 16;
 
 export class ClaveCifradoAusente extends Error {
   constructor() {
@@ -44,8 +46,8 @@ export const estaCifrado = (v: string | null | undefined): boolean => typeof v =
 export function cifrarSecreto(texto: string, entorno: NodeJS.ProcessEnv = process.env): string {
   const k = clave(entorno);
   if (!k) throw new ClaveCifradoAusente();
-  const iv = randomBytes(12);
-  const c = createCipheriv("aes-256-gcm", k, iv);
+  const iv = randomBytes(LARGO_IV);
+  const c = createCipheriv("aes-256-gcm", k, iv, { authTagLength: LARGO_ETIQUETA });
   const cifrado = Buffer.concat([c.update(texto, "utf8"), c.final()]);
   return PREFIJO + Buffer.concat([iv, c.getAuthTag(), cifrado]).toString("base64");
 }
@@ -60,9 +62,14 @@ export function descifrarSecreto(valor: string, entorno: NodeJS.ProcessEnv = pro
   const k = clave(entorno);
   if (!k) throw new ClaveCifradoAusente();
   const b = Buffer.from(valor.slice(PREFIJO.length), "base64");
-  const d = createDecipheriv("aes-256-gcm", k, b.subarray(0, 12));
-  d.setAuthTag(b.subarray(12, 28));
-  return Buffer.concat([d.update(b.subarray(28)), d.final()]).toString("utf8");
+  // IV de 12 bytes + etiqueta de 16: un valor más corto está truncado o alterado.
+  // authTagLength fija la etiqueta en 16 bytes: sin él, GCM aceptaría una
+  // etiqueta recortada (más fácil de falsificar) (pentest pasada 2, semgrep
+  // gcm-no-tag-length).
+  if (b.length < LARGO_IV + LARGO_ETIQUETA) throw new Error("Secreto cifrado incompleto o alterado.");
+  const d = createDecipheriv("aes-256-gcm", k, b.subarray(0, LARGO_IV), { authTagLength: LARGO_ETIQUETA });
+  d.setAuthTag(b.subarray(LARGO_IV, LARGO_IV + LARGO_ETIQUETA));
+  return Buffer.concat([d.update(b.subarray(LARGO_IV + LARGO_ETIQUETA)), d.final()]).toString("utf8");
 }
 
 /**

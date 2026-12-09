@@ -40,6 +40,14 @@ describe("SAST-37/36 · cifrado de secretos", () => {
     expect(() => descifrarSecreto("enc:v1:" + b.toString("base64"), CON)).toThrow();
   });
 
+  it("rechaza una etiqueta GCM recortada o un valor truncado (pasada 2, semgrep gcm-no-tag-length)", () => {
+    const v = cifrarSecreto("secreto", CON);
+    const b = Buffer.from(v.slice("enc:v1:".length), "base64");
+    // IV + 4 bytes de etiqueta: sin authTagLength, GCM podría aceptar etiquetas cortas.
+    expect(() => descifrarSecreto("enc:v1:" + b.subarray(0, 16).toString("base64"), CON)).toThrow(/incompleto/);
+    expect(() => descifrarSecreto("enc:v1:" + b.subarray(0, 12).toString("base64"), CON)).toThrow();
+  });
+
   it("un valor antiguo en claro se lee tal cual y se propone cifrado para migrarlo", () => {
     const r = leerSecreto("antiguo-en-claro", CON);
     expect(r.texto).toBe("antiguo-en-claro");
