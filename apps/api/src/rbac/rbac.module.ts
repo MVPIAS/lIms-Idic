@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Module, Post, Req, UseGuards, Injectable } from "@nestjs/common";
+import { Controller, Delete, Get, Module, NotFoundException, Param, ParseUUIDPipe, Query, Req, UseGuards, Injectable } from "@nestjs/common";
 import { DelegacionService } from "./delegacion.service";
 import { BandejaMetrologiaDocumentos } from "./bandeja-metrologia-documentos";
 import { ClientesBuscadorController } from "./clientes-buscador.controller";
@@ -9,7 +9,8 @@ import { PrismaService } from "../common/prisma.service";
 import { BaseCrudService } from "../common/base-crud.service";
 import { BaseCrudController } from "../common/base-crud.controller";
 import { PermisoGuard } from "../auth/permiso.guard";
-import { RequierePermiso, RequierePermisoCrud } from "../auth/permisos.decorator";
+import { RequiereAlgunPermiso, RequierePermiso } from "../auth/permisos.decorator";
+import { FirmasGestionService, PERMISOS_GESTION_FIRMAS } from "./firmas-gestion";
 import { UnidadesController } from "./unidades.controller";
 import { UsuariosController } from "./usuarios.controller";
 import { PersonasController } from "./usuarios-personas.controller";
@@ -81,65 +82,65 @@ export class PermisoController extends BaseCrudController {
 }
 
 /* ===================== FIRMAS (imagen + HASH por usuario) ===================== */
-@Injectable()
-export class FirmaService extends BaseCrudService {
-  constructor(prisma: PrismaService) {
-    super(prisma, { model: "firma", search: [], tenant: false, softDelete: false, orderBy: { registradaAt: "desc" } });
-  }
-  /**
-   * La imagen de firma (firma.imagen_data, align_firma_cierre.sql) NO sale en el
-   * listado ni en el detalle: `firma.registrar` lo tiene casi todo el personal
-   * y no debe poder descargarse la firma de otro. Se informa solo si existe.
-   * Cada usuario ve la suya en GET /mi-firma (firmas-imagen.controller.ts).
-   */
+/**
+ * Listado de firmas registradas (pantalla «Firmas»). Ya NO es un CRUD genérico
+ * (pentest SAST-09): con `firma.registrar` cualquiera podía reasignarse por
+ * PATCH la firma del Director o borrar la de otra persona.
+ *   · GET  /firmas        · las firmas que quien pregunta puede gestionar
+ *                            (la suya; su departamento con admin.firmas.departamento;
+ *                            todas con admin.usuarios o admin.firmas).
+ *   · GET  /firmas/:id    · ídem, una.
+ *   · DELETE /firmas/:id  · retira la imagen (la fila y su historial quedan).
+ * No hay POST ni PATCH: la imagen se carga en /mi-firma (la propia) o en
+ * /mi-firma/usuario/:id (la de otra persona, con los permisos de arriba), y el
+ * titular (usuario_id) de una firma no cambia nunca.
+ * La imagen no sale nunca en el listado: solo si existe.
+ */
+@ApiTags("firmas") @ApiBearerAuth() @UseGuards(AuthGuard("jwt"), PermisoGuard) @Controller("firmas")
+export class FirmaController {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly gestion: FirmasGestionService,
+  ) {}
+
   private sinImagen(f: any) {
-    if (!f) return f;
     const { imagenData, ...resto } = f;
     return { ...resto, tieneImagen: !!imagenData };
   }
-  async listar(q: any = {}, tenantId?: string) {
-    const r = await super.listar(q, tenantId);
-    return { ...r, data: r.data.map((f: any) => this.sinImagen(f)) };
-  }
-  async detalle(id: string, tenantId?: string) {
-    return this.sinImagen(await super.detalle(id, tenantId));
+
+  @Get()
+  @RequiereAlgunPermiso("firma.registrar", ...PERMISOS_GESTION_FIRMAS)
+  async listar(@Query("page") page = "1", @Query("limit") limit = "20", @Req() req: any) {
+    const ids = await this.gestion.gestionables(req);
+    const where = ids ? { usuarioId: { in: [...ids] } } : {};
+    const p = Math.max(1, parseInt(page) || 1);
+    const l = Math.min(500, Math.max(1, parseInt(limit) || 20));
+    const [total, filas] = await Promise.all([
+      this.prisma.firma.count({ where }),
+      this.prisma.firma.findMany({ where, orderBy: { registradaAt: "desc" }, skip: (p - 1) * l, take: l }),
+    ]);
+    return { data: filas.map((f) => this.sinImagen(f)), meta: { page: p, limit: l, total, totalPages: Math.max(1, Math.ceil(total / l)) } };
   }
 
-  /** Registra/actualiza la firma de un usuario (upsert por usuario_id). */
-  async registrar(dto: any) {
-    return this.prisma.firma.upsert({
-      where: { usuarioId: dto.usuarioId },
-      create: { usuarioId: dto.usuarioId, imagenRef: dto.imagenRef, hashSha256: dto.hashSha256 },
-      update: { imagenRef: dto.imagenRef, hashSha256: dto.hashSha256, registradaAt: new Date() },
-    });
+  @Get(":id")
+  @RequiereAlgunPermiso("firma.registrar", ...PERMISOS_GESTION_FIRMAS)
+  async detalle(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    const f = await this.prisma.firma.findUnique({ where: { id } });
+    if (!f) throw new NotFoundException("Firma no encontrada");
+    await this.gestion.exigirGestion(req, f.usuarioId);
+    return this.sinImagen(f);
   }
-}
-const FirmaCreate = z.object({
-  usuarioId: z.string().uuid(),
-  imagenRef: z.string().max(200),
-  hashSha256: z.string().max(64).optional(),
-});
-/**
- * Todo el dominio de firmas se gobierna con el único permiso sembrado,
- * `firma.registrar` (no existen firma.ver/eliminar). La lectura también lo
- * exige: el listado expone las firmas-imagen y sus hashes de todos los usuarios,
- * así que no debe quedar al alcance de cualquier autenticado.
- */
-@ApiTags("firmas") @ApiBearerAuth() @UseGuards(AuthGuard("jwt"), PermisoGuard) @Controller("firmas")
-@RequierePermisoCrud({
-  ver: "firma.registrar",
-  crear: "firma.registrar",
-  editar: "firma.registrar",
-  eliminar: "firma.registrar",
-})
-export class FirmaController extends BaseCrudController {
-  protected updateSchema = FirmaCreate.partial();
-  constructor(protected svc: FirmaService) { super(); }
-  // POST /firmas hace upsert por usuario (registrar/actualizar)
-  @Post()
-  @RequierePermiso("firma.registrar")
-  crear(@Body() body: unknown) {
-    return (this.svc as FirmaService).registrar(FirmaCreate.parse(body));
+
+  /** Retira la imagen de firma (borrado lógico: la fila y el titular quedan). */
+  @Delete(":id")
+  @RequiereAlgunPermiso("firma.registrar", ...PERMISOS_GESTION_FIRMAS)
+  async eliminar(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    const f = await this.prisma.firma.findUnique({ where: { id } });
+    if (!f) throw new NotFoundException("Firma no encontrada");
+    await this.gestion.exigirGestion(req, f.usuarioId);
+    const r = await this.prisma.firma.update({ where: { id }, data: { imagenData: null, imagenMime: null, hashSha256: null } });
+    await this.gestion.auditar(req, "firma.retirar_imagen", f.usuarioId, { hashAnterior: f.hashSha256 ?? null });
+    return this.sinImagen(r);
   }
 }
 
@@ -165,7 +166,8 @@ export class FirmaController extends BaseCrudController {
     ClientesBuscadorController,
   ],
   // BandejaMetrologiaDocumentos: tarjetas de informes técnicos y servicios externos (B-017).
-  providers: [PermisoService, FirmaService, FirmasMatrizService, BandejaService, BandejaMetrologiaDocumentos, DelegacionService],
-  exports: [FirmasMatrizService],
+  providers: [PermisoService, FirmasGestionService, FirmasMatrizService, BandejaService, BandejaMetrologiaDocumentos, DelegacionService],
+  // FirmasGestionService: /mi-firma (PlantillaRenderModule) decide con ella quién carga la firma de otra persona.
+  exports: [FirmasMatrizService, FirmasGestionService],
 })
 export class RbacModule {}

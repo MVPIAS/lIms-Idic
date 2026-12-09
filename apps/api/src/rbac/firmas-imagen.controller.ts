@@ -17,7 +17,8 @@ import { createHash } from "crypto";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
 import { PermisoGuard } from "../auth/permiso.guard";
-import { RequierePermiso } from "../auth/permisos.decorator";
+import { RequiereAlgunPermiso } from "../auth/permisos.decorator";
+import { FirmasGestionService, PERMISOS_GESTION_FIRMAS } from "./firmas-gestion";
 
 /** Tamaño máximo de la imagen de firma (bytes ya decodificados). */
 // 70 KB: el base64 (~95 KB) cabe en el límite de 100 KB del cuerpo JSON de la API.
@@ -48,8 +49,9 @@ const ImagenBody = z.object({ imagen: z.string().min(30).max(Math.ceil(MAX_IMAGE
 /**
  * Imagen de firma del usuario, la que se estampa en los informes al firmarlos.
  * Se guarda en la BD (firma.imagen_data) para no depender de un almacén
- * externo. Cada usuario gestiona la SUYA; registrar la de otro usuario exige
- * `admin.usuarios`. Al firmar se CONGELA una copia en el paso de firma, así que
+ * externo. Cada usuario gestiona la SUYA; ver o registrar la de otra persona
+ * exige admin.usuarios o admin.firmas (todas) o admin.firmas.departamento (las
+ * personas con roles en su rama), y queda en la bitácora (pentest SAST-09). Al firmar se CONGELA una copia en el paso de firma, así que
  * cambiarla después no altera documentos ya firmados.
  */
 @ApiTags("firmas")
@@ -57,7 +59,10 @@ const ImagenBody = z.object({ imagen: z.string().min(30).max(Math.ceil(MAX_IMAGE
 @UseGuards(AuthGuard("jwt"), PermisoGuard)
 @Controller("mi-firma")
 export class FirmasImagenController {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly gestion: FirmasGestionService,
+  ) {}
 
   private yo(req: any): string {
     const id = req?.user?.sub ?? req?.user?.id;
@@ -105,17 +110,21 @@ export class FirmasImagenController {
   }
 
   @Get("usuario/:usuarioId")
-  @RequierePermiso("admin.usuarios")
+  @RequiereAlgunPermiso(...PERMISOS_GESTION_FIRMAS)
   async deUsuario(@Param("usuarioId", ParseUUIDPipe) usuarioId: string, @Req() req: any) {
     await this.usuarioDelTenant(usuarioId, req);
+    await this.gestion.exigirGestion(req, usuarioId);
     return this.estado(usuarioId);
   }
 
   @Put("usuario/:usuarioId")
-  @RequierePermiso("admin.usuarios")
+  @RequiereAlgunPermiso(...PERMISOS_GESTION_FIRMAS)
   async registrarDeUsuario(@Param("usuarioId", ParseUUIDPipe) usuarioId: string, @Body() body: unknown, @Req() req: any) {
     await this.usuarioDelTenant(usuarioId, req, true);
-    return this.guardar(usuarioId, ImagenBody.parse(body ?? {}).imagen);
+    await this.gestion.exigirGestion(req, usuarioId);
+    const r = await this.guardar(usuarioId, ImagenBody.parse(body ?? {}).imagen);
+    await this.gestion.auditar(req, "firma.cargar_imagen_ajena", usuarioId, { hash: r.hashSha256 });
+    return r;
   }
 
   /**

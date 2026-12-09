@@ -7,8 +7,9 @@
  *  · «Mi firma»: cada usuario carga la suya (PNG o JPEG, máx. 70 KB). Se guarda
  *    en la base de datos; al firmar un documento se congela una copia, así que
  *    cambiarla después no altera los documentos ya firmados.
- *  · «Firmas registradas»: listado para quien tiene `firma.registrar`; cargar la
- *    imagen de OTRO usuario exige `admin.usuarios`, y se puede hacer para
+ *  · «Firmas registradas»: cada persona ve solo la suya; gestionar la de OTRO
+ *    usuario exige admin.usuarios o admin.firmas (todas) o
+ *    admin.firmas.departamento (las de su departamento), y se puede hacer para
  *    cualquier usuario activo (tenga o no firma registrada) con «Cargar la firma
  *    de otro usuario».
  *
@@ -134,8 +135,9 @@ function MiFirma() {
 }
 
 /**
- * Cargar la firma de cualquier usuario ACTIVO (admin.usuarios): elegir a la
- * persona y la imagen. Antes solo se podía desde la fila de quien ya tenía firma.
+ * Cargar la firma de otro usuario ACTIVO (admin.usuarios o admin.firmas: todos;
+ * admin.firmas.departamento: los de su departamento, lo comprueba la API).
+ * Las personas salen de /personas, acotado al alcance de quien pregunta.
  */
 function FirmaDeOtroUsuario({ onCargada }: { onCargada: () => void }) {
   const [usuarios, setUsuarios] = useState<any[]>([]);
@@ -145,7 +147,7 @@ function FirmaDeOtroUsuario({ onCargada }: { onCargada: () => void }) {
   const input = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
-    api.getRaw<any>("usuarios?activo=true")
+    api.getRaw<any>(`${RECURSO_PERSONAS}?limit=500`)
       .then((r: any) => setUsuarios((Array.isArray(r) ? r : r?.data ?? []).filter((u: any) => u.activo !== false)))
       .catch(() => setUsuarios([]));
   }, []);
@@ -200,6 +202,9 @@ function FirmaDeOtroUsuario({ onCargada }: { onCargada: () => void }) {
   );
 }
 
+/** Gestionar firmas de otras personas (SAST-09); `firma.registrar` solo da la propia. */
+const GESTION_FIRMAS = ["admin.usuarios", "admin.firmas", "admin.firmas.departamento"];
+
 export default function FirmasPage() {
   const { puede, listo } = usePermisos();
   const [usuarios, setUsuarios] = useState<Record<string, any>>({});
@@ -212,7 +217,7 @@ export default function FirmasPage() {
   // /personas (sin datos sensibles, acotado al alcance), no de /usuarios, que
   // exige admin.usuarios y dejaba la columna con ids para el resto de perfiles.
   useEffect(() => {
-    if (!listo || !puede("firma.registrar")) return;
+    if (!listo || !puede(["firma.registrar", ...GESTION_FIRMAS])) return;
     api.list<any>(RECURSO_PERSONAS, { limit: 500 })
       .then((r: any) => {
         const filas: any[] = Array.isArray(r) ? r : r?.data ?? [];
@@ -245,16 +250,16 @@ export default function FirmasPage() {
         migas={[{ label: "Administración" }, { label: "Firmas" }]}
       />
       <MiFirma />
-      {listo && puede("admin.usuarios") && <FirmaDeOtroUsuario onCargada={() => setVersion((v) => v + 1)} />}
+      {listo && puede(GESTION_FIRMAS) && <FirmaDeOtroUsuario onCargada={() => setVersion((v) => v + 1)} />}
 
-      {listo && puede("firma.registrar") && (
+      {listo && puede(["firma.registrar", ...GESTION_FIRMAS]) && (
         <>
           <input ref={inputOtro} type="file" accept="image/png,image/jpeg" style={{ display: "none" }} onChange={(e) => subirOtro(e.target.files?.[0])} />
           <CrudTable
             key={version}
             recurso="firmas"
             titulo="Firmas registradas"
-            subtitulo={`Firma de cada usuario y su huella digital (SHA-256). ${puede("admin.usuarios") ? "Para un usuario que aún no figura aquí, use «Cargar la firma de otro usuario»." : ""}`}
+            subtitulo={`Firma de cada usuario y su huella digital (SHA-256). ${puede(GESTION_FIRMAS) ? "Para un usuario que aún no figura aquí, use «Cargar la firma de otro usuario»." : ""}`}
             permitirCrear={false}
             permitirEditar={false}
             columnas={[
@@ -284,15 +289,15 @@ export default function FirmasPage() {
               return u ? `Firma de ${etiquetaUsuario(u)}` : "Firma registrada";
             }}
             accionesFila={(row, recargar) =>
-              puede("admin.usuarios") ? (
+              puede(GESTION_FIRMAS) ? (
                 <button type="button" className="btn outline sm" onClick={() => { setDestino({ id: String(row.usuarioId), recargar }); inputOtro.current?.click(); }}>
                   Cargar imagen
                 </button>
               ) : null
             }
             textoEliminar={{
-              titulo: "¿Eliminar esta firma registrada?",
-              mensaje: "Se borra de forma definitiva. Los documentos ya firmados conservan su copia de la firma.",
+              titulo: "¿Retirar la imagen de esta firma?",
+              mensaje: "Se retira la imagen y su huella; el cambio queda en la bitácora. Los documentos ya firmados conservan su copia de la firma.",
             }}
           />
         </>
