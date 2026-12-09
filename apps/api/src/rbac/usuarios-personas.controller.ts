@@ -5,6 +5,24 @@ import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
 import { PermisoGuard } from "../auth/permiso.guard";
 import { AlcanceService } from "./alcance.service";
+import { PERMISO_ADMIN_DEPTO, PERMISO_ADMIN_TOTAL, PERMISO_FIRMAS_DEPTO, PERMISO_FIRMAS_TOTAL } from "./admin-delegada";
+
+/**
+ * SAST-12: el detalle completo (usuario y unidades) solo para quien administra
+ * personas o firmas. Al resto, /personas/:id le devuelve nombre, cargo y grado,
+ * suficiente para mostrar quién hizo algo sin facilitar adivinar usuarios.
+ */
+const PERMISOS_DETALLE_COMPLETO = [PERMISO_ADMIN_TOTAL, PERMISO_ADMIN_DEPTO, PERMISO_FIRMAS_TOTAL, PERMISO_FIRMAS_DEPTO];
+export function veDetalleCompletoPersona(user: any): boolean {
+  if ((user?.roles ?? []).includes("SUPERADMIN")) return true;
+  const permisos: string[] = user?.permisos ?? [];
+  return PERMISOS_DETALLE_COMPLETO.some((p) => permisos.includes(p));
+}
+
+/** Vista reducida de una persona para quien no administra usuarios (SAST-12). */
+export function personaReducida(p: PersonaDto) {
+  return { id: p.id, nombreCompleto: p.nombreCompleto, nombre: p.nombre, cargo: p.cargo, grado: p.grado, activo: p.activo };
+}
 
 /**
  * Búsqueda LIGERA de personas para selectores (cadena de custodia «Entrega /
@@ -113,7 +131,8 @@ export class PersonasController {
       req?.user?.tenantId ?? null,
     );
     if (!filas.length) throw new NotFoundException("Persona no encontrada");
-    return aPersona(filas[0]);
+    const persona = aPersona(filas[0]);
+    return veDetalleCompletoPersona(req?.user) ? persona : personaReducida(persona);
   }
 }
 
