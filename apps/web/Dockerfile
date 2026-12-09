@@ -30,6 +30,13 @@ ENV NEXT_PUBLIC_ZONA_HORARIA=$NEXT_PUBLIC_ZONA_HORARIA
 RUN pnpm --filter @lims-idic/web build
 
 FROM ${NODE_IMAGEN} AS run
+# Pentest pasada 2 (trivy image): parches de seguridad de Debian al construir y
+# sin npm, npx ni corepack en la imagen final. La API y la web se arrancan con
+# node; el npm que trae la imagen base solo aportaba vulnerabilidades
+# (cross-spawn, brace-expansion, tar, sigstore...) y nunca se usa.
+RUN apt-get update && apt-get upgrade -y && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 ENV NODE_ENV=production
 ENV PORT=3000
 ENV HOSTNAME=0.0.0.0

@@ -44,8 +44,14 @@ RUN set -e; d="$(echo node_modules/.pnpm/@prisma+client@*/node_modules)"; \
 # --- 3 · Imagen final ------------------------------------------------------------
 FROM ${NODE_IMAGEN} AS run
 # libssl.so.3 en tiempo de ejecución: el query engine de Prisma la enlaza.
-RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
- && rm -rf /var/lib/apt/lists/*
+# Pentest pasada 2 (trivy image): parches de seguridad de Debian al construir y
+# sin npm, npx ni corepack en la imagen final. La API se arranca con node; el
+# npm que trae la imagen base solo aportaba vulnerabilidades (cross-spawn,
+# brace-expansion, tar, sigstore...) y nunca se usa.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/* \
+ && rm -rf /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack \
+           /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack
 ENV NODE_ENV=production
 WORKDIR /repo
 COPY --from=deps /repo/node_modules ./node_modules
