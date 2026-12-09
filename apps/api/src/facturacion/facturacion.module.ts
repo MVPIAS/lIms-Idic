@@ -34,6 +34,7 @@ import {
 import { SQL_ZONA, hoyChile, hoyFechaChile } from "../common/fecha-chile";
 import { ExportacionFacturaController, ExportacionFacturaService } from "./exportacion-factura.controller";
 import { avisarGestor } from "../common/eventos";
+import { AlcanceFacturaService } from "./alcance-factura";
 
 /* ===================== FACTURAS ===================== */
 @Injectable()
@@ -101,8 +102,9 @@ export class FacturaService extends BaseCrudService {
    * de facturar», ?estado=por_cobrar = emitidas y con pago parcial) y, por fila,
    * cliente, OT, lo pagado y el saldo.
    */
-  async listarFinanzas(q: { page?: number; limit?: number; search?: string; estado?: string }, tenantId?: string) {
-    const where: any = {};
+  async listarFinanzas(q: { page?: number; limit?: number; search?: string; estado?: string }, tenantId?: string, alcanceWhere: Record<string, unknown> = {}) {
+    // alcanceWhere: facturas de las unidades de quien consulta (SAST-11; {} = global).
+    const where: any = { ...alcanceWhere };
     if (q.estado) where.estado = q.estado === "por_cobrar" ? { in: ["emitida", "parcial"] } : q.estado;
     const r = await this.listar({ page: q.page, limit: q.limit, search: q.search, where }, tenantId);
     const clienteIds = [...new Set(r.data.map((f: any) => f.clienteId).filter(Boolean))] as string[];
@@ -479,7 +481,10 @@ function tienePermiso(req: any, codigo: string): boolean {
 })
 export class FacturaController extends BaseCrudController {
   protected updateSchema = FacturaUpdate;
-  constructor(protected svc: FacturaService) { super(); }
+  constructor(
+    protected svc: FacturaService,
+    private readonly alcanceFactura: AlcanceFacturaService,
+  ) { super(); }
 
   /** Listado con filtro por estado (?estado=pendiente | por_cobrar | emitida | parcial | pagada | anulada). */
   @Get()
@@ -492,7 +497,24 @@ export class FacturaController extends BaseCrudController {
     @Query("estado") estado?: string,
   ) {
     const e = estado && ([...ESTADOS_FACTURA, "por_cobrar"] as string[]).includes(estado) ? estado : undefined;
-    return this.svc.listarFinanzas({ page: parseInt(page), limit: parseInt(limit), search, estado: e }, req?.user?.tenantId);
+    return this.alcanceFactura
+      .whereFactura(req)
+      .then((w) => this.svc.listarFinanzas({ page: parseInt(page), limit: parseInt(limit), search, estado: e }, req?.user?.tenantId, w));
+  }
+
+  /** Detalle: solo si la factura está en el alcance de quien consulta (SAST-11). */
+  @Get(":id")
+  @RequierePermiso("factura.ver")
+  async detalle(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    await this.alcanceFactura.exigir(req, id);
+    return this.svc.detalle(id, req?.user?.tenantId);
+  }
+
+  @Delete(":id")
+  @RequierePermiso("factura.emitir")
+  async eliminar(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    await this.alcanceFactura.exigir(req, id);
+    return this.svc.eliminar(id, req?.user?.tenantId);
   }
 
   @Patch(":id")
@@ -500,6 +522,7 @@ export class FacturaController extends BaseCrudController {
   @RequierePermiso("factura.cobrar")
   async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const dto = FacturaUpdate.parse(body);
+    await this.alcanceFactura.exigir(req, id);
     const tocaDocumento = dto.numero !== undefined || dto.fechaEmision !== undefined || dto.origen !== undefined;
     if (tocaDocumento && !tienePermiso(req, "factura.emitir")) {
       throw new ForbiddenException("Corregir número, fecha u origen de una factura requiere factura.emitir");
@@ -529,7 +552,8 @@ export class FacturaController extends BaseCrudController {
   }
   @Get(":id/saldo")
   @RequierePermiso("factura.ver")
-  saldo(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+  async saldo(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    await this.alcanceFactura.exigir(req, id);
     return this.svc.saldo(id, req?.user?.tenantId);
   }
 
@@ -544,7 +568,8 @@ export class FacturaController extends BaseCrudController {
   @Post(":id/emitir")
   @CuerpoZod(FacturaEmitir)
   @RequierePermiso("factura.emitir")
-  emitir(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+  async emitir(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    await this.alcanceFactura.exigir(req, id);
     return this.svc.emitir(id, FacturaEmitir.parse(body ?? {}), req?.user?.tenantId, req?.user?.sub ?? null);
   }
 
@@ -552,7 +577,8 @@ export class FacturaController extends BaseCrudController {
   @Put(":id/lineas")
   @CuerpoZod(FacturaLineas)
   @RequierePermiso("factura.emitir")
-  lineas(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+  async lineas(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    await this.alcanceFactura.exigir(req, id);
     return this.svc.reemplazarLineas(id, FacturaLineas.parse(body ?? {}), req?.user?.tenantId);
   }
 }
@@ -643,13 +669,34 @@ const PagoCreate = z.object({
 export class PagoController extends BaseCrudController {
   protected createSchema = PagoCreate;
   protected updateSchema = PagoCreate.partial();
-  constructor(protected svc: PagoService) { super(); }
+  constructor(
+    protected svc: PagoService,
+    private readonly alcanceFactura: AlcanceFacturaService,
+  ) { super(); }
+
+  /** Pagos de las facturas del alcance de quien consulta (SAST-11). */
+  @Get()
+  @RequierePermiso("factura.ver")
+  async listar(@Query("page") page = "1", @Query("limit") limit = "20", @Query("search") search?: string, @Req() req?: any) {
+    const where = await this.alcanceFactura.wherePorFactura(req);
+    return this.svc.listar({ page: parseInt(page), limit: parseInt(limit), search, where }, req?.user?.tenantId);
+  }
+
+  @Get(":id")
+  @RequierePermiso("factura.ver")
+  async detalle(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    const p: any = await this.svc.detalle(id, req?.user?.tenantId);
+    await this.alcanceFactura.exigir(req, p.facturaId);
+    return p;
+  }
 
   @Post()
   @CuerpoZod(PagoCreate)
   @RequierePermiso("factura.cobrar")
-  crear(@Body() body: unknown, @Req() req: any) {
-    return this.svc.registrar(PagoCreate.parse(body), req?.user?.tenantId);
+  async crear(@Body() body: unknown, @Req() req: any) {
+    const dto = PagoCreate.parse(body);
+    await this.alcanceFactura.exigir(req, dto.facturaId);
+    return this.svc.registrar(dto, req?.user?.tenantId);
   }
 
   /** Un pago no se edita (cambiaría el saldo sin rastro): se elimina y se registra de nuevo. */
@@ -661,7 +708,9 @@ export class PagoController extends BaseCrudController {
 
   @Delete(":id")
   @RequierePermiso("factura.cobrar")
-  eliminar(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+  async eliminar(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    const p: any = await this.svc.detalle(id, req?.user?.tenantId);
+    await this.alcanceFactura.exigir(req, p.facturaId);
     return this.svc.eliminar(id, req?.user?.tenantId);
   }
 }
@@ -741,13 +790,60 @@ const NotaCreditoCreate = z.object({
 export class NotaCreditoController extends BaseCrudController {
   protected createSchema = NotaCreditoCreate;
   protected updateSchema = NotaCreditoCreate.partial();
-  constructor(protected svc: NotaCreditoService) { super(); }
+  constructor(
+    protected svc: NotaCreditoService,
+    private readonly alcanceFactura: AlcanceFacturaService,
+  ) { super(); }
+
+  /** Notas de crédito de las facturas del alcance de quien consulta (SAST-11). */
+  @Get()
+  @RequierePermiso("factura.ver")
+  async listar(@Query("page") page = "1", @Query("limit") limit = "20", @Query("search") search?: string, @Req() req?: any) {
+    const where = await this.alcanceFactura.wherePorFactura(req);
+    return this.svc.listar({ page: parseInt(page), limit: parseInt(limit), search, where }, req?.user?.tenantId);
+  }
+
+  private async deMiAlcance(id: string, req: any) {
+    const nc: any = await this.svc.detalle(id, req?.user?.tenantId);
+    await this.alcanceFactura.exigir(req, nc.facturaId);
+    return nc;
+  }
+
+  @Get(":id")
+  @RequierePermiso("factura.ver")
+  detalle(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    return this.deMiAlcance(id, req);
+  }
+
+  @Post()
+  @RequierePermiso("factura.emitir")
+  async crear(@Body() body: unknown, @Req() req: any) {
+    const dto = NotaCreditoCreate.parse(body);
+    await this.alcanceFactura.exigir(req, dto.facturaId);
+    return this.svc.crear(dto, req?.user?.tenantId);
+  }
+
+  @Patch(":id")
+  @RequierePermiso("factura.emitir")
+  async actualizar(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    await this.deMiAlcance(id, req);
+    const dto = NotaCreditoCreate.partial().parse(body);
+    if (dto.facturaId) await this.alcanceFactura.exigir(req, dto.facturaId);
+    return this.svc.actualizar(id, dto, req?.user?.tenantId);
+  }
+
+  @Delete(":id")
+  @RequierePermiso("factura.emitir")
+  async eliminar(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    await this.deMiAlcance(id, req);
+    return this.svc.eliminar(id, req?.user?.tenantId);
+  }
 }
 
 @Module({
   // ExportacionFacturaController va primero: «/facturas/exportacion» antes que «/facturas/:id».
   controllers: [ExportacionFacturaController, FacturaController, PagoController, NotaCreditoController],
-  providers: [FacturaService, PagoService, NotaCreditoService, ExportacionFacturaService],
+  providers: [FacturaService, PagoService, NotaCreditoService, ExportacionFacturaService, AlcanceFacturaService],
   // El cierre de la OT (ot/ot-cierre.controller.ts) crea el borrador de factura.
   exports: [FacturaService],
 })

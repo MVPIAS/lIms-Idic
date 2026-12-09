@@ -8,8 +8,9 @@
  *                                       JSON lims-idic.factura-lote.v1 (rango)     factura.ver
  *   PUT /facturas/:id/exencion          marca la factura pendiente exenta de IVA   factura.emitir
  *
- * Mismos permisos que Facturas (factura.ver / factura.emitir); sin alcance por
- * laboratorio, igual que el resto del módulo (Finanzas es global).
+ * Mismos permisos y alcance que Facturas (factura.ver / factura.emitir): los
+ * perfiles globales (Finanzas) exportan todo; el resto, solo las facturas de
+ * las unidades de su alcance (AlcanceFacturaService, pentest SAST-11).
  * El controlador se registra ANTES que FacturaController: así la ruta fija
  * «/facturas/exportacion» no cae en «/facturas/:id».
  */
@@ -36,6 +37,7 @@ import {
 } from "./exportacion-factura";
 import { pdfDocumentoCobro } from "./documento-cobro";
 import { ESTADOS_FACTURA, totales } from "./reglas-factura";
+import { AlcanceFacturaService, sqlUnidadFactura } from "./alcance-factura";
 
 /** Códigos de `parametro_sistema` · categoría `emisor_facturacion` → campo del emisor. */
 export const CODIGOS_EMISOR: Record<string, keyof EmisorEntrada> = {
@@ -204,7 +206,7 @@ export class ExportacionFacturaService {
     return r.documento;
   }
 
-  async exportarLote(q: { desde?: string; hasta?: string; estado?: string }, tenantId: string) {
+  async exportarLote(q: { desde?: string; hasta?: string; estado?: string }, tenantId: string, unidades: string[] | null = null) {
     const desde = String(q.desde ?? "").trim();
     const hasta = String(q.hasta ?? "").trim();
     if (!FECHA.test(desde) || !FECHA.test(hasta)) throw new BadRequestException("Indique el rango de fechas de emisión: desde y hasta (AAAA-MM-DD).");
@@ -219,9 +221,15 @@ export class ExportacionFacturaService {
         : `AND f.estado = $4`;
     const params: unknown[] = [tenantId, desde, hasta];
     if (estado && estado !== "por_cobrar") params.push(estado);
+    // Alcance por unidad (null = perfil global, sin filtro).
+    let filtroUnidad = "";
+    if (unidades) {
+      params.push(unidades);
+      filtroUnidad = `AND ${sqlUnidadFactura("f")} = ANY($${params.length}::uuid[])`;
+    }
     const ids = await this.prisma.$queryRawUnsafe<{ id: string }[]>(
       `SELECT f.id::text FROM factura f
-        WHERE f.tenant_id = $1::uuid AND f.deleted_at IS NULL AND f.fecha_emision BETWEEN $2::date AND $3::date ${filtroEstado}
+        WHERE f.tenant_id = $1::uuid AND f.deleted_at IS NULL AND f.fecha_emision BETWEEN $2::date AND $3::date ${filtroEstado} ${filtroUnidad}
         ORDER BY f.fecha_emision, f.numero
         LIMIT ${MAX_LOTE + 1}`,
       ...params,
@@ -276,13 +284,16 @@ export class ExportacionFacturaService {
 
 @ApiTags("facturas") @ApiBearerAuth() @UseGuards(AuthGuard("jwt"), PermisoGuard) @Controller("facturas")
 export class ExportacionFacturaController {
-  constructor(private readonly svc: ExportacionFacturaService) {}
+  constructor(
+    private readonly svc: ExportacionFacturaService,
+    private readonly alcanceFactura: AlcanceFacturaService,
+  ) {}
 
   @Get("exportacion")
   @RequierePermiso("factura.ver")
   @ApiOperation({ summary: "Exporta para facturación (lims-idic.factura-lote.v1) las facturas emitidas en un rango de fechas" })
   async lote(@Query("desde") desde: string, @Query("hasta") hasta: string, @Query("estado") estado: string | undefined, @Req() req: any, @Res() res: any) {
-    const r = await this.svc.exportarLote({ desde, hasta, estado }, tenantDe(req));
+    const r = await this.svc.exportarLote({ desde, hasta, estado }, tenantDe(req), await this.alcanceFactura.unidades(req));
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="Facturas-${desde}-a-${hasta}.json"`);
     res.end(JSON.stringify(r, null, 2));
@@ -292,6 +303,7 @@ export class ExportacionFacturaController {
   @RequierePermiso("factura.ver")
   @ApiOperation({ summary: "Exporta una factura para el sistema de facturación (lims-idic.factura.v1)" })
   async una(@Param("id", ParseUUIDPipe) id: string, @Req() req: any, @Res() res: any) {
+    await this.alcanceFactura.exigir(req, id);
     const doc = await this.svc.exportarUna(id, tenantDe(req));
     res.setHeader("Content-Type", "application/json; charset=utf-8");
     res.setHeader("Content-Disposition", `attachment; filename="${nombreArchivoExportacion(doc.encabezado.folioInterno, "json")}"`);
@@ -302,6 +314,7 @@ export class ExportacionFacturaController {
   @RequierePermiso("factura.ver")
   @ApiOperation({ summary: "PDF «Documento de cobro · no es un documento tributario electrónico»" })
   async pdf(@Param("id", ParseUUIDPipe) id: string, @Req() req: any, @Res() res: any) {
+    await this.alcanceFactura.exigir(req, id);
     const d = await this.svc.datos(id, tenantDe(req));
     const pdf = await pdfDocumentoCobro(d, d.hoy);
     res.setHeader("Content-Type", "application/pdf");
@@ -312,7 +325,8 @@ export class ExportacionFacturaController {
   @Put(":id/exencion")
   @RequierePermiso("factura.emitir")
   @ApiOperation({ summary: "Marca una factura pendiente como exenta (o afecta) de IVA y recalcula sus importes" })
-  exencion(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+  async exencion(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    await this.alcanceFactura.exigir(req, id);
     return this.svc.exencion(id, ExencionBody.parse(body ?? {}).exenta, tenantDe(req));
   }
 }
