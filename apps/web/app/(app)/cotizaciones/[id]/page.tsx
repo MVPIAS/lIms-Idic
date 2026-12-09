@@ -215,6 +215,11 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
   const [busy, setBusy] = useState(false);
   const [devolviendo, setDevolviendo] = useState(false);
   const [motivo, setMotivo] = useState("");
+  // Revisión del Jefe de la Sección Ventas (paso REVISA de la matriz COTIZACION).
+  const [devolviendoRev, setDevolviendoRev] = useState(false);
+  const [observaciones, setObservaciones] = useState("");
+  const [aprobandoRev, setAprobandoRev] = useState(false);
+  const [comentarioRev, setComentarioRev] = useState("");
 
   useEffect(() => {
     setHtml(null);
@@ -233,10 +238,22 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
     }
   };
   const historica = k.circuito !== "r1";
+  const revisores = c.revisores ?? [];
+  const conRevision = !!c.revisionConfigurada || k.firmaEstado === "revision" || !!k.revisionResultado || k.devueltaEn === "revision";
+  const devueltaRevision = k.firmaEstado === "devuelta" && k.devueltaEn === "revision";
+  const pasoRevision = k.firmaEstado === "revision"
+    ? <>en revisión · {revisores.join(", ") || "sin revisor asignado"}</>
+    : devueltaRevision ? <>devuelta con observaciones: {k.firmaDevueltaMotivo}</>
+    : k.revisionResultado === "aprobada" && k.firmaEstado ? <>✓ {k.revisadaPorNombre ?? "revisada"}{k.revisadaAt ? ` · ${fechaHora(k.revisadaAt)}` : ""}</>
+    : k.revisionResultado === "sin_revisor" && k.firmaEstado ? <>sin revisor asignado · pasó directo a firma</>
+    : !revisores.length ? <>sin revisor asignado en la matriz · pasará directo a firma</>
+    : <>pendiente de envío · {revisores.join(", ")}</>;
+  const textoEnviar = revisores.length ? "Enviar a revisión → Jefe Sección Ventas" : "Enviar a firma → Jefe DCO";
   const pasoFirma = k.firmaEstado === "firmada"
     ? <>✓ {k.firmadaPorNombre} · {fechaHora(k.firmadaAt)}</>
     : k.firmaEstado === "pendiente" ? <>en firma · {c.firmantes.join(", ") || "sin Jefe DCO asignado"}</>
-    : k.firmaEstado === "devuelta" ? <>devuelta: {k.firmaDevueltaMotivo}</>
+    : k.firmaEstado === "devuelta" && !devueltaRevision ? <>devuelta: {k.firmaDevueltaMotivo}</>
+    : k.firmaEstado === "revision" ? <>espera la revisión</>
     : <>pendiente de envío a firma</>;
 
   return (
@@ -244,7 +261,8 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
       {!historica && (
         <ol aria-label="Circuito de firmas (matriz COTIZACION)" style={{ listStyle: "none", padding: 0, margin: "0 0 10px", display: "flex", gap: 18, flexWrap: "wrap", fontSize: 13 }}>
           <li><b>1 · Elabora</b> (Ejecutivo de Ventas): ✓ {k.ejecutivoNombre ?? "—"}</li>
-          <li><b>2 · Firma</b> (Jefe del Departamento Comercial): {pasoFirma}</li>
+          {conRevision && <li><b>2 · Revisa</b> (Jefe de la Sección Ventas): {pasoRevision}</li>}
+          <li><b>{conRevision ? 3 : 2} · Firma</b> (Jefe del Departamento Comercial): {pasoFirma}</li>
         </ol>
       )}
       {!historica && k.estado === "aceptada" && (k.firmaEstado === "pendiente" || k.firmaEstado === "devuelta") && (
@@ -253,8 +271,16 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
           La versión firmada anterior se conserva en el historial de la reapertura.
         </div>
       )}
-      {k.firmaEstado === "devuelta" && <div className="alert warn">Devuelta por el Jefe DCO: {k.firmaDevueltaMotivo}. {k.estado === "aceptada" ? "Si hay que corregir valores, pida una nueva reapertura; si no, vuelva a enviarla a firma." : "Corrija en «Datos» y vuelva a enviarla a firma."}</div>}
-      {!historica && c.faltantesFirma.length > 0 && k.firmaEstado !== "pendiente" && k.firmaEstado !== "firmada" && (
+      {k.firmaEstado === "revision" && !c.puedo.revisar && (
+        <div className="alert info">En revisión del Jefe de la Sección Ventas{revisores.length ? ` (${revisores.join(", ")})` : ""}: una vez aprobada pasa a firma del Jefe DCO. Mientras tanto no se edita.</div>
+      )}
+      {c.puedo.revisar && (
+        <div className="alert info" role="status"><b>Revisar la cotización.</b> Revise la vista previa: si está conforme, apruebe la revisión y pasa a firma del Jefe DCO; si no, devuélvala al ejecutivo con sus observaciones.</div>
+      )}
+      {k.revisionComentario && k.revisionResultado === "aprobada" && <div className="alert info">Observaciones de la revisión: {k.revisionComentario}</div>}
+      {devueltaRevision && <div className="alert warn">Devuelta por el Jefe de la Sección Ventas: {k.firmaDevueltaMotivo}. Corrija en «Datos» y vuelva a enviarla a revisión.</div>}
+      {k.firmaEstado === "devuelta" && !devueltaRevision && <div className="alert warn">Devuelta por el Jefe DCO: {k.firmaDevueltaMotivo}. {k.estado === "aceptada" ? "Si hay que corregir valores, pida una nueva reapertura; si no, vuelva a enviarla a firma." : "Corrija en «Datos» y vuelva a enviarla a firma."}</div>}
+      {!historica && c.faltantesFirma.length > 0 && k.firmaEstado !== "pendiente" && k.firmaEstado !== "firmada" && k.firmaEstado !== "revision" && (
         <div className="alert warn">
           Antes de enviar a firma:
           <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{c.faltantesFirma.map((f) => <li key={f}>{f}</li>)}</ul>
@@ -263,7 +289,9 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
       <div className="toolbar" style={{ gap: 6, marginBottom: 10, flexWrap: "wrap" }}>
         <button className="btn outline sm" onClick={() => descargarPdfCotizacion(k.id, k.codigo).catch((e) => onError(e.message))}>Descargar PDF</button>
         <div className="spacer" />
-        {c.puedo.enviarAFirma && <button className="btn primary sm" disabled={busy} onClick={() => accion(`/cotizaciones/${k.id}/enviar-a-firma`)}>Enviar a firma → Jefe DCO</button>}
+        {c.puedo.enviarAFirma && <button className="btn primary sm" disabled={busy} onClick={() => accion(`/cotizaciones/${k.id}/enviar-a-firma`)}>{textoEnviar}</button>}
+        {c.puedo.revisar && <button className="btn outline sm" disabled={busy} onClick={() => setDevolviendoRev(true)}>Devolver con observaciones</button>}
+        {c.puedo.revisar && <button className="btn success sm" disabled={busy} onClick={() => setAprobandoRev(true)}>Aprobar revisión → firma Jefe DCO</button>}
         {c.puedo.firmar && <button className="btn outline sm" disabled={busy} onClick={() => setDevolviendo(true)}>Devolver al ejecutivo</button>}
         {c.puedo.firmar && (
           <button className="btn success sm" disabled={busy}
@@ -291,6 +319,39 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
         />
       )}
       <p className="subtitle" style={{ fontSize: 11.5 }}>Nunca se imprimen las observaciones internas ni el formulario de costeo.</p>
+      {devolviendoRev && (
+        <Panel titulo={`Devolver la cotización ${k.codigo} con observaciones`} onCerrar={() => setDevolviendoRev(false)} ancho={480}>
+          <div className="field">
+            <label htmlFor="rev-obs">Observaciones para el ejecutivo <span className="req">*</span></label>
+            <textarea id="rev-obs" rows={3} maxLength={1000} value={observaciones} onChange={(e) => setObservaciones(e.target.value)} />
+          </div>
+          <div className="toolbar" style={{ marginTop: 12 }}>
+            <button className="btn outline sm" onClick={() => setDevolviendoRev(false)}>Cancelar</button>
+            <div className="spacer" />
+            <button className="btn sm" style={{ background: "var(--red)", color: "#fff" }} disabled={busy || observaciones.trim().length < 3}
+              onClick={async () => { await accion(`/cotizaciones/${k.id}/revision/devolver`, { motivo: observaciones.trim() }); setDevolviendoRev(false); }}>
+              Devolver con observaciones
+            </button>
+          </div>
+        </Panel>
+      )}
+      {aprobandoRev && (
+        <Panel titulo={`Aprobar la revisión de la cotización ${k.codigo}`} onCerrar={() => setAprobandoRev(false)} ancho={480}>
+          <p className="subtitle" style={{ marginTop: 0 }}>La cotización pasa a firma del Jefe del Departamento Comercial{c.firmantes.length ? ` (${c.firmantes.join(", ")})` : ""}.</p>
+          <div className="field">
+            <label htmlFor="rev-com">Observaciones (opcional)</label>
+            <textarea id="rev-com" rows={3} maxLength={1000} value={comentarioRev} onChange={(e) => setComentarioRev(e.target.value)} />
+          </div>
+          <div className="toolbar" style={{ marginTop: 12 }}>
+            <button className="btn outline sm" onClick={() => setAprobandoRev(false)}>Cancelar</button>
+            <div className="spacer" />
+            <button className="btn success sm" disabled={busy}
+              onClick={async () => { await accion(`/cotizaciones/${k.id}/revision/aprobar`, { comentario: comentarioRev.trim() || null }); setAprobandoRev(false); }}>
+              Aprobar revisión
+            </button>
+          </div>
+        </Panel>
+      )}
       {devolviendo && (
         <Panel titulo={`Devolver la cotización ${k.codigo} al ejecutivo`} onCerrar={() => setDevolviendo(false)} ancho={480}>
           <div className="field">
@@ -465,6 +526,8 @@ function Bitacora({ c }: { c: Circuito }) {
             <td>{e.usuarioNombre ?? "—"}</td>
             <td>{TEXTO_EVENTO[e.accion] ?? e.accion}{e.unidadCodigo ? ` · ${e.unidadCodigo}` : ""}{e.solicitudNumero ? ` (${e.solicitudNumero})` : ""}</td>
             <td>
+              {e.accion === "enviada_a_revision" && e.detalle?.revisores?.length ? `Revisa: ${e.detalle.revisores.join(", ")} · ` : ""}
+              {e.accion === "revision_aprobada" && e.detalle?.autoRevision ? "Revisó quien elaboró la cotización (también es revisor en la matriz) · " : ""}
               {e.accion === "modificacion" && e.detalle?.version ? `Versión ${e.detalle.version} (antes ${e.detalle.firmaEstadoAnterior === "firmada" ? "firmada" : "en firma"}) · ` : ""}
               {e.comentario ?? (e.detalle?.medio ? medios.texto(e.detalle.medio) : "")}
               {e.detalle?.otId ? (

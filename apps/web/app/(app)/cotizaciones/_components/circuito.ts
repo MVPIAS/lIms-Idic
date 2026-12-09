@@ -48,8 +48,15 @@ export interface Circuito {
     codigo: string;
     estado: string;
     circuito: string | null;
-    firmaEstado: "pendiente" | "firmada" | "devuelta" | null;
+    firmaEstado: "revision" | "pendiente" | "firmada" | "devuelta" | null;
     firmaDevueltaMotivo: string | null;
+    /** Paso que la devolvió: revisión del Jefe de la Sección Ventas o firma del Jefe DCO. */
+    devueltaEn?: "revision" | "firma" | null;
+    revisadaAt?: string | null;
+    revisadaPorNombre?: string | null;
+    revisionComentario?: string | null;
+    /** aprobada · sin_revisor (pasó directo a firma) · null */
+    revisionResultado?: "aprobada" | "sin_revisor" | null;
     firmadaAt: string | null;
     firmadaPorNombre: string | null;
     firmaSolicitadaAt: string | null;
@@ -77,10 +84,14 @@ export interface Circuito {
   };
   solicitudes: Solicitud[];
   firmantes: string[];
+  /** Responsables del paso REVISA de la matriz COTIZACION (Jefe de la Sección Ventas). */
+  revisores?: string[];
+  /** La matriz tiene paso REVISA (aunque no tenga a nadie asignado). */
+  revisionConfigurada?: boolean;
   faltantesFirma: string[];
   eventos: { id: string; accion: string; comentario: string | null; detalle: any; createdAt: string; usuarioNombre: string | null; solicitudNumero: string | null; unidadCodigo: string | null }[];
   destinatarios: { nombre: string; cargo: string | null; email: string; principal: boolean }[];
-  puedo: { solicitar: boolean; enviarAFirma: boolean; firmar: boolean; enviarCliente: boolean };
+  puedo: { solicitar: boolean; enviarAFirma: boolean; revisar?: boolean; firmar: boolean; enviarCliente: boolean };
 }
 
 /** Pestaña de la ficha que corresponde a cada etapa de la barra. */
@@ -88,6 +99,7 @@ export const PESTANA_DE_ETAPA: Record<string, PestanaCot> = {
   elaboracion: "datos",
   costeo: "laboratorio",
   vb: "laboratorio",
+  revision: "documento",
   firma: "documento",
   envio: "envio",
   aceptacion: "aceptacion",
@@ -113,6 +125,10 @@ export const TEXTO_EVENTO: Record<string, string> = {
   vb_depto: "V°B° del departamento",
   vb_lab_devuelto: "El Jefe de Laboratorio devolvió la respuesta",
   vb_depto_devuelto: "El Jefe de Departamento devolvió la respuesta",
+  enviada_a_revision: "Envió la cotización a revisión del Jefe de la Sección Ventas",
+  revision_aprobada: "Aprobó la revisión (pasa a firma del Jefe DCO)",
+  revision_devuelta: "Devolvió la cotización con observaciones (revisión)",
+  revision_sin_revisor: "Sin revisor asignado: pasó directo a firma",
   enviada_a_firma: "Envió la cotización a firma del Jefe DCO",
   firmada: "Firmó la cotización (emitida)",
   firma_devuelta: "Devolvió la cotización al ejecutivo",
