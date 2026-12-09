@@ -152,6 +152,8 @@ services:
       # Software de armas del BPCH (apps/api/documentacion/integracion-armas-bpch). Secretos solo en el .env.
       BPCH_ARMAS_TOKEN: ${BPCH_ARMAS_TOKEN:-}
       BPCH_ARMAS_HMAC_SECRET: ${BPCH_ARMAS_HMAC_SECRET:-}
+      BPCH_ARMAS_IPS: ${BPCH_ARMAS_IPS:-}
+      BPCH_ARMAS_FIRMA_LEGADA: ${BPCH_ARMAS_FIRMA_LEGADA:-false}
       LIMS_URL_INTEGRACION: ${LIMS_URL_INTEGRACION:-}
       # ETL IBIS · barrido AUTOMÁTICO de la carpeta cada 24h (proceso interno de la API).
       # IBIS deja el XML diario en IBIS_DIR/entrada; el ETL lo consume y lo mueve a

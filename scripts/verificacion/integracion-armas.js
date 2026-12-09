@@ -18,7 +18,7 @@
  *
  * Uso: node scripts/verificacion/integracion-armas.js [--base http://localhost:3061/api] [--bd lims_armas_prueba] [--puerto 3099]
  * La API debe arrancar con JWT_SECRET (el de las pruebas locales), BPCH_ARMAS_TOKEN=token-bpch-prueba
- * y BPCH_ARMAS_HMAC_SECRET=clave-hmac-prueba. Datos «PRUEBA»: úsese en una base de pruebas.
+ * y BPCH_ARMAS_HMAC_SECRET=clave-hmac-prueba-PRUEBA-0123456789 (32 o más caracteres). Datos «PRUEBA»: úsese en una base de pruebas.
  */
 "use strict";
 const http = require("http");
@@ -35,7 +35,7 @@ const BD = arg("--bd", process.env.BD || "lims_armas_prueba");
 const PUERTO = Number(arg("--puerto", "3099"));
 const SECRETO = process.env.JWT_SECRET || "recorrido-local-pruebas-0123456789abcdef";
 const TOKEN_BPCH = process.env.BPCH_ARMAS_TOKEN || "token-bpch-prueba";
-const HMAC = process.env.BPCH_ARMAS_HMAC_SECRET || "clave-hmac-prueba";
+const HMAC = process.env.BPCH_ARMAS_HMAC_SECRET || "clave-hmac-prueba-PRUEBA-0123456789";
 
 let fallos = 0;
 const ok = (cond, texto, extra) => {
@@ -72,12 +72,17 @@ async function api(token, metodo, ruta, cuerpo, extra = {}) {
   const r = await fetch(`${BASE}${ruta}`, { method: metodo, headers: h, body });
   return { status: r.status, datos: await r.json().catch(() => null) };
 }
+// Contrato v1.2: evento_id y fecha_cambio en el cuerpo; firma de «<timestamp>.<cuerpo>».
 async function webhook(cuerpo, { firma, evento } = {}) {
-  const crudo = Buffer.from(JSON.stringify(cuerpo));
-  const f = firma ?? "sha256=" + crypto.createHmac("sha256", HMAC).update(crudo).digest("hex");
+  const aviso = { ...cuerpo };
+  if (evento && !aviso.evento_id) aviso.evento_id = evento;
+  if (!aviso.fecha_cambio) aviso.fecha_cambio = new Date().toISOString();
+  const crudo = Buffer.from(JSON.stringify(aviso));
+  const sello = String(Math.floor(Date.now() / 1000));
+  const f = firma ?? "sha256=" + crypto.createHmac("sha256", HMAC).update(`${sello}.`).update(crudo).digest("hex");
   const r = await fetch(`${BASE}/v1/integracion/bpch/webhook`, {
     method: "POST",
-    headers: { "content-type": "application/json", "X-BPCH-Signature": f, ...(evento ? { "X-Event-ID": evento } : {}) },
+    headers: { "content-type": "application/json", "X-BPCH-Signature": f, "X-BPCH-Timestamp": sello },
     body: crudo,
   });
   return { status: r.status, datos: await r.json().catch(() => null) };
@@ -223,7 +228,7 @@ const servidor = http.createServer((req, res) => {
   const ms = Date.now() - t0;
   ok(w7.status === 200 && ms < 2000, `acuse 200 en menos de 2 s (${ms} ms)`, w7.datos);
   const w7b = await webhook({ evento_id: "evt-prueba-7", ot: ot[1], estado: 7 }, { evento: "evt-prueba-7" });
-  ok(w7b.status === 200 && w7b.datos?.duplicado === true, "mismo X-Event-ID → 200 duplicado", w7b.datos);
+  ok(w7b.status === 200 && w7b.datos?.duplicado === true, "mismo evento_id → 200 duplicado", w7b.datos);
   const viejo = await webhook({ ot: ot[1], estado: 5, fecha_cambio: "2026-11-01T09:00:00-03:00" }, { evento: "evt-prueba-viejo" });
   ok(viejo.status === 200, "evento atrasado → 200", viejo.datos);
   await espera(300);

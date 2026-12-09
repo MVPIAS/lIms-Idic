@@ -431,13 +431,23 @@ export class IntegracionArmasService implements OnModuleInit, OnModuleDestroy {
    *   3. responde 200 (acuse): lo aplica en el tiempo del acuse si alcanza y, si
    *      no, sigue en segundo plano; un trabajador reintenta los no aplicados.
    * Un X-Event-ID / evento_id repetido responde 200 con `duplicado: true`.
+   * `exigirEventoFirmado` (webhook): evento_id y fecha_cambio son obligatorios y
+   * la deduplicación usa solo el evento_id del cuerpo firmado (SAST-17).
    */
-  async recibirEstado(body: any, origen: OrigenEvento, opts: { tenantId?: string; cabeceraEvento?: string | null; firmaValida?: boolean | null; esperarAplicacion?: boolean } = {}) {
+  async recibirEstado(
+    body: any,
+    origen: OrigenEvento,
+    opts: { tenantId?: string; cabeceraEvento?: string | null; firmaValida?: boolean | null; esperarAplicacion?: boolean; exigirEventoFirmado?: boolean } = {},
+  ) {
     const tenantId = opts.tenantId ?? (await this.tenantUnico());
     const cfg = await this.config(tenantId);
     if (!cfg.activa) throw new ServiceUnavailableException("La integración con el software de armas está desactivada en el LIMS.");
     const { evento, errores } = leerEvento(body);
     if (!evento) throw new BadRequestException({ codigo: 400, error: "Error de Validación de Datos", detalles: errores });
+    if (opts.exigirEventoFirmado) {
+      const faltan = [!evento.eventoId && "Falta «evento_id» en el cuerpo firmado.", !evento.fecha && "Falta «fecha_cambio»."].filter(Boolean) as string[];
+      if (faltan.length) throw new BadRequestException({ codigo: 400, error: "Error de Validación de Datos", detalles: faltan });
+    }
 
     let actaPdf: Buffer | null = null;
     if (evento.documento?.base64 && cfg.guardarActaPdf) {
@@ -446,7 +456,7 @@ export class IntegracionArmasService implements OnModuleInit, OnModuleDestroy {
       actaPdf = datos;
     }
 
-    const eventoId = idEvento(evento, opts.cabeceraEvento);
+    const eventoId = idEvento(evento, opts.exigirEventoFirmado ? null : opts.cabeceraEvento);
     const previo = await this.prisma.$queryRawUnsafe<{ id: string }[]>(
       `SELECT id FROM integracion_armas_evento WHERE tenant_id = $1::uuid AND evento_id = $2`,
       tenantId,

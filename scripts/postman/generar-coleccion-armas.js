@@ -14,27 +14,37 @@ const SALIDA = path.resolve(__dirname, "..", "..", "apps", "api", "documentacion
 // PDF mínimo PRUEBA (acta de cierre de ejemplo).
 const PDF_PRUEBA = Buffer.from("%PDF-1.4\n% Acta PRUEBA\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n").toString("base64");
 
-const FIRMA = [
-  "// Firma del webhook: X-BPCH-Signature = sha256=<HMAC-SHA256 del cuerpo EXACTO con {{hmac_secret}}>.",
-  "// X-Event-ID: un UUID nuevo por evento; en un reintento se repite el MISMO (ver «Reenvío»).",
-  "const cuerpo = pm.variables.replaceIn(pm.request.body.raw);",
+// Contrato v1.2 (pentest SAST-17): firma de «<timestamp>.<cuerpo>», ventana de 300 s,
+// evento_id dentro del cuerpo firmado (X-Event-ID ya no cuenta en el webhook).
+const COMENTARIO = [
+  "// Firma del webhook (contrato v1.2): X-BPCH-Timestamp = segundos Unix del envío;",
+  "// X-BPCH-Signature = sha256=<HMAC-SHA256 de «<timestamp>.<cuerpo EXACTO>» con {{hmac_secret}}>.",
+  "// El LIMS rechaza sellos con más de 300 s de desfase: en cada reintento se recalculan sello y firma.",
+  "// evento_id y fecha_cambio van DENTRO del cuerpo firmado; el LIMS deduplica por evento_id (X-Event-ID ya no cuenta).",
+];
+const FIRMAR = [
   "const secreto = pm.variables.get('hmac_secret') || '';",
   "if (!secreto) { console.warn('Falta la variable hmac_secret: el LIMS responderá 401.'); }",
-  "const firma = 'sha256=' + CryptoJS.HmacSHA256(cuerpo, secreto).toString(CryptoJS.enc.Hex);",
-  "const eventoId = pm.variables.replaceIn('{{$guid}}');",
-  "pm.collectionVariables.set('ultimo_evento_id', eventoId);",
-  "pm.collectionVariables.set('ultimo_cuerpo', cuerpo);",
+  "const sello = String(Math.floor(Date.now() / 1000));",
+  "const firma = 'sha256=' + CryptoJS.HmacSHA256(sello + '.' + cuerpo, secreto).toString(CryptoJS.enc.Hex);",
   "pm.request.body.raw = cuerpo;",
+  "pm.request.headers.upsert({ key: 'X-BPCH-Timestamp', value: sello });",
   "pm.request.headers.upsert({ key: 'X-BPCH-Signature', value: firma });",
-  "pm.request.headers.upsert({ key: 'X-Event-ID', value: eventoId });",
+];
+const FIRMA = [
+  ...COMENTARIO,
+  "const aviso = JSON.parse(pm.variables.replaceIn(pm.request.body.raw));",
+  "if (!aviso.evento_id) aviso.evento_id = pm.variables.replaceIn('{{$guid}}');",
+  "const cuerpo = JSON.stringify(aviso, null, 2);",
+  "pm.collectionVariables.set('ultimo_evento_id', aviso.evento_id);",
+  "pm.collectionVariables.set('ultimo_cuerpo', cuerpo);",
+  ...FIRMAR,
 ];
 const FIRMA_REENVIO = [
-  "// Reenvío: MISMO cuerpo y MISMO X-Event-ID del último evento enviado. El LIMS responde 200 con duplicado: true.",
+  ...COMENTARIO,
+  "// Reenvío: MISMO cuerpo (mismo evento_id) del último aviso, con sello y firma nuevos. El LIMS responde 200 con duplicado: true.",
   "const cuerpo = pm.collectionVariables.get('ultimo_cuerpo') || pm.variables.replaceIn(pm.request.body.raw);",
-  "const secreto = pm.variables.get('hmac_secret') || '';",
-  "pm.request.body.raw = cuerpo;",
-  "pm.request.headers.upsert({ key: 'X-BPCH-Signature', value: 'sha256=' + CryptoJS.HmacSHA256(cuerpo, secreto).toString(CryptoJS.enc.Hex) });",
-  "pm.request.headers.upsert({ key: 'X-Event-ID', value: pm.collectionVariables.get('ultimo_evento_id') || pm.variables.replaceIn('{{$guid}}') });",
+  ...FIRMAR,
 ];
 const PRUEBA_200 = ["pm.test('Acuse 2xx', () => pm.expect(pm.response.code).to.be.oneOf([200, 201]));"];
 const PRUEBA_DUP = [
@@ -72,7 +82,7 @@ const coleccion = {
       "- token: token de integración del LIMS (opción 1, POST directo).\n" +
       "- hmac_secret: clave compartida de la firma del webhook (opción 2).\n" +
       "- token_adjunto: parte final del enlace firmado de descarga (solo si modo_adjunto = url).\n\n" +
-      "Acuse: el LIMS responde en menos de 2 s. Si no hay 2xx en 10 s, reintentar con espera 1 min, 5 min, 15 min, 1 h y luego cada 6 h hasta 48 h, SIEMPRE con el mismo X-Event-ID.\n" +
+      "Acuse: el LIMS responde en menos de 2 s. Si no hay 2xx en 10 s, reintentar con espera 1 min, 5 min, 15 min, 1 h y luego cada 6 h hasta 48 h, SIEMPRE con el mismo cuerpo (mismo evento_id), recalculando X-BPCH-Timestamp y la firma (contrato v1.2, ventana de 300 s).\n" +
       "Datos de ejemplo: PRUEBA (RUT y series ficticios).",
     schema: "https://schema.getpostman.com/json/collection/v2.1.0/collection.json",
   },
@@ -88,7 +98,7 @@ const coleccion = {
   item: [
     {
       name: "Opción 2 · Webhook firmado (HMAC)",
-      description: "POST /api/v1/integracion/bpch/webhook sin sesión. El script previo calcula X-BPCH-Signature y X-Event-ID.",
+      description: "POST /api/v1/integracion/bpch/webhook sin sesión. El script previo añade evento_id al cuerpo si falta y calcula X-BPCH-Timestamp y X-BPCH-Signature (firma de «<timestamp>.<cuerpo>»).",
       item: [
         webhook("Estado 6 · Visado Delegación", "Avance normal.", { ot: "{{ot}}", estado: 6, estado_descripcion: "Visado Delegación", usuario_rut: "11111111", fecha_cambio: ahora(), motivo: null }),
         webhook("Estado 7 · Visado Internación", "Solo OT de empresa (tipo 2).", { ot: "{{ot}}", estado: 7, estado_descripcion: "Visado Internación", usuario_rut: "11111111", fecha_cambio: ahora(), motivo: null }),
@@ -138,7 +148,7 @@ const coleccion = {
             documento_cierre: { nombre: "Acta_Cierre_PRUEBA.pdf", tipo: "acta_finalizacion", descripcion: "Acta PRUEBA", base64: PDF_PRUEBA },
           },
         ),
-        webhook("Reenvío con el mismo X-Event-ID", "Repite el último evento: el LIMS responde 200 con duplicado: true.", { ot: "{{ot}}", estado: 6 }, { reenvio: true }),
+        webhook("Reenvío del mismo aviso (mismo evento_id)", "Repite el último evento: el LIMS responde 200 con duplicado: true.", { ot: "{{ot}}", estado: 6, fecha_cambio: ahora() }, { reenvio: true }),
       ],
     },
     {

@@ -1,7 +1,7 @@
-import { BadRequestException, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
+import { BadRequestException, ForbiddenException, ServiceUnavailableException, UnauthorizedException } from "@nestjs/common";
 import { IntegracionArmasService } from "./integracion-armas.service";
 import { BpchEntradaController } from "./integracion-armas.controller";
-import { firmaHmac } from "./reglas-armas";
+import { firmaHmac, firmaHmacConSello } from "./reglas-armas";
 
 /**
  * Pruebas del servicio con una BD simulada: cada consulta se responde según
@@ -254,27 +254,91 @@ describe("enlaces pedidos al BPCH", () => {
   });
 });
 
-describe("webhook: firma obligatoria", () => {
-  const cuerpo = Buffer.from('{"ot":"PRUEBA-1","estado":6}');
+describe("webhook: firma con sello de tiempo (SAST-17)", () => {
+  const CLAVE = "clave-PRUEBA-0123456789-abcdefghijkl"; // 36 caracteres, solo para pruebas
+  const cuerpo = Buffer.from('{"evento_id":"evt-9","ot":"PRUEBA-1","estado":6,"fecha_cambio":"2026-11-23T10:00:00-03:00"}');
+  const body = JSON.parse(cuerpo.toString());
+  const ahora = () => String(Math.floor(Date.now() / 1000));
   const svc = { recibirEstado: jest.fn(async () => ({ codigo: 200 })) };
   const ctl = new BpchEntradaController(svc as any);
-  const antes = process.env.BPCH_ARMAS_HMAC_SECRET;
+  const antes = { ...process.env };
+  beforeEach(() => {
+    svc.recibirEstado.mockClear();
+    process.env.BPCH_ARMAS_HMAC_SECRET = CLAVE;
+    delete process.env.BPCH_ARMAS_IPS;
+    delete process.env.BPCH_ARMAS_FIRMA_LEGADA;
+  });
   afterAll(() => {
-    process.env.BPCH_ARMAS_HMAC_SECRET = antes;
+    process.env = antes;
   });
 
   it("sin clave configurada → 401", async () => {
     delete process.env.BPCH_ARMAS_HMAC_SECRET;
-    await expect(ctl.webhook(firmaHmac(cuerpo, "x"), "evt", { rawBody: cuerpo, body: {} })).rejects.toBeInstanceOf(UnauthorizedException);
+    const t = ahora();
+    await expect(ctl.webhook(firmaHmacConSello(cuerpo, t, "x"), t, { rawBody: cuerpo, body })).rejects.toBeInstanceOf(UnauthorizedException);
   });
-  it("firma inválida → 401", async () => {
-    process.env.BPCH_ARMAS_HMAC_SECRET = "clave-prueba";
-    await expect(ctl.webhook(firmaHmac(cuerpo, "otra"), "evt", { rawBody: cuerpo, body: {} })).rejects.toBeInstanceOf(UnauthorizedException);
+  it("clave de menos de 32 caracteres → 401 (aunque la firma cuadre)", async () => {
+    process.env.BPCH_ARMAS_HMAC_SECRET = "clave-corta";
+    const t = ahora();
+    await expect(ctl.webhook(firmaHmacConSello(cuerpo, t, "clave-corta"), t, { rawBody: cuerpo, body })).rejects.toBeInstanceOf(UnauthorizedException);
     expect(svc.recibirEstado).not.toHaveBeenCalled();
   });
-  it("firma válida → procesa con el X-Event-ID", async () => {
-    process.env.BPCH_ARMAS_HMAC_SECRET = "clave-prueba";
-    await ctl.webhook(firmaHmac(cuerpo, "clave-prueba"), "evt-9", { rawBody: cuerpo, body: { ot: "PRUEBA-1", estado: 6 } });
-    expect(svc.recibirEstado).toHaveBeenCalledWith({ ot: "PRUEBA-1", estado: 6 }, "webhook", { cabeceraEvento: "evt-9", firmaValida: true });
+  it("firma inválida → 401", async () => {
+    const t = ahora();
+    await expect(ctl.webhook(firmaHmacConSello(cuerpo, t, "otra-clave-PRUEBA-0123456789-abcdef"), t, { rawBody: cuerpo, body })).rejects.toBeInstanceOf(
+      UnauthorizedException,
+    );
+    expect(svc.recibirEstado).not.toHaveBeenCalled();
+  });
+  it("firma válida → procesa exigiendo el evento_id firmado (ignora X-Event-ID)", async () => {
+    const t = ahora();
+    await ctl.webhook(firmaHmacConSello(cuerpo, t, CLAVE), t, { rawBody: cuerpo, body });
+    expect(svc.recibirEstado).toHaveBeenCalledWith(body, "webhook", { firmaValida: true, exigirEventoFirmado: true });
+  });
+  it("reenvío de un aviso capturado fuera de la ventana de 300 s → 401", async () => {
+    const viejo = String(Math.floor(Date.now() / 1000) - 301);
+    await expect(ctl.webhook(firmaHmacConSello(cuerpo, viejo, CLAVE), viejo, { rawBody: cuerpo, body })).rejects.toBeInstanceOf(UnauthorizedException);
+    expect(svc.recibirEstado).not.toHaveBeenCalled();
+  });
+  it("cambiar el sello sin volver a firmar → 401", async () => {
+    const t = ahora();
+    const firma = firmaHmacConSello(cuerpo, String(Number(t) - 100), CLAVE);
+    await expect(ctl.webhook(firma, t, { rawBody: cuerpo, body })).rejects.toBeInstanceOf(UnauthorizedException);
+  });
+  it("firma antigua (solo cuerpo, sin sello) → 401 salvo con BPCH_ARMAS_FIRMA_LEGADA=true", async () => {
+    await expect(ctl.webhook(firmaHmac(cuerpo, CLAVE), undefined, { rawBody: cuerpo, body })).rejects.toBeInstanceOf(UnauthorizedException);
+    process.env.BPCH_ARMAS_FIRMA_LEGADA = "true";
+    await ctl.webhook(firmaHmac(cuerpo, CLAVE), undefined, { rawBody: cuerpo, body });
+    expect(svc.recibirEstado).toHaveBeenCalledWith(body, "webhook", { firmaValida: true, exigirEventoFirmado: true });
+  });
+  it("BPCH_ARMAS_IPS: otra IP de origen → 403; la permitida pasa", async () => {
+    process.env.BPCH_ARMAS_IPS = "10.50.0.0/16, 192.168.1.20";
+    const t = ahora();
+    const f = firmaHmacConSello(cuerpo, t, CLAVE);
+    await expect(ctl.webhook(f, t, { rawBody: cuerpo, body, ip: "10.60.1.1" })).rejects.toBeInstanceOf(ForbiddenException);
+    await ctl.webhook(f, t, { rawBody: cuerpo, body, ip: "::ffff:10.50.92.74" });
+    await ctl.webhook(f, t, { rawBody: cuerpo, body, ip: "192.168.1.20" });
+    expect(svc.recibirEstado).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe("webhook: evento_id y fecha_cambio del cuerpo firmado (SAST-17)", () => {
+  const OT_ENVIADA = { sql: /FROM integracion_armas_ot\s+WHERE tenant_id = \$1::uuid AND \(lims_ot_id/, filas: [{ otId: OT }] };
+  const opts = { tenantId: T, firmaValida: true, exigirEventoFirmado: true, cabeceraEvento: "otro-id" };
+
+  it("sin evento_id o sin fecha_cambio → 400 (no se guarda)", async () => {
+    const { s, db } = servicio(ACTIVA, [OT_ENVIADA]);
+    await expect(s.recibirEstado({ ot: "PRUEBA-1", estado: 6, fecha_cambio: "2026-11-23T10:00:00-03:00" }, "webhook", opts)).rejects.toBeInstanceOf(
+      BadRequestException,
+    );
+    await expect(s.recibirEstado({ evento_id: "evt-1", ot: "PRUEBA-1", estado: 6 }, "webhook", opts)).rejects.toBeInstanceOf(BadRequestException);
+    expect(db.llamadas.some((l) => /INSERT INTO integracion_armas_evento/.test(l.sql))).toBe(false);
+  });
+  it("un reenvío con otro X-Event-ID se deduplica por el evento_id del cuerpo", async () => {
+    const { s, db } = servicio(ACTIVA, [OT_ENVIADA, { sql: /SELECT id FROM integracion_armas_evento WHERE tenant_id/, filas: [{ id: "ev0" }] }]);
+    const r = await s.recibirEstado({ evento_id: "evt-1", ot: "PRUEBA-1", estado: 6, fecha_cambio: "2026-11-23T10:00:00-03:00" }, "webhook", opts);
+    expect(r).toMatchObject({ duplicado: true, evento_id: "evt-1" });
+    const consulta = db.llamadas.find((l) => /SELECT id FROM integracion_armas_evento/.test(l.sql))!;
+    expect(consulta.args[1]).toBe("evt-1");
   });
 });

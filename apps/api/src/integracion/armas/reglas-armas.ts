@@ -278,6 +278,89 @@ export function verificarHmac(cuerpo: Buffer | string | null | undefined, cabece
   return timingSafeEqual(Buffer.from(recibido, "hex"), Buffer.from(esperado, "hex"));
 }
 
+/*
+ * Firma con sello de tiempo (pentest SAST-17, contrato v1.2 del webhook).
+ * Con la firma solo del cuerpo, un aviso capturado se podía reenviar con otro
+ * X-Event-ID (que no iba firmado) y se volvía a aplicar. Ahora:
+ *   · X-BPCH-Timestamp = segundos Unix del envío (se recalcula en cada reintento);
+ *   · X-BPCH-Signature = sha256=<HMAC-SHA256 de «<timestamp>.<cuerpo crudo>»>;
+ *   · se rechaza un sello con más de VENTANA_FIRMA_S de desfase;
+ *   · la deduplicación usa el evento_id del cuerpo firmado (X-Event-ID se ignora).
+ * La firma antigua (solo cuerpo) se acepta únicamente con BPCH_ARMAS_FIRMA_LEGADA=true,
+ * como transición documentada mientras el BPCH adapta su sistema.
+ */
+export const VENTANA_FIRMA_S = 300;
+/** Largo mínimo de BPCH_ARMAS_HMAC_SECRET (32 caracteres ≈ 256 bits si es aleatoria). */
+export const LARGO_MINIMO_SECRETO = 32;
+
+/** Firma del webhook con sello: `sha256=<hex>` de «<timestamp>.<cuerpo>». */
+export function firmaHmacConSello(cuerpo: Buffer | string, sello: string | number, secreto: string): string {
+  return "sha256=" + createHmac("sha256", secreto).update(`${sello}.`).update(cuerpo).digest("hex");
+}
+
+export type ResultadoFirmaWebhook = { ok: true; legado: boolean } | { ok: false; motivo: string };
+
+/** Verifica firma y sello de tiempo del webhook (comparación en tiempo constante). */
+export function verificarFirmaWebhook(o: {
+  cuerpo: Buffer | string | null | undefined;
+  firma: string | null | undefined;
+  sello: string | null | undefined;
+  secreto: string;
+  ahoraMs?: number;
+  ventanaS?: number;
+  permitirLegado?: boolean;
+}): ResultadoFirmaWebhook {
+  if (!o.cuerpo || !o.firma) return { ok: false, motivo: "Falta la firma X-BPCH-Signature." };
+  const sello = String(o.sello ?? "").trim();
+  if (!sello) {
+    if (o.permitirLegado && verificarHmac(o.cuerpo, o.firma, o.secreto)) return { ok: true, legado: true };
+    return { ok: false, motivo: "Falta X-BPCH-Timestamp (segundos Unix del envío)." };
+  }
+  if (!/^\d{9,11}$/.test(sello)) return { ok: false, motivo: "X-BPCH-Timestamp debe ser un entero en segundos Unix." };
+  const desfase = Math.abs((o.ahoraMs ?? Date.now()) / 1000 - Number(sello));
+  if (desfase > (o.ventanaS ?? VENTANA_FIRMA_S)) return { ok: false, motivo: "Aviso fuera de la ventana de tiempo admitida: reenvíelo con un sello actual." };
+  const recibido = String(o.firma).trim().replace(/^sha256=/i, "").toLowerCase();
+  if (!/^[0-9a-f]{64}$/.test(recibido)) return { ok: false, motivo: "Firma X-BPCH-Signature inválida." };
+  const esperado = firmaHmacConSello(o.cuerpo, sello, o.secreto).slice("sha256=".length);
+  if (!timingSafeEqual(Buffer.from(recibido, "hex"), Buffer.from(esperado, "hex"))) return { ok: false, motivo: "Firma X-BPCH-Signature inválida." };
+  return { ok: true, legado: false };
+}
+
+/** Lista de IP permitidas (BPCH_ARMAS_IPS: separadas por coma; admite IPv4 con /máscara). Vacía = sin restricción. */
+export function listaIps(valor: string | null | undefined): string[] {
+  return String(valor ?? "")
+    .split(/[,\s]+/)
+    .map((x) => x.trim())
+    .filter(Boolean);
+}
+
+const ipv4AEntero = (ip: string): number | null => {
+  const p = ip.split(".");
+  if (p.length !== 4 || p.some((x) => !/^\d{1,3}$/.test(x) || Number(x) > 255)) return null;
+  return p.reduce((a, x) => a * 256 + Number(x), 0);
+};
+
+/** ¿La IP de origen está en la lista? (IPv4 mapeada en IPv6 «::ffff:a.b.c.d» se compara como IPv4). */
+export function ipPermitida(ip: string | null | undefined, lista: readonly string[]): boolean {
+  if (!lista.length) return true;
+  const origen = String(ip ?? "").trim().replace(/^::ffff:/i, "");
+  if (!origen) return false;
+  for (const regla of lista) {
+    const [base, mascara] = regla.split("/");
+    if (mascara === undefined) {
+      if (base.replace(/^::ffff:/i, "") === origen) return true;
+      continue;
+    }
+    const a = ipv4AEntero(origen);
+    const b = ipv4AEntero(base);
+    const m = Number(mascara);
+    if (a === null || b === null || !Number.isInteger(m) || m < 0 || m > 32) continue;
+    const bits = m === 0 ? 0 : (0xffffffff << (32 - m)) >>> 0;
+    if (((a & bits) >>> 0) === ((b & bits) >>> 0)) return true;
+  }
+  return false;
+}
+
 /* -------------------------------------------------- evento de estado (entrada) --- */
 
 export interface DocumentoRecibido {

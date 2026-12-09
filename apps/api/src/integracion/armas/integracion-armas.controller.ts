@@ -2,8 +2,10 @@ import {
   Body,
   Controller,
   Get,
+  ForbiddenException,
   Headers,
   HttpCode,
+  Logger,
   NotFoundException,
   Param,
   ParseUUIDPipe,
@@ -27,7 +29,7 @@ import { AmbitoUnidad } from "../../rbac/ambito-unidad.guard";
 import { PrismaService } from "../../common/prisma.service";
 import { cabecerasAdjunto, leerAdjunto, type ArchivoAdjunto } from "../../common/adjuntos";
 import { ENTIDAD_ADJUNTO, IntegracionArmasService, type DatosManuales } from "./integracion-armas.service";
-import { verificarHmac } from "./reglas-armas";
+import { LARGO_MINIMO_SECRETO, ipPermitida, listaIps, verificarFirmaWebhook } from "./reglas-armas";
 
 export const PERMISO_ARMAS_GESTIONAR = "integracion.armas.gestionar";
 export const PERMISO_ARMAS_ESTADO = "integracion.armas.estado";
@@ -155,7 +157,7 @@ export class IntegracionArmasController {
 
 /**
  * Rutas que llama el software de armas del BPCH (prefijo global «api»):
- *   POST /api/v1/integracion/bpch/webhook          opción 2: aviso firmado (X-BPCH-Signature, X-Event-ID)
+ *   POST /api/v1/integracion/bpch/webhook          opción 2: aviso firmado (X-BPCH-Timestamp + X-BPCH-Signature)
  *   POST /api/v1/integracion/bpch/estado           opción 1: POST directo con token de integración del LIMS
  *   GET  /api/v1/integracion/bpch/adjuntos/:token  descarga de la resolución por enlace firmado
  * El cuerpo crudo lo lee cuerpo-crudo.ts (main.ts) para verificar la firma.
@@ -163,21 +165,50 @@ export class IntegracionArmasController {
 @ApiTags("integracion-armas")
 @Controller("v1/integracion/bpch")
 export class BpchEntradaController {
-  constructor(private readonly svc: IntegracionArmasService) {}
+  private readonly log = new Logger("BpchEntrada");
 
+  constructor(private readonly svc: IntegracionArmasService) {
+    const secreto = process.env.BPCH_ARMAS_HMAC_SECRET?.trim();
+    if (secreto && secreto.length < LARGO_MINIMO_SECRETO)
+      this.log.warn(`BPCH_ARMAS_HMAC_SECRET tiene menos de ${LARGO_MINIMO_SECRETO} caracteres: el webhook del BPCH rechazará los avisos hasta reemplazarla.`);
+  }
+
+  /**
+   * Webhook (opción 2), contrato v1.2 (pentest SAST-17):
+   *   · BPCH_ARMAS_IPS (opcional): solo esas IP de origen (403 si no);
+   *   · BPCH_ARMAS_HMAC_SECRET de al menos 32 caracteres;
+   *   · firma sobre «<X-BPCH-Timestamp>.<cuerpo>» y sello con ±300 s de desfase;
+   *   · el cuerpo trae evento_id (deduplicación persistente) y fecha_cambio;
+   *     la cabecera X-Event-ID ya no cuenta (no iba firmada).
+   * BPCH_ARMAS_FIRMA_LEGADA=true acepta además la firma antigua (solo cuerpo, sin sello).
+   */
   @Public()
   @Post("webhook")
   @HttpCode(200)
   @ApiOperation({
     summary: "Webhook del software de armas del BPCH (cambio de estado de una OT)",
     description:
-      "Sin sesión, pero con firma obligatoria: X-BPCH-Signature = sha256=<HMAC-SHA256 del cuerpo con la clave compartida BPCH_ARMAS_HMAC_SECRET>. X-Event-ID evita procesar dos veces el mismo aviso.",
+      "Sin sesión, pero con firma obligatoria: X-BPCH-Timestamp = segundos Unix del envío; X-BPCH-Signature = sha256=<HMAC-SHA256 de «<timestamp>.<cuerpo crudo>» con BPCH_ARMAS_HMAC_SECRET>. Se rechazan sellos con más de 300 s de desfase. El cuerpo debe traer evento_id (evita procesar dos veces el mismo aviso) y fecha_cambio.",
   })
-  async webhook(@Headers("x-bpch-signature") firma: string | undefined, @Headers("x-event-id") eventoId: string | undefined, @Req() req: any) {
+  async webhook(@Headers("x-bpch-signature") firma: string | undefined, @Headers("x-bpch-timestamp") sello: string | undefined, @Req() req: any) {
+    const ips = listaIps(process.env.BPCH_ARMAS_IPS);
+    if (!ipPermitida(req?.ip, ips)) {
+      this.log.warn(`webhook del BPCH rechazado: IP de origen ${req?.ip ?? "desconocida"} fuera de BPCH_ARMAS_IPS`);
+      throw new ForbiddenException({ codigo: 403, error: "Origen no autorizado para avisar estados." });
+    }
     const secreto = process.env.BPCH_ARMAS_HMAC_SECRET?.trim();
     if (!secreto) throw new UnauthorizedException({ codigo: 401, error: "El LIMS no tiene configurada la clave de firma del BPCH." });
-    if (!verificarHmac(req.rawBody, firma, secreto)) throw new UnauthorizedException({ codigo: 401, error: "Firma X-BPCH-Signature inválida." });
-    return this.svc.recibirEstado(req.body, "webhook", { cabeceraEvento: eventoId ?? null, firmaValida: true });
+    if (secreto.length < LARGO_MINIMO_SECRETO)
+      throw new UnauthorizedException({ codigo: 401, error: "La clave de firma del BPCH configurada en el LIMS es demasiado corta." });
+    const v = verificarFirmaWebhook({
+      cuerpo: req?.rawBody,
+      firma,
+      sello,
+      secreto,
+      permitirLegado: process.env.BPCH_ARMAS_FIRMA_LEGADA === "true",
+    });
+    if (!v.ok) throw new UnauthorizedException({ codigo: 401, error: v.motivo });
+    return this.svc.recibirEstado(req.body, "webhook", { firmaValida: true, exigirEventoFirmado: true });
   }
 
   @Post("estado")
