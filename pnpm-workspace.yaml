@@ -1,3 +1,11 @@
 packages:
   - "apps/*"
   - "packages/*"
+
+# Endurecimiento de la cadena de suministro (pentest SAST-03). PENDIENTE: estas
+# opciones no existen en pnpm 9.15.9 (packageManager del package.json raíz):
+# minimumReleaseAge llegó en pnpm 10.16, trustPolicy en 10.21 y
+# blockExoticSubdeps en 10.26. Al subir pnpm a 10.26 o superior, descomentar:
+# minimumReleaseAge: 1440        # no instalar versiones publicadas hace menos de 24 h
+# trustPolicy: no-downgrade      # rechazar una versión con menos garantías de procedencia que la anterior
+# blockExoticSubdeps: true       # subdependencias solo del registro (sin git ni tarball)

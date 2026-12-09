@@ -35,13 +35,16 @@ jobs:
           --health-retries 5
 
     steps:
-      - uses: actions/checkout@v4
+      # Acciones fijadas por SHA de commit completo (pentest SAST-02): una
+      # etiqueta como v4 se puede mover; el SHA no. Al actualizar, anotar la versión.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       # setup-node va ANTES de corepack: instala su propio Node y lo antepone
       # al PATH, así que los shims de corepack deben crearse sobre ese Node.
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
-          node-version: 20
+          # Misma versión mayor que las imágenes Docker (node:22-bookworm-slim).
+          node-version: 22
 
       # corepack lee "packageManager" del package.json raíz y activa esa versión
       # exacta de pnpm. No fijar la versión acá: el pin vive en el package.json.
