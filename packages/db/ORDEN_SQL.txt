@@ -185,6 +185,7 @@ align_cierre_contrato.sql
 align_cierre_contrato_a.sql
 align_roles_0212.sql
 align_admin_delegada_0212.sql
+align_plantillas_genericas_0912.sql
 align_cierre_permisos.sql
 align_ad_0212.sql
 align_gestor_sistema_0212.sql
