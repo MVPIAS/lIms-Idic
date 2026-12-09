@@ -6,6 +6,13 @@
 
 # App principal: web (Next.js) + API (NestJS) bajo /api
 {$DOMAIN} {
+	# TRACE no se atiende (pentest INF-23/31): 405 antes de llegar a web o api.
+	@trace method TRACE
+	handle @trace {
+		header Allow "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"
+		respond 405
+	}
+
 	# El LIMS no usa el optimizador de imágenes de Next.js (next.config.js lo
 	# apaga). Se cierra además su ruta aquí, para que ninguna petición llegue a
 	# ese código aunque una versión futura lo reactive por defecto.
@@ -60,6 +67,8 @@ bi.{$DOMAIN} {
 	# configurar permitía que cualquiera en la red creara su administrador.
 	@asistente path /api/setup /api/setup/*
 	respond @asistente 404
+	@trace method TRACE
+	respond @trace 405
 	reverse_proxy metabase:3000
 	encode gzip zstd
 	header {
