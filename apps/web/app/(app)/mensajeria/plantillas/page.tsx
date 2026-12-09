@@ -18,6 +18,7 @@ import { api } from "@/lib/api";
 import { usePermisos } from "@/lib/permisos";
 import { fechaHora } from "@/lib/format";
 import { toast } from "@/components/ui/feedback";
+import { htmlSeguro } from "@/lib/html-seguro";
 
 interface Etapa {
   etapa: string;
@@ -164,8 +165,8 @@ export default function PlantillasCorreoPage() {
           <div className="card" style={{ background: "var(--bg)", marginTop: 10 }}>
             <div style={{ fontSize: 11, color: "var(--muted)", textTransform: "uppercase", letterSpacing: ".04em" }}>Vista previa con datos de ejemplo</div>
             <p style={{ fontWeight: 600 }}>{vistaPrevia(edit.asunto)}</p>
-            {/* Solo texto de la propia plantilla con valores de ejemplo fijos. */}
-            <div dangerouslySetInnerHTML={{ __html: vistaPrevia(edit.cuerpo).replace(/<script[\s\S]*?<\/script>/gi, "") }} />
+            {/* Plantilla con valores de ejemplo fijos, saneada con DOMPurify (SAST-21). */}
+            <div dangerouslySetInnerHTML={{ __html: htmlSeguro(vistaPrevia(edit.cuerpo)) }} />
           </div>
           <div style={{ display: "flex", justifyContent: "flex-end", gap: 8, marginTop: 10 }}>
             <button type="button" className="btn outline sm" onClick={() => { setEdit(null); setNueva(null); }}>Cancelar</button>

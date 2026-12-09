@@ -18,6 +18,7 @@ import { subirFormulario, descargarAdjunto } from "@/lib/d11";
 import { fechaHora } from "@/lib/format";
 import { toast } from "@/components/ui/feedback";
 import { usePermisos } from "@/lib/permisos";
+import { htmlSeguro } from "@/lib/html-seguro";
 
 type Bandeja = "recibidos" | "enviados" | "archivados";
 
@@ -225,14 +226,14 @@ export default function BandejaPage() {
                   {abierto.hilo.map((h) => (
                     <div key={h.id} style={{ borderLeft: "3px solid var(--line)", paddingLeft: 10, margin: "8px 0" }}>
                       <div style={{ fontSize: 11, color: "var(--muted)" }}>{fechaHora(h.createdAt)} · {h.remitente}</div>
-                      {/* Cuerpo generado por el servidor desde texto escapado (textoAHtml). */}
-                      <div dangerouslySetInnerHTML={{ __html: h.cuerpo }} />
+                      {/* Cuerpo del servidor (texto escapado + plantilla), saneado con DOMPurify (SAST-21). */}
+                      <div dangerouslySetInnerHTML={{ __html: htmlSeguro(h.cuerpo) }} />
                     </div>
                   ))}
                 </details>
               )}
-              {/* Cuerpo generado por el servidor desde texto escapado (textoAHtml). */}
-              <div dangerouslySetInnerHTML={{ __html: abierto.cuerpo }} />
+              {/* Cuerpo del servidor (texto escapado + plantilla), saneado con DOMPurify (SAST-21). */}
+              <div dangerouslySetInnerHTML={{ __html: htmlSeguro(abierto.cuerpo) }} />
               {(abierto.adjuntos ?? []).length > 0 && (
                 <div style={{ display: "flex", gap: 8, flexWrap: "wrap", marginTop: 10 }}>
                   {(abierto.adjuntos ?? []).map((a) => (
