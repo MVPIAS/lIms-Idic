@@ -23,21 +23,22 @@ set -euo pipefail
 
 # --- Digests de las imágenes de terceros -------------------------------------
 # Fijados por DIGEST, no por etiqueta. Corresponden EXACTAMENTE a las imágenes
-# verificadas y en verde en preproducción a fecha 2026-07-17.
+# verificadas: caddy, postgres, redis y metabase actualizadas el 2026-12-09 tras
+# el pentest de infraestructura (INF-07/10/70-73); minio, la última publicada.
 # Una etiqueta como ":latest" o incluso ":16-alpine" se mueve; el digest no.
 # Al actualizar, revalidar primero en preproducción y anotar el digest nuevo.
-CADDY_REF="caddy:2-alpine@sha256:5f5c8640aae01df9654968d946d8f1a56c497f1dd5c5cda4cf95ab7c14d58648"
-POSTGRES_REF="postgres:16-alpine@sha256:57c72fd2a128e416c7fcc499958864df5301e940bca0a56f58fddf30ffc07777"
-REDIS_REF="redis:7-alpine@sha256:6ab0b6e7381779332f97b8ca76193e45b0756f38d4c0dcda72dbb3c32061ab99"
+CADDY_REF="caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
+POSTGRES_REF="postgres:16.16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf"
+REDIS_REF="redis:7.4.12-alpine3.22@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
 MINIO_REF="minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e"
-METABASE_REF="metabase/metabase@sha256:8dddca0f6d77ffb647b080b00fb50348ed62b222c63a9a45d6c12812815db6b3"
+METABASE_REF="metabase/metabase:v0.62.19.6@sha256:bdbe961bc99ce87a2d396a48bdc899a48f51fc6af1ded04f10e45513740e6333"
 
 # Etiqueta local estable con la que el compose referencia cada imagen.
-CADDY_TAG="caddy:2-alpine"
-POSTGRES_TAG="postgres:16-alpine"
-REDIS_TAG="redis:7-alpine"
+CADDY_TAG="caddy:2.11.9-alpine"
+POSTGRES_TAG="postgres:16.16-alpine"
+REDIS_TAG="redis:7.4.12-alpine3.22"
 MINIO_TAG="minio/minio:lims-idic"        # upstream solo publica :latest (móvil)
-METABASE_TAG="metabase/metabase:lims-idic"
+METABASE_TAG="metabase/metabase:v0.62.19.6"
 
 # Monitorización opcional (nivel 2, ver GUIA_ONPREMISE.md §8)
 PROM_REF="prom/prometheus:v2.53.0"
@@ -233,9 +234,11 @@ sed -i "s|^LIMS_VERSION=.*|LIMS_VERSION=$VERSION|" "$KIT_DIR/conf/env.onpremise.
 cp -r "$AQUI/monitorizacion"          "$KIT_DIR/conf/"
 cp -r "$AQUI/systemd"                 "$KIT_DIR/conf/"
 cp "$AQUI/instalar-onpremise.sh"      "$KIT_DIR/"
+# Endurecimiento opcional del sistema operativo (pentest INF-37..47).
+cp "$AQUI/endurecer-servidor.sh"      "$KIT_DIR/"
 cp "$AQUI/GUIA_ONPREMISE.md"          "$KIT_DIR/"
 cp "$AQUI/PITR.md"                    "$KIT_DIR/"
-chmod +x "$KIT_DIR/instalar-onpremise.sh" "$KIT_DIR"/codigo/scripts/backup/*.sh \
+chmod +x "$KIT_DIR/instalar-onpremise.sh" "$KIT_DIR/endurecer-servidor.sh" "$KIT_DIR"/codigo/scripts/backup/*.sh \
          "$KIT_DIR"/codigo/scripts/metabase/*.sh "$KIT_DIR"/codigo/scripts/metabase/*.py \
          "$KIT_DIR"/conf/monitorizacion/*.sh 2>/dev/null || true
 ok "configuración, guía e instalador"

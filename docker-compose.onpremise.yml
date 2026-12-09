@@ -13,6 +13,17 @@
 #      nombre de Docker viven en /var/lib/docker/volumes y hacen el respaldo
 #      opaco; con rutas de host el backup y la auditoría son triviales.
 #   5. Healthchecks en TODOS los servicios y límites de recursos.
+#   6. Endurecimiento (pentest de infraestructura 09-12-2026):
+#      · no-new-privileges en todos los contenedores; cap_drop ALL donde la
+#        imagen no necesita capacidades (INF-58/60/61/63).
+#      · redis y minio sin root (user:); metabase baja a uid 2000 (MUID/MGID).
+#      · caddy, web y api con sistema de ficheros de solo lectura + tmpfs.
+#      · tres redes (INF-66/67): «frontend» (caddy, web, api, metabase),
+#        «backend» interna (api, postgres, redis, minio) e «bi» interna
+#        (postgres, metabase). Metabase solo alcanza PostgreSQL: ni Redis ni MinIO.
+#      · la API entra a PostgreSQL con lims_app (solo DML, sin superusuario,
+#        INF-81/85); Metabase con su propio rol para su base interna y con
+#        lims_lectura (solo lectura) para la del LIMS.
 #
 # Arranque (lo hace instalar-onpremise.sh, no a mano):
 #   docker compose -f docker-compose.onpremise.yml --env-file .env up -d
@@ -27,13 +38,25 @@ x-logging: &logging
   driver: json-file
   options: { max-size: "20m", max-file: "3" }
 
+# Ningún proceso de los contenedores puede ganar privilegios (setuid, file caps).
+x-sin-privilegios: &sin-privilegios
+  - no-new-privileges:true
+
 services:
   caddy:
-    image: ${CADDY_IMAGE:-caddy:2-alpine}
+    image: ${CADDY_IMAGE:-caddy:2.11.9-alpine}
     container_name: lims-caddy
     pull_policy: never
     restart: always
     logging: *logging
+    security_opt: *sin-privilegios
+    # Solo puede abrir los puertos 80/443; ninguna otra capacidad de root.
+    cap_drop: [ALL]
+    cap_add: [NET_BIND_SERVICE]
+    read_only: true
+    tmpfs:
+      - /tmp
+    networks: [frontend]
     ports:
       - "80:80"
       - "443:443"
@@ -45,6 +68,10 @@ services:
       - ${LIMS_DATA_DIR}/caddy/config:/config
     environment:
       DOMAIN: ${DOMAIN}
+      # Redes desde las que se admite https://bi.<DOMAIN> (Metabase), separadas
+      # por espacio (INF-09/12). Por defecto, solo direcciones privadas; en el
+      # IDIC, la red de usuarios autorizados al BI (p. ej. 10.20.30.0/24).
+      BI_IPS_PERMITIDAS: ${BI_IPS_PERMITIDAS:-10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8}
     # El sitio de Caddy solo responde al nombre ${DOMAIN} (es el que lleva el
     # certificado). Para que la sonda de salud lo pruebe DESDE DENTRO, ese nombre
     # se resuelve a sí mismo. Con https://localhost la sonda fallaba siempre
@@ -72,6 +99,14 @@ services:
     pull_policy: never
     restart: always
     logging: *logging
+    security_opt: *sin-privilegios
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp
+      # Única carpeta que escribe Next (caché de páginas); es del usuario node.
+      - /app/apps/web/.next/cache:uid=1000,gid=1000,mode=0700
+    networks: [frontend]
     environment:
       NODE_ENV: production
       NEXT_PUBLIC_API_URL: https://${DOMAIN}/api
@@ -99,7 +134,9 @@ services:
     environment:
       NODE_ENV: production
       API_PORT: 3001
-      DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
+      # Rol lims_app: solo DML, sin superusuario (pentest INF-81/85). El dueño
+      # (POSTGRES_USER) queda para el instalador, los SQL y los respaldos.
+      DATABASE_URL: postgresql://lims_app:${LIMS_APP_PASSWORD:?defina LIMS_APP_PASSWORD en .env}@postgres:5432/${POSTGRES_DB}
       # Redis con contraseña (pentest SAST-28); la genera el instalador.
       REDIS_URL: redis://:${REDIS_PASSWORD:?defina REDIS_PASSWORD en .env}@redis:6379
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET en .env}
@@ -181,10 +218,18 @@ services:
       # Certificado raíz del Active Directory (público, no es un secreto): dejar el
       # .cer del anexo A como certs/ldap-ca.cer y poner LDAP_TLS_CA_FILE=/certs/ldap-ca.cer.
       - ${LDAP_CERTS_DIR:-./certs}:/certs:ro
+    security_opt: *sin-privilegios
+    cap_drop: [ALL]
+    read_only: true
+    tmpfs:
+      - /tmp
+    # frontend: Caddy la alcanza y ella sale al Active Directory (LDAPS).
+    # backend: PostgreSQL, Redis y MinIO.
+    networks: [frontend, backend]
     expose: ["3001"]
     healthcheck:
-      # /api/health devuelve status=degraded si la BD no responde, pero HTTP 200
-      # igualmente; por eso se comprueba el contenido, no solo el código.
+      # /api/health responde {"status":"ok"} (503 «degraded» sin base de datos);
+      # se comprueba el contenido, no solo el código.
       test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>r.json()).then(j=>process.exit(j.status==='ok'?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
@@ -199,11 +244,16 @@ services:
       minio: { condition: service_healthy }
 
   postgres:
-    image: ${POSTGRES_IMAGE:-postgres:16-alpine}
+    image: ${POSTGRES_IMAGE:-postgres:16.16-alpine}
     container_name: lims-postgres
     pull_policy: never
     restart: always
     logging: *logging
+    # El entrypoint arranca como root solo para ceder el PGDATA a postgres (uid
+    # 70) y baja de privilegios con su-exec; no puede ganar ninguno más.
+    security_opt: *sin-privilegios
+    # Solo redes internas: inalcanzable desde caddy y web (INF-66/67).
+    networks: [backend, bi]
     environment:
       POSTGRES_USER: ${POSTGRES_USER}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina POSTGRES_PASSWORD en .env}
@@ -305,11 +355,17 @@ services:
         limits: { cpus: "4.0", memory: 8G }
 
   redis:
-    image: ${REDIS_IMAGE:-redis:7-alpine}
+    image: ${REDIS_IMAGE:-redis:7.4.12-alpine3.22}
     container_name: lims-redis
     pull_policy: never
     restart: always
     logging: *logging
+    # Sin root (INF-58/61): usuario redis de la imagen (uid 999, gid 1000). El
+    # instalador le entrega ${LIMS_DATA_DIR}/redis.
+    user: "999:1000"
+    security_opt: *sin-privilegios
+    cap_drop: [ALL]
+    networks: [backend]
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?defina REDIS_PASSWORD en .env}
     # requirepass desde el entorno (pentest SAST-28).
@@ -332,6 +388,13 @@ services:
     pull_policy: never
     restart: always
     logging: *logging
+    # Sin root (INF-58/61): uid 1000, dueño de ${LIMS_DATA_DIR}/minio (instalador).
+    # Imagen congelada sin mantenimiento del fabricante: ver riesgo residual en
+    # GUIA_ONPREMISE.md §12.5 (INF-68/69/74). Solo en la red interna «backend».
+    user: "1000:1000"
+    security_opt: *sin-privilegios
+    cap_drop: [ALL]
+    networks: [backend]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?defina MINIO_ROOT_PASSWORD en .env}
@@ -354,11 +417,14 @@ services:
         limits: { cpus: "1.0", memory: 1G }
 
   metabase:
-    image: ${METABASE_IMAGE:-metabase/metabase:lims-idic}
+    image: ${METABASE_IMAGE:-metabase/metabase:v0.62.19.6}
     container_name: lims-metabase
     pull_policy: never
     restart: always
     logging: *logging
+    security_opt: *sin-privilegios
+    # frontend: Caddy la publica en bi.<DOMAIN>. bi: solo PostgreSQL.
+    networks: [frontend, bi]
     environment:
       MB_DB_TYPE: postgres
       # Base PROPIA para Metabase, en el mismo PostgreSQL. No puede compartir la
@@ -367,9 +433,14 @@ services:
       # instalador (paso 7) y la incluye el respaldo diario.
       MB_DB_DBNAME: ${METABASE_DB:-lims_metabase}
       MB_DB_PORT: 5432
-      MB_DB_USER: ${POSTGRES_USER}
-      MB_DB_PASS: ${POSTGRES_PASSWORD}
+      # Rol PROPIO, dueño solo de su base interna (no el superusuario del LIMS).
+      # Para leer la base del LIMS usa otro rol, lims_lectura (solo lectura).
+      MB_DB_USER: lims_metabase
+      MB_DB_PASS: ${METABASE_DB_PASSWORD:?defina METABASE_DB_PASSWORD en .env}
       MB_DB_HOST: postgres
+      # El proceso Java corre con uid/gid 2000, no como root (INF-58/61).
+      MUID: "2000"
+      MGID: "2000"
       # Datos reales de FFAA: se corta TODA telemetría hacia el fabricante.
       MB_ANON_TRACKING_ENABLED: "false"
       MB_CHECK_FOR_UPDATES: "false"
@@ -395,5 +466,14 @@ services:
 # ${LIMS_DATA_DIR} (rutas de host), que es lo que respalda scripts/backup/backup.sh
 # y lo que el IDIC debe incluir en su copia a cinta/NAS.
 networks:
-  default:
-    name: lims-idic
+  # Lo que ve Caddy y lo que publica: web, api y Metabase.
+  frontend:
+    name: lims-idic-frontend
+  # Datos: sin salida al exterior ni entrada desde caddy/web (internal).
+  backend:
+    name: lims-idic-backend
+    internal: true
+  # Metabase -> PostgreSQL y nada más.
+  bi:
+    name: lims-idic-bi
+    internal: true

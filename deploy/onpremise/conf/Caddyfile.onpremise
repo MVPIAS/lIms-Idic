@@ -35,6 +35,15 @@
 	#   lims.key -> clave privada (chmod 600, propietario root)
 	tls /etc/caddy/certs/lims.crt /etc/caddy/certs/lims.key
 
+	# TRACE no se usa nunca: 405 en el propio proxy (pentest INF-23/31). Antes
+	# llegaba a Next.js, que contestaba 500. Va como primer `handle` para que
+	# gane a los demás bloques.
+	@trace method TRACE
+	handle @trace {
+		header Allow "GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS"
+		respond 405
+	}
+
 	# /api/* -> backend NestJS (se PRESERVA el prefijo /api; Nest usa
 	# setGlobalPrefix('api'), igual que en preproducción).
 	# El LIMS no usa el optimizador de imágenes de Next.js (next.config.js lo
@@ -90,8 +99,19 @@
 # Requiere que el certificado cubra también bi.<dominio> (SAN) o un certificado
 # comodín. Si el Ejército solo emite el certificado del dominio principal,
 # comente este bloque completo: Metabase quedará accesible solo por túnel SSH.
+#
+# Solo desde la red interna (pentest INF-09/12): Metabase publica su versión y
+# su configuración sin sesión y no se puede ocultar. BI_IPS_PERMITIDAS (en el
+# .env, redes separadas por espacio; por defecto solo direcciones privadas)
+# acota quién llega; el resto recibe 403 sin tocar Metabase.
 bi.{$DOMAIN} {
 	tls /etc/caddy/certs/lims.crt /etc/caddy/certs/lims.key
+
+	@fuera_de_red not remote_ip {$BI_IPS_PERMITIDAS:10.0.0.0/8 172.16.0.0/12 192.168.0.0/16 127.0.0.0/8}
+	respond @fuera_de_red 403
+
+	@trace method TRACE
+	respond @trace 405
 	# El asistente inicial de Metabase (crear el primer administrador) no se
 	# expone nunca a la red: lo ejecuta el instalador por la red interna de
 	# Docker. Sin este cierre, un Metabase recién arrancado y aún sin
@@ -106,6 +126,8 @@ bi.{$DOMAIN} {
 		Strict-Transport-Security "max-age=15552000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		Referrer-Policy "no-referrer"
+		# Igual que el sitio principal (pentest INF-19).
+		Permissions-Policy "geolocation=(), camera=(), microphone=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()"
 	}
 }
 

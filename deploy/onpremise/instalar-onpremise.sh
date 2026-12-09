@@ -162,7 +162,7 @@ command -v openssl >/dev/null || fatal "Falta openssl (necesario para generar se
 if [ ! -f "$APP_DIR/.env" ]; then
   log "No existe .env: se genera desde la plantilla con secretos aleatorios..."
   cp "$KIT_DIR/conf/env.onpremise.example" "$APP_DIR/.env"
-  for var in POSTGRES_PASSWORD JWT_SECRET CLAVE_CIFRADO_SECRETOS REDIS_PASSWORD MINIO_ROOT_PASSWORD RESPALDO_CLAVE METABASE_LECTURA_PASSWORD; do
+  for var in POSTGRES_PASSWORD LIMS_APP_PASSWORD METABASE_DB_PASSWORD JWT_SECRET CLAVE_CIFRADO_SECRETOS REDIS_PASSWORD MINIO_ROOT_PASSWORD RESPALDO_CLAVE METABASE_LECTURA_PASSWORD; do
     sec="$(generar_secreto)"
     # Delimitador '|' para no chocar con '/' del base64.
     sed -i "s|^${var}=<<GENERAR>>|${var}=${sec}|" "$APP_DIR/.env"
@@ -222,7 +222,29 @@ if ! grep -qE '^CLAVE_CIFRADO_SECRETOS=.{32,}' "$APP_DIR/.env"    || grep -qE '^
   fi
 fi
 
+# Roles de base de datos sin superusuario (pentest INF-81/85): la API entra con
+# lims_app y Metabase guarda su configuración con lims_metabase. Un .env de una
+# versión anterior no trae sus contraseñas: se generan aquí, sin mostrarlas.
+for var in LIMS_APP_PASSWORD METABASE_DB_PASSWORD; do
+  if ! grep -qE "^${var}=.{20,}" "$APP_DIR/.env" || grep -qE "^${var}=<<GENERAR>>" "$APP_DIR/.env"; then
+    fijar_env "$var" "$(generar_secreto)"
+    ok "Generada la contraseña $var (en el .env)"
+  fi
+done
+
+# Accesos de prueba por perfil (pentest INF-05/06/89): en una instalación de
+# producción (sin --con-datos-demo) no se definen. Un .env heredado de una
+# instalación de pruebas los traía activos y con la clave visible en la
+# pantalla de ingreso: se retiran las líneas.
+if [ "$CON_DEMO" != "si" ] && grep -qE '^[[:space:]]*ACCESOS_DEMO(_CLAVE|_MOSTRAR_CLAVE)?=' "$APP_DIR/.env"; then
+  sed -i -E '/^[[:space:]]*ACCESOS_DEMO(_CLAVE|_MOSTRAR_CLAVE)?=/d' "$APP_DIR/.env"
+  warn "Se retiraron ACCESOS_DEMO, ACCESOS_DEMO_CLAVE y ACCESOS_DEMO_MOSTRAR_CLAVE del .env:
+   en producción no hay accesos de prueba. Desactive además las cuentas demo.* si existen."
+fi
+
 set -a; . "$APP_DIR/.env"; set +a
+# Instalación de producción: aunque el entorno del operador las tuviera, no pasan al compose.
+[ "$CON_DEMO" = "si" ] || unset ACCESOS_DEMO ACCESOS_DEMO_CLAVE ACCESOS_DEMO_MOSTRAR_CLAVE
 
 # --- Validación estricta: se falla, no se inventan valores por defecto --------
 FALLOS=0
@@ -247,6 +269,8 @@ exigir LIMS_DATA_DIR       "${LIMS_DATA_DIR:-}"       1
 exigir POSTGRES_USER       "${POSTGRES_USER:-}"       3
 exigir POSTGRES_DB         "${POSTGRES_DB:-}"         3
 exigir POSTGRES_PASSWORD   "${POSTGRES_PASSWORD:-}"   20
+exigir LIMS_APP_PASSWORD   "${LIMS_APP_PASSWORD:-}"   20
+exigir METABASE_DB_PASSWORD "${METABASE_DB_PASSWORD:-}" 20
 # La API aborta el arranque si JWT_SECRET < 32; se exige aquí para fallar antes
 # y con un mensaje comprensible, no con un contenedor en bucle de reinicio.
 exigir JWT_SECRET          "${JWT_SECRET:-}"          32
@@ -261,15 +285,19 @@ case "${BI_ACTIVO:-auto}" in
   si|no|auto) : ;;
   *) warn "BI_ACTIVO='${BI_ACTIVO}' no es válido: use si, no o auto"; FALLOS=$((FALLOS+1)) ;;
 esac
+case "${POSTGRES_USER:-}" in
+  lims_app|lims_metabase|lims_lectura)
+    warn "POSTGRES_USER no puede ser $POSTGRES_USER: es un rol reservado sin privilegios."; FALLOS=$((FALLOS+1)) ;;
+esac
 [ "$FALLOS" -eq 0 ] || fatal "$FALLOS problema(s) en $APP_DIR/.env. Corríjalos y reejecute."
 ok "Secretos y variables validados"
 
 # Las imágenes del .env deben existir tras el docker load.
 for img in "${LIMS_REGISTRY:-lims-idic}/api:${LIMS_VERSION}" \
            "${LIMS_REGISTRY:-lims-idic}/web:${LIMS_VERSION}" \
-           "${CADDY_IMAGE:-caddy:2-alpine}" "${POSTGRES_IMAGE:-postgres:16-alpine}" \
-           "${REDIS_IMAGE:-redis:7-alpine}" "${MINIO_IMAGE:-minio/minio:lims-idic}" \
-           "${METABASE_IMAGE:-metabase/metabase:lims-idic}"; do
+           "${CADDY_IMAGE:-caddy:2.11.9-alpine}" "${POSTGRES_IMAGE:-postgres:16.16-alpine}" \
+           "${REDIS_IMAGE:-redis:7.4.12-alpine3.22}" "${MINIO_IMAGE:-minio/minio:lims-idic}" \
+           "${METABASE_IMAGE:-metabase/metabase:v0.62.19.6}"; do
   docker image inspect "$img" >/dev/null 2>&1 \
     || fatal "La imagen '$img' no está cargada. ¿LIMS_VERSION del .env coincide con el kit?
    Imágenes disponibles: $(docker images --format '{{.Repository}}:{{.Tag}}' | tr '\n' ' ')"
@@ -301,6 +329,9 @@ chmod 700 "${LIMS_BACKUP_DIR:-/srv/lims-backup}"/wal "${LIMS_BACKUP_DIR:-/srv/li
 # (usuario node, uid 1000) mueve los XML de IBIS y los archivos de los
 # instrumentos ya leídos: sus carpetas deben ser suyas.
 chown -R 1000:1000 "$LIMS_DATA_DIR/minio" 2>/dev/null || true
+# Redis corre como su usuario (uid 999, gid 1000), no como root (INF-58/61).
+chown -R 999:1000 "$LIMS_DATA_DIR/redis" 2>/dev/null || true
+chmod 700 "$LIMS_DATA_DIR/redis" "$LIMS_DATA_DIR/minio" 2>/dev/null || true
 chown -R 1000:1000 "$IBIS_HOST_DIR" "$INSTR_HOST_DIR" 2>/dev/null || true
 chown -R 2000:2000 "$LIMS_DATA_DIR/metabase" 2>/dev/null || true
 ok "Árbol de datos en $LIMS_DATA_DIR"
@@ -382,7 +413,75 @@ fi
 # =============================================================================
 paso "7/9 · Arranque del stack"
 # =============================================================================
-log "Levantando contenedores (sin build, sin pull: todo es local)..."
+# Primero solo PostgreSQL: los roles con que entran la API (lims_app) y Metabase
+# (lims_metabase) tienen que existir antes de que esos servicios arranquen.
+log "Levantando PostgreSQL (sin build, sin pull: todo es local)..."
+$COMPOSE up -d postgres 2>&1 | tee -a "$LOG_FILE"
+
+log "Esperando a que PostgreSQL acepte conexiones..."
+INTENTOS=0
+until $COMPOSE exec -T postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; do
+  INTENTOS=$((INTENTOS+1))
+  [ "$INTENTOS" -lt 60 ] || fatal "PostgreSQL no arrancó en 3 minutos. Revise: $COMPOSE logs postgres"
+  sleep 3
+done
+ok "PostgreSQL operativo"
+
+# --- Roles sin superusuario (pentest INF-81/85) -------------------------------
+#   lims_app       la API: solo DML; los permisos sobre tablas los da
+#                  align_rol_app_0912.sql (paso 8), aquí solo LOGIN y contraseña.
+#   lims_metabase  dueño de la base interna de Metabase (y solo de esa).
+# Las contraseñas viajan por variable de entorno hasta psql (\getenv): no
+# aparecen en `ps` ni en el registro. log_statement=none en esta sesión para que
+# PostgreSQL tampoco las escriba en su log (log_statement=ddl las registraría).
+# Base PROPIA de Metabase: no puede compartir la del LIMS (su migración crea una
+# tabla `audit_log` que choca con la del LIMS).
+MB_DB="${METABASE_DB:-lims_metabase}"
+export LIMS_APP_PWD="$LIMS_APP_PASSWORD" MB_DB_PWD="$METABASE_DB_PASSWORD"
+if $COMPOSE exec -T -e LIMS_APP_PWD -e MB_DB_PWD postgres \
+     psql -X -q -v ON_ERROR_STOP=1 -v mbdb="$MB_DB" -U "$POSTGRES_USER" -d postgres -f - >>"$LOG_FILE" 2>&1 <<'SQL'
+SET log_statement = 'none';
+\getenv app_pwd LIMS_APP_PWD
+\getenv mb_pwd MB_DB_PWD
+SELECT 'CREATE ROLE lims_app' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lims_app') \gexec
+ALTER ROLE lims_app WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'app_pwd';
+SELECT 'CREATE ROLE lims_metabase' WHERE NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'lims_metabase') \gexec
+ALTER ROLE lims_metabase WITH LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD :'mb_pwd';
+SELECT format('CREATE DATABASE %I OWNER lims_metabase', :'mbdb')
+ WHERE NOT EXISTS (SELECT 1 FROM pg_database WHERE datname = :'mbdb') \gexec
+SELECT format('ALTER DATABASE %I OWNER TO lims_metabase', :'mbdb') \gexec
+-- Metabase no necesita entrar en la base del LIMS con este rol (usa lims_lectura).
+SELECT format('REVOKE CONNECT ON DATABASE %I FROM PUBLIC', :'mbdb') \gexec
+SELECT format('GRANT CONNECT ON DATABASE %I TO lims_metabase', :'mbdb') \gexec
+-- Instalación anterior: las tablas de Metabase eran del superusuario. Pasan a
+-- lims_metabase para que sus migraciones sigan funcionando con el rol nuevo.
+\c :"mbdb"
+DO $$
+DECLARE r record;
+BEGIN
+  FOR r IN
+    SELECT c.oid::regclass AS obj, c.relkind
+      FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'public' AND c.relkind IN ('r','p','v','m','S','f')
+       AND pg_get_userbyid(c.relowner) <> 'lims_metabase'
+       -- Las secuencias de columnas serial/identity cambian con su tabla.
+       AND NOT (c.relkind = 'S' AND EXISTS (SELECT 1 FROM pg_depend d
+                 WHERE d.objid = c.oid AND d.classid = 'pg_class'::regclass AND d.deptype IN ('a','i')))
+  LOOP
+    EXECUTE format('ALTER %s %s OWNER TO lims_metabase',
+      CASE r.relkind WHEN 'S' THEN 'SEQUENCE' WHEN 'v' THEN 'VIEW' WHEN 'm' THEN 'MATERIALIZED VIEW'
+                     WHEN 'f' THEN 'FOREIGN TABLE' ELSE 'TABLE' END, r.obj);
+  END LOOP;
+END $$;
+SQL
+then
+  ok "Roles sin superusuario listos: lims_app (API) y lims_metabase (base interna de Metabase, $MB_DB)"
+else
+  fatal "No se pudieron preparar los roles lims_app / lims_metabase. Detalle en $LOG_FILE"
+fi
+unset LIMS_APP_PWD MB_DB_PWD
+
+log "Levantando el resto de contenedores..."
 $COMPOSE up -d --remove-orphans 2>&1 | tee -a "$LOG_FILE"
 # BI no activado: Metabase no debe quedar en marcha. Un Metabase sin
 # configurar ofrece su asistente inicial a quien llegue primero.
@@ -404,28 +503,6 @@ if [ -n "$CADDY_INICIO" ]; then
   if [ "$CERT_MOD_S" -gt "$CADDY_INICIO_S" ]; then
     $COMPOSE restart caddy >>"$LOG_FILE" 2>&1       && ok "Certificado o configuración del proxy nuevos: Caddy reiniciado"       || warn "No se pudo reiniciar Caddy tras cambiar el certificado o el Caddyfile: $COMPOSE restart caddy"
   fi
-fi
-
-log "Esperando a que PostgreSQL acepte conexiones..."
-INTENTOS=0
-until $COMPOSE exec -T postgres pg_isready -U "$POSTGRES_USER" -d "$POSTGRES_DB" >/dev/null 2>&1; do
-  INTENTOS=$((INTENTOS+1))
-  [ "$INTENTOS" -lt 60 ] || fatal "PostgreSQL no arrancó en 3 minutos. Revise: $COMPOSE logs postgres"
-  sleep 3
-done
-ok "PostgreSQL operativo"
-
-# Base PROPIA de Metabase. No puede compartir la del LIMS: su migración crea una
-# tabla `audit_log` que choca con la del LIMS y el BI no arranca. Metabase se
-# reinicia solo hasta que la base existe (restart: always); se le da un empujón.
-MB_DB="${METABASE_DB:-lims_metabase}"
-if [ "$($COMPOSE exec -T postgres psql -U "$POSTGRES_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$MB_DB'" 2>/dev/null | tr -d '[:space:]')" = "1" ]; then
-  ok "Base de Metabase ($MB_DB) ya existe"
-else
-  $COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d postgres -q -c "CREATE DATABASE \"$MB_DB\"" >>"$LOG_FILE" 2>&1 \
-    || fatal "No se pudo crear la base de Metabase ($MB_DB). Detalle en $LOG_FILE"
-  ok "Base de Metabase ($MB_DB) creada"
-  $COMPOSE restart metabase >>"$LOG_FILE" 2>&1 || true
 fi
 
 # WAL archiving: ceder /walarchive al usuario postgres del contenedor. Hasta este
@@ -549,6 +626,11 @@ TABLAS="$(psql_run -tAq -c "SELECT count(*) FROM information_schema.tables WHERE
 ROLES="$(psql_run -tAq -c "SELECT count(*) FROM rol" 2>/dev/null | tr -d '[:space:]' || echo 0)"
 METODOS="$(psql_run -tAq -c "SELECT count(*) FROM metodo" 2>/dev/null | tr -d '[:space:]' || echo 0)"
 ok "Base de datos: $TABLAS tablas · $ROLES roles · $METODOS métodos de ensayo"
+# La API entra con lims_app: debe poder leer y no debe ser superusuario.
+APP_ROL="$(psql_run -tAq -c "SELECT rolsuper::text || rolcreaterole::text || rolcreatedb::text || has_table_privilege('lims_app','usuario','SELECT,INSERT,UPDATE,DELETE')::text FROM pg_roles WHERE rolname='lims_app'" 2>/dev/null | tr -d '[:space:]')"
+[ "$APP_ROL" = "falsefalsefalsetrue" ] \
+  || fatal "El rol lims_app no quedó como se espera (sin superusuario y con DML sobre las tablas): '$APP_ROL'. Revise align_rol_app_0912.sql en $LOG_FILE"
+ok "Rol de la API lims_app: sin superusuario, solo DML"
 [ "${ROLES:-0}" -gt 0 ] || fatal "No hay roles: seed_rbac.sql no se aplicó correctamente."
 
 # Usuario de solo lectura del BI: align_brechas_6.sql (ya aplicado) crea el rol
@@ -627,7 +709,10 @@ TXT
 trap mostrar_clave_admin EXIT
 
 # Monitorización de nivel 1 (siempre): timers systemd de chequeo y respaldo.
-if [ -d "$KIT_DIR/conf/systemd" ]; then
+if [ -d "$KIT_DIR/conf/systemd" ] && ! { [ -d /run/systemd/system ] && command -v systemctl >/dev/null 2>&1; }; then
+  warn "Este sistema no arranca con systemd: no se instalan los temporizadores. Use la alternativa con cron
+   (conf/systemd/lims-backup.cron, GUIA_ONPREMISE.md §7)."
+elif [ -d "$KIT_DIR/conf/systemd" ]; then
   log "Instalando temporizadores systemd (respaldo y chequeo de salud)..."
   cp "$KIT_DIR"/conf/systemd/*.service "$KIT_DIR"/conf/systemd/*.timer /etc/systemd/system/
   systemctl daemon-reload
@@ -690,7 +775,8 @@ fi
 # administrador. configurar-metabase.py es idempotente.
 MB_CONFIGURADO="no"
 if [ "$BI_ON" = "si" ] && [ -z "$PEND_BI" ]; then
-  MB_IP="$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}' lims-metabase 2>/dev/null | awk '{print $1}')"
+  # Dirección en la red «frontend»: las redes backend y bi son internas.
+  MB_IP="$(docker inspect -f '{{with index .NetworkSettings.Networks "lims-idic-frontend"}}{{.IPAddress}}{{end}}' lims-metabase 2>/dev/null)"
   if ! command -v python3 >/dev/null 2>&1; then
     warn "No hay python3 en el servidor: no se puede configurar Metabase automáticamente."
   elif [ -z "$MB_IP" ]; then
