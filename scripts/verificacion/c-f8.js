@@ -157,8 +157,8 @@ async function recorrido() {
   const avance = async (otId, u = U.planif) => { const a = await ok(u, "GET", `/ot/${otId}/avance`); return a?.data ?? a; };
   const textoAvance = (a) => JSON.stringify(a);
 
-  await paso("Zona · /health: zona America/Santiago, «hoy» de Chile y sesión de base de datos en la misma zona", async () => {
-    const h = await exigir(200, null, "GET", "/health");
+  await paso("Zona · /health/detalle: zona America/Santiago, «hoy» de Chile y sesión de base de datos en la misma zona", async () => {
+    const h = await exigir(200, U.admin, "GET", "/health/detalle");
     const z = h.zonaHoraria ?? {};
     afirmar(z.zona === ZONA, `zona ${z.zona}`);
     // Si el guion corre justo en el cambio de día, se tolera el día anterior o el siguiente de la comprobación.

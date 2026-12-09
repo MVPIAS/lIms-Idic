@@ -54,7 +54,7 @@ COPY --from=build /repo/apps/api/documentacion ./apps/api/documentacion
 WORKDIR /repo/apps/api
 EXPOSE 3001
 # Pentest SAST-26: estado del contenedor con /api/health (sin wget ni curl en la
-# imagen slim: se usa el fetch de Node). «degraded» responde 200: se exige «ok».
+# imagen slim: se usa el fetch de Node). Con la base caída responde 503 «degraded».
 HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
   CMD ["node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>r.json()).then(j=>process.exit(j.status==='ok'?0:1)).catch(()=>process.exit(1))"]
 # Sin privilegios de administrador dentro del contenedor (usuario node, uid
