@@ -117,3 +117,54 @@ describe("AllExceptionsFilter · error NO controlado", () => {
     expect(body.message).toBe("Error desconocido");
   });
 });
+
+describe("AllExceptionsFilter · errores de cliente de body-parser (DAST-67)", () => {
+  let warnSpy: jest.SpyInstance;
+  let errorSpy: jest.SpyInstance;
+  const antes = process.env.NODE_ENV;
+  beforeEach(() => {
+    process.env.NODE_ENV = "production";
+    warnSpy = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    errorSpy = jest.spyOn(Logger.prototype, "error").mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    process.env.NODE_ENV = antes;
+    warnSpy.mockRestore();
+    errorSpy.mockRestore();
+  });
+
+  /** Error como el que lanza raw-body/body-parser (PayloadTooLargeError no es HttpException). */
+  function errorBodyParser(mensaje: string, status: number, tipo: string) {
+    const e: any = new Error(mensaje);
+    e.status = status;
+    e.statusCode = status;
+    e.type = tipo;
+    e.expose = true;
+    return e;
+  }
+
+  it("cuerpo mayor que el límite → 413 genérico, sin traza", () => {
+    const res = resMock();
+    new AllExceptionsFilter().catch(errorBodyParser("request entity too large", 413, "entity.too.large"), hostCon(res));
+    expect(res.status).toHaveBeenCalledWith(413);
+    const body = res.json.mock.calls[0][0];
+    expect(body).toEqual({ statusCode: 413, message: "El cuerpo de la solicitud supera el tamaño permitido" });
+    expect(JSON.stringify(body)).not.toMatch(/at |entity|stack/);
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it("JSON mal formado → 400 genérico (no refleja el texto del parser)", () => {
+    const res = resMock();
+    new AllExceptionsFilter().catch(errorBodyParser("Unexpected token } in JSON at position 7", 400, "entity.parse.failed"), hostCon(res));
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(res.json).toHaveBeenCalledWith({ statusCode: 400, message: "Solicitud mal formada" });
+  });
+
+  it("statusCode 5xx o no numérico sigue siendo 500 genérico", () => {
+    for (const e of [Object.assign(new Error("x"), { status: 503 }), Object.assign(new Error("x"), { status: "413" })]) {
+      const res = resMock();
+      new AllExceptionsFilter().catch(e, hostCon(res));
+      expect(res.status).toHaveBeenCalledWith(500);
+    }
+  });
+});

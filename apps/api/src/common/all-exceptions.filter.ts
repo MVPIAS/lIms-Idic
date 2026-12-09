@@ -16,7 +16,26 @@ import { Response } from "express";
  *    cliente en producción: responde un 500 genérico.
  *
  * Se registra DESPUÉS del ZodExceptionFilter (que ya captura ZodError → 400).
+ *
+ * Errores de cliente que no son HttpException (DAST-67): los de body-parser y
+ * Express traen `status`/`statusCode` 4xx (413 cuerpo demasiado grande, 400 JSON
+ * mal formado, 415…). Se responden con ese código y un mensaje genérico, sin
+ * traza ni detalle interno, en vez de un 500.
  */
+
+/** Mensajes genéricos por código 4xx de errores que no son HttpException. */
+const MENSAJE_4XX: Record<number, string> = {
+  400: "Solicitud mal formada",
+  413: "El cuerpo de la solicitud supera el tamaño permitido",
+  415: "Tipo de contenido no admitido",
+};
+
+/** Código 4xx que trae un error de body-parser/Express (status o statusCode), o null. */
+export function estadoClienteDe(e: unknown): number | null {
+  if (!e || typeof e !== "object") return null;
+  const v = (e as any).status ?? (e as any).statusCode;
+  return typeof v === "number" && Number.isInteger(v) && v >= 400 && v <= 499 ? v : null;
+}
 @Catch()
 export class AllExceptionsFilter implements ExceptionFilter {
   private readonly logger = new Logger("AllExceptionsFilter");
@@ -30,6 +49,13 @@ export class AllExceptionsFilter implements ExceptionFilter {
       const status = exception.getStatus();
       const body = exception.getResponse();
       res.status(status).json(typeof body === "string" ? { statusCode: status, message: body } : body);
+      return;
+    }
+
+    const cliente = estadoClienteDe(exception);
+    if (cliente !== null) {
+      this.logger.warn(`Solicitud rechazada (${cliente}): ${exception instanceof Error ? exception.message : String(exception)}`);
+      res.status(cliente).json({ statusCode: cliente, message: MENSAJE_4XX[cliente] ?? "Solicitud no válida" });
       return;
     }
 
