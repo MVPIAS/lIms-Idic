@@ -16,6 +16,8 @@
 # si se restaura en otro equipo).
 # =============================================================================
 set -euo pipefail
+# Ficheros descifrados durante la restauración: solo root (pentest INF-78).
+umask 077
 
 APP_DIR="${APP_DIR:-/opt/lims-idic}"
 ENV_FILE="${ENV_FILE:-$APP_DIR/.env}"
@@ -72,6 +74,10 @@ case "$MODO" in
       [ "$n" = "$filas" ] || { log "  $t: $n filas (exportadas $filas)"; DIF=$((DIF+1)); }
     done < "$DIR/FILAS.csv"
     [ "$DIF" = 0 ] || fatal "$DIF tablas con un número de filas distinto al exportado (si la exportación se hizo con el sistema en uso, una tabla que recibía filas en ese momento puede diferir)."
-    log "Restaurada en la base $ARG; filas idénticas a las exportadas en todas las tablas." ;;
+    log "Restaurada en la base $ARG; filas idénticas a las exportadas en todas las tablas."
+    # El SQL plano va sin permisos (--no-privileges): zona horaria, lims_lectura y
+    # lims_app (rol de la API) se reponen igual que tras restore.sh.
+    APP_DIR="$APP_DIR" COMPOSE="$COMPOSE" bash "$(dirname "${BASH_SOURCE[0]}")/post-restauracion.sh" "$ARG" \
+      || log "AVISO: ajustes post-restauración incompletos en $ARG (ver arriba)." ;;
   *) fatal "Indique --extraer DIR o --a-bd NOMBRE." ;;
 esac

@@ -7,6 +7,10 @@
 #   2. Los objetos de MinIO (informes, certificados firmados, adjuntos)
 #   3. La configuración (.env, certificados, compose, Caddyfile)
 #
+# Todo se guarda CIFRADO con RESPALDO_CLAVE (AES-256, PBKDF2; ver cifrado.sh,
+# pentest INF-77/78): *.dump.enc y *.tar.gz.enc. El volcado no toca el disco en
+# claro: pg_dump sale del contenedor por una tubería que lo cifra al vuelo.
+#
 # Rotación GFS (abuelo-padre-hijo):  7 diarios · 4 semanales · 12 mensuales
 # Los tres niveles comparten fichero mediante ENLACES DUROS: una copia
 # promocionada a semanal/mensual NO ocupa espacio adicional en disco.
@@ -21,6 +25,8 @@
 # en ello: una copia que no se ha podido verificar es una copia que no existe.
 # =============================================================================
 set -euo pipefail
+# Los respaldos contienen todos los datos del laboratorio: solo los lee root.
+umask 077
 
 APP_DIR="${APP_DIR:-/opt/lims-idic}"
 [ -f "$APP_DIR/.env" ] || { echo "ERROR: no se encuentra $APP_DIR/.env"; exit 1; }
@@ -29,6 +35,8 @@ set -a; . "$APP_DIR/.env"; set +a
 # valor (docker la toma de este entorno): con `-e PGPASSWORD=<valor>` quedaba en
 # la línea de órdenes de docker, visible en `ps` y en `systemctl status`.
 export PGPASSWORD="${POSTGRES_PASSWORD:-}"
+# shellcheck source=cifrado.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cifrado.sh"
 
 COMPOSE="docker compose -f $APP_DIR/docker-compose.onpremise.yml --env-file $APP_DIR/.env"
 BACKUP_DIR="${LIMS_BACKUP_DIR:-/srv/lims-backup}"
@@ -96,15 +104,16 @@ DIA_MES="$(date '+%d')"
 DIA_SEM="$(date '+%u')"     # 1=lunes .. 7=domingo
 
 # --- Verificación de una copia (se usa al crearla y con --solo-verificar) -----
-# $1 = ruta del dump DENTRO del contenedor (bajo /backup).
+# $1 = volcado cifrado (.dump.enc) en el host.
 verificar_dump() {
-  local dump_cont="$1" dump_host="$2"
+  local dump_host="$1"
   [ -s "$dump_host" ] || { log "  el dump está vacío"; return 1; }
-  # pg_restore --list recorre la tabla de contenidos del fichero: si el dump
-  # está truncado o corrupto, falla aquí. Es la verificación real; comprobar
-  # solo el tamaño no detecta un pg_dump interrumpido a medias.
+  # Se descifra en memoria y pg_restore --list recorre la tabla de contenidos
+  # leyendo de la tubería: si el dump está truncado, corrupto o la clave no es
+  # la buena, falla aquí. Comprobar solo el tamaño no detecta un pg_dump
+  # interrumpido a medias.
   local objetos
-  objetos="$($COMPOSE exec -T postgres pg_restore --list "$dump_cont" 2>/dev/null | grep -cv '^;' || true)"
+  objetos="$(descifrar "$dump_host" | $COMPOSE exec -T postgres pg_restore --list 2>/dev/null | grep -cv '^;' || true)"
   [ "${objetos:-0}" -gt 100 ] || { log "  el dump solo declara ${objetos:-0} objetos (se esperan >100)"; return 1; }
   log "  dump legible y coherente: $objetos objetos"
   return 0
@@ -115,6 +124,10 @@ if [ "$SOLO_VERIFICAR" = "si" ]; then
   [ -n "$ULTIMO" ] || fatal "No hay ninguna copia que verificar."
   log "Verificando la última copia: $ULTIMO"
   ( cd "$ULTIMO" && sha256sum -c SHA256SUMS ) || fatal "Checksums incorrectos en $ULTIMO"
+  cifrado_preparar || fatal "Sin RESPALDO_CLAVE no se puede comprobar el contenido de la copia."
+  DUMP_ULT="$(find "$ULTIMO" -maxdepth 1 -name 'lims_idic-*.dump.enc' | head -1)"
+  [ -n "$DUMP_ULT" ] || fatal "La copia $ULTIMO no tiene volcado cifrado (lims_idic-*.dump.enc)."
+  verificar_dump "$DUMP_ULT" || fatal "El volcado de $ULTIMO no se puede descifrar o no es legible."
   log "Copia íntegra."
   exit 0
 fi
@@ -134,16 +147,13 @@ case "$TIPO" in
   *) fatal "Tipo no válido: $TIPO (use auto|diario|semanal|mensual)" ;;
 esac
 
+# Todas las copias van cifradas (pentest INF-77/78): sin clave no se respalda.
+cifrado_preparar || fatal "Falta RESPALDO_CLAVE en el .env: no se hace ninguna copia sin cifrar."
+
 DESTINO="$BACKUP_DIR/diarios/$FECHA"
 mkdir -p "$DESTINO"
-chmod 700 "$BACKUP_DIR"
-# El usuario `postgres` de la imagen postgres:16-alpine es el uid 70 (no 999,
-# que es el de la imagen debian); se le cede el directorio del volcado a través
-# del montaje /backup para que pg_dump pueda escribir aunque se ejecute como él. Sin este
-# chown, pg_dump falla con "Permission denied". Los 700 se mantienen: el
-# directorio contiene datos reales del Ejército y el .env con los secretos.
-chown 70:70 "$DESTINO"
-chmod 700 "$DESTINO"
+# 700: el directorio contiene datos reales del Ejército y el .env (cifrados).
+chmod 700 "$BACKUP_DIR" "$DESTINO"
 
 log "═══ LIMS IDIC · copia de seguridad ($TIPO) → $DESTINO"
 
@@ -157,14 +167,12 @@ $COMPOSE ps postgres --status running 2>/dev/null | grep -q lims-postgres \
 registro_inicio
 
 # --- 1. PostgreSQL ------------------------------------------------------------
-# $BACKUP_DIR está montado como /backup dentro del contenedor de PostgreSQL
-# (ver docker-compose.onpremise.yml): pg_dump escribe ahí directamente, sin
-# pasar el volcado por una tubería del host.
-DUMP_NOMBRE="lims_idic-$FECHA.dump"
-DUMP_CONT="/backup/diarios/$FECHA/$DUMP_NOMBRE"
+# pg_dump escribe en su salida estándar y el host lo cifra en la misma tubería:
+# el volcado en claro no llega a tocar el disco.
+DUMP_NOMBRE="lims_idic-$FECHA.dump.enc"
 DUMP_HOST="$DESTINO/$DUMP_NOMBRE"
 
-log "1/4 · Volcando PostgreSQL (pg_dump -Fc)..."
+log "1/4 · Volcando PostgreSQL (pg_dump -Fc, cifrado al vuelo)..."
 # -Fc (custom): comprimido, permite restauración selectiva y verificación con
 # pg_restore --list. -Z6: buen equilibrio tamaño/CPU.
 # --no-owner/--no-privileges: la restauración no depende de que existan los
@@ -173,26 +181,28 @@ log "1/4 · Volcando PostgreSQL (pg_dump -Fc)..."
 # órdenes (sería visible en el `ps` de cualquier usuario del contenedor).
 $COMPOSE exec -T -e PGPASSWORD postgres \
   pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z6 \
-          --no-owner --no-privileges -f "$DUMP_CONT" \
-  || fatal "pg_dump falló. ¿Tiene el usuario 'postgres' del contenedor permiso de escritura en $BACKUP_DIR? (chown 70:70: usuario postgres de la imagen alpine)"
+          --no-owner --no-privileges </dev/null | cifrar_a "$DUMP_HOST" \
+  || { rm -f "$DUMP_HOST"; fatal "pg_dump o el cifrado del volcado fallaron."; }
 
 [ -s "$DUMP_HOST" ] || fatal "pg_dump no generó el fichero esperado en $DUMP_HOST"
-log "  $(du -h "$DUMP_HOST" | cut -f1) volcados"
+log "  $(du -h "$DUMP_HOST" | cut -f1) volcados (cifrados)"
 
 # Base de Metabase (paneles, consultas guardadas y usuarios del BI). Vive en una
 # base aparte; si no existe todavía, se omite sin error.
 MB_DB="${METABASE_DB:-lims_metabase}"
 if [ "$($COMPOSE exec -T -e PGPASSWORD postgres psql -U "$POSTGRES_USER" -d postgres -tAc "SELECT 1 FROM pg_database WHERE datname='$MB_DB'" </dev/null 2>/dev/null | tr -d '[:space:]')" = "1" ]; then
-  if $COMPOSE exec -T -e PGPASSWORD postgres pg_dump -U "$POSTGRES_USER" -d "$MB_DB" -Fc -Z6 --no-owner --no-privileges -f "/backup/diarios/$FECHA/metabase-$FECHA.dump" </dev/null; then
-    log "  $(du -h "$DESTINO/metabase-$FECHA.dump" | cut -f1) de Metabase (base $MB_DB)"
+  if $COMPOSE exec -T -e PGPASSWORD postgres pg_dump -U "$POSTGRES_USER" -d "$MB_DB" -Fc -Z6 --no-owner --no-privileges </dev/null \
+       | cifrar_a "$DESTINO/metabase-$FECHA.dump.enc"; then
+    log "  $(du -h "$DESTINO/metabase-$FECHA.dump.enc" | cut -f1) de Metabase (base $MB_DB, cifrados)"
   else
+    rm -f "$DESTINO/metabase-$FECHA.dump.enc"
     log "  AVISO: no se pudo volcar la base de Metabase ($MB_DB). El respaldo del LIMS sigue siendo válido."
   fi
 fi
 
 # --- 2. Verificación de integridad (antes de dar la copia por buena) ---------
-log "2/4 · Verificando la integridad del volcado..."
-verificar_dump "$DUMP_CONT" "$DUMP_HOST" \
+log "2/4 · Verificando la integridad del volcado (se descifra en memoria)..."
+verificar_dump "$DUMP_HOST" \
   || { rm -rf "$DESTINO"; fatal "El volcado NO supera la verificación. Copia descartada."; }
 
 # --- 3. MinIO -----------------------------------------------------------------
@@ -201,9 +211,9 @@ if [ -d "$DATA_DIR/minio" ]; then
   # MinIO escribe cada objeto de forma atómica, así que un tar del árbol es
   # consistente a nivel de objeto. Un objeto subido DURANTE el tar podría
   # quedar fuera: por eso el respaldo corre de madrugada (02:15).
-  tar -czf "$DESTINO/minio-$FECHA.tar.gz" -C "$DATA_DIR" minio 2>/dev/null \
+  tar -czf - -C "$DATA_DIR" minio 2>/dev/null | cifrar_a "$DESTINO/minio-$FECHA.tar.gz.enc" \
     || fatal "Falló el volcado de MinIO."
-  log "  $(du -h "$DESTINO/minio-$FECHA.tar.gz" | cut -f1) en objetos"
+  log "  $(du -h "$DESTINO/minio-$FECHA.tar.gz.enc" | cut -f1) en objetos (cifrados)"
 else
   log "  AVISO: no existe $DATA_DIR/minio; se omite."
 fi
@@ -211,12 +221,13 @@ fi
 # --- 4. Configuración ---------------------------------------------------------
 # Sin .env ni certificados, un dump no sirve para reconstruir el servicio:
 # JWT_SECRET distinto invalida las sesiones y las claves de MinIO no coincidirían.
+# Va cifrada como el resto: lleva el .env y la clave privada del certificado.
 log "4/4 · Volcando la configuración (.env, certificados, compose)..."
-tar -czf "$DESTINO/config-$FECHA.tar.gz" \
+tar -czf - \
     -C "$APP_DIR" .env docker-compose.onpremise.yml Caddyfile.onpremise \
-    -C "$DATA_DIR" certs 2>/dev/null \
+    -C "$DATA_DIR" certs 2>/dev/null | cifrar_a "$DESTINO/config-$FECHA.tar.gz.enc" \
   || log "  AVISO: algún elemento de configuración no se pudo incluir."
-chmod 600 "$DESTINO/config-$FECHA.tar.gz" 2>/dev/null || true
+chmod 600 "$DESTINO"/* 2>/dev/null || true
 
 # --- Sellado ------------------------------------------------------------------
 ( cd "$DESTINO" && sha256sum ./* > SHA256SUMS 2>/dev/null )
@@ -229,7 +240,8 @@ chmod 600 "$DESTINO/config-$FECHA.tar.gz" 2>/dev/null || true
   echo "base_datos  : $POSTGRES_DB"
   echo "promocionada_semanal: $PROMOVER_SEMANAL"
   echo "promocionada_mensual: $PROMOVER_MENSUAL"
-  echo "verificada  : si (pg_restore --list)"
+  echo "verificada  : si (descifrado + pg_restore --list)"
+  echo "cifrado     : AES-256-CBC, PBKDF2-SHA256 $CIFRADO_ITER iteraciones (openssl enc), clave RESPALDO_CLAVE"
 } > "$DESTINO/MANIFIESTO.txt"
 
 # --- Promoción GFS por enlace duro -------------------------------------------

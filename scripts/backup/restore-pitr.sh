@@ -27,6 +27,8 @@
 # restore.sh. Ver PITR.md §restauración paso a paso.
 # =============================================================================
 set -euo pipefail
+# Datos restaurados y volcados: solo root.
+umask 077
 
 APP_DIR="${APP_DIR:-/opt/lims-idic}"
 [ -f "$APP_DIR/.env" ] || { echo "ERROR: no se encuentra $APP_DIR/.env"; exit 1; }
@@ -143,7 +145,21 @@ if [ -z "$BASEBACKUP" ]; then
   fi
 fi
 [ -d "$BASEBACKUP" ] || fatal "No existe el basebackup: $BASEBACKUP"
-[ -f "$BASEBACKUP/base.tar.gz" ] || fatal "El basebackup $BASEBACKUP no contiene base.tar.gz"
+# Desde dic-2026 los basebackups van cifrados (base.tar.gz.enc, pentest INF-77/78);
+# los anteriores siguen en claro. Se aceptan ambos.
+# shellcheck source=cifrado.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cifrado.sh"
+CIFRADO_BB="no"
+if [ -f "$BASEBACKUP/base.tar.gz.enc" ]; then
+  CIFRADO_BB="si"
+  cifrado_preparar || fatal "El basebackup está cifrado y falta RESPALDO_CLAVE en el .env."
+elif [ ! -f "$BASEBACKUP/base.tar.gz" ]; then
+  fatal "El basebackup $BASEBACKUP no contiene base.tar.gz(.enc)"
+fi
+# Lee un tar del basebackup ($1 = base.tar.gz | pg_wal.tar.gz) en claro por stdout.
+leer_tar_bb() {
+  if [ "$CIFRADO_BB" = "si" ]; then descifrar "$BASEBACKUP/$1.enc"; else cat "$BASEBACKUP/$1"; fi
+}
 log "Basebackup de partida: $BASEBACKUP"
 [ -f "$BASEBACKUP/MANIFIESTO.txt" ] && sed 's/^/    /' "$BASEBACKUP/MANIFIESTO.txt"
 
@@ -154,8 +170,10 @@ if [ -f "$BASEBACKUP/SHA256SUMS" ]; then
     || fatal "CHECKSUM INCORRECTO en $BASEBACKUP. Copia corrupta: NO se restaura."
   ok "Checksums correctos"
 fi
-gzip -t "$BASEBACKUP/base.tar.gz" 2>/dev/null || fatal "base.tar.gz está corrupto."
-[ -f "$BASEBACKUP/pg_wal.tar.gz" ] && { gzip -t "$BASEBACKUP/pg_wal.tar.gz" 2>/dev/null || fatal "pg_wal.tar.gz está corrupto."; }
+leer_tar_bb base.tar.gz 2>/dev/null | gzip -t 2>/dev/null || fatal "base.tar.gz está corrupto (o la clave de respaldo no es la buena)."
+if [ -f "$BASEBACKUP/pg_wal.tar.gz" ] || [ -f "$BASEBACKUP/pg_wal.tar.gz.enc" ]; then
+  leer_tar_bb pg_wal.tar.gz 2>/dev/null | gzip -t 2>/dev/null || fatal "pg_wal.tar.gz está corrupto."
+fi
 ok "base.tar.gz íntegro"
 
 # --- 3. Destino: SIEMPRE separado de la base viva -----------------------------
@@ -201,8 +219,8 @@ read -r RESP
 log "Desplegando el basebackup en $DEST ..."
 mkdir -p "$DEST/pg_wal"
 # --no-same-owner + chown posterior: reproducible sea cual sea el uid del tar.
-tar --no-same-owner -xzf "$BASEBACKUP/base.tar.gz"   -C "$DEST"
-tar --no-same-owner -xzf "$BASEBACKUP/pg_wal.tar.gz" -C "$DEST/pg_wal"
+leer_tar_bb base.tar.gz   | tar --no-same-owner -xzf - -C "$DEST"
+leer_tar_bb pg_wal.tar.gz | tar --no-same-owner -xzf - -C "$DEST/pg_wal"
 # PostgreSQL debe ser dueño del PGDATA y exige permisos 700.
 chown -R "$PG_UID:$PG_GID" "$DEST"
 chmod 700 "$DEST"

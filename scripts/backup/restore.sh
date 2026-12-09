@@ -32,6 +32,8 @@
 # arriesgar la base viva.
 # =============================================================================
 set -euo pipefail
+# Ficheros intermedios (volcado descifrado, estado previo): solo root.
+umask 077
 
 APP_DIR="${APP_DIR:-/opt/lims-idic}"
 [ -f "$APP_DIR/.env" ] || { echo "ERROR: no se encuentra $APP_DIR/.env"; exit 1; }
@@ -40,6 +42,9 @@ set -a; . "$APP_DIR/.env"; set +a
 # valor (docker la toma de este entorno): con `-e PGPASSWORD=<valor>` quedaba en
 # la línea de órdenes de docker, visible en `ps` y en `systemctl status`.
 export PGPASSWORD="${POSTGRES_PASSWORD:-}"
+# Las copias van cifradas con RESPALDO_CLAVE (*.dump.enc, *.tar.gz.enc).
+# shellcheck source=cifrado.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cifrado.sh"
 
 COMPOSE="${COMPOSE:-docker compose -f $APP_DIR/docker-compose.onpremise.yml --env-file $APP_DIR/.env}"
 BACKUP_DIR="${LIMS_BACKUP_DIR:-/srv/lims-backup}"
@@ -94,22 +99,32 @@ fi
 # --desde: directorio de copia de backup.sh o un fichero .dump explícito.
 if [ -d "$DESDE" ]; then
   DIR_COPIA="$(cd "$DESDE" && pwd)"
-  DUMP="$(find "$DIR_COPIA" -maxdepth 1 -name 'lims_idic-*.dump' | sort | head -1)"
-  [ -n "$DUMP" ] || fatal "No hay ningún fichero lims_idic-*.dump en $DESDE.
+  DUMP="$(find "$DIR_COPIA" -maxdepth 1 \( -name 'lims_idic-*.dump.enc' -o -name 'lims_idic-*.dump' \) | sort | head -1)"
+  [ -n "$DUMP" ] || fatal "No hay ningún fichero lims_idic-*.dump(.enc) en $DESDE.
    Si el volcado tiene otro nombre, indique la ruta del fichero:  --desde <ruta>/<fichero>.dump"
 elif [ -f "$DESDE" ]; then
   case "$DESDE" in
-    *.dump) : ;;
-    *) fatal "$DESDE no es un fichero .dump. Indique un directorio de copia o un volcado .dump (pg_dump -Fc)." ;;
+    *.dump|*.dump.enc) : ;;
+    *) fatal "$DESDE no es un fichero .dump ni .dump.enc. Indique un directorio de copia o un volcado .dump (pg_dump -Fc)." ;;
   esac
   DIR_COPIA="$(cd "$(dirname "$DESDE")" && pwd)"
   DUMP="$DIR_COPIA/$(basename "$DESDE")"
 else
   fatal "$DESDE no es un directorio ni un fichero normal."
 fi
+# Copia cifrada: se valida la clave ya aquí (descifrando la cabecera) para no
+# llegar a la confirmación con una copia que no se podrá leer.
+CIFRADA="no"
+case "$DUMP" in *.enc) CIFRADA="si" ;; esac
+if [ "$CIFRADA" = "si" ]; then
+  cifrado_preparar || fatal "La copia está cifrada y falta RESPALDO_CLAVE en el .env (guárdela fuera del servidor)."
+  CABECERA="$(descifrar "$DUMP" 2>/dev/null | head -c 5 || true)"
+else
+  CABECERA="$(head -c 5 "$DUMP" 2>/dev/null || true)"
+fi
 # Formato personalizado de pg_dump (-Fc): los 5 primeros bytes son «PGDMP».
 # Un SQL plano (-Fp) o un fichero cualquiera renombrado a .dump no sirve aquí.
-[ "$(head -c 5 "$DUMP" 2>/dev/null)" = "PGDMP" ] || fatal "$DUMP no es un volcado de pg_dump en formato personalizado (-Fc).
+[ "$CABECERA" = "PGDMP" ] || fatal "$DUMP no es un volcado de pg_dump en formato personalizado (-Fc).
    Un volcado en SQL plano se restaura con psql (GUIA_ONPREMISE.md §7.8), no con este script."
 
 # --- 1. Integridad ------------------------------------------------------------
@@ -125,19 +140,33 @@ fi
 # Ruta del volcado DENTRO del contenedor. BACKUP_DIR está montado en /backup: si
 # el volcado está debajo se usa directamente; si no, se copia al contenedor y se
 # borra al terminar (pg_restore -j necesita un fichero, no una tubería).
-DUMP_TEMPORAL=""
+DUMP_TEMPORAL=""; DIR_DESCIFRADO=""
 limpiar_dump_temporal() {
   if [ -n "$DUMP_TEMPORAL" ]; then
     $COMPOSE exec -T postgres rm -f "$DUMP_TEMPORAL" >/dev/null 2>&1 || true
   fi
+  # El volcado descifrado no sobrevive a la restauración.
+  [ -n "$DIR_DESCIFRADO" ] && rm -rf "$DIR_DESCIFRADO"
+  return 0
 }
 trap limpiar_dump_temporal EXIT
-case "$DUMP" in
-  "$BACKUP_DIR"/*) DUMP_CONT="/backup/${DUMP#"$BACKUP_DIR"/}" ;;
+if [ "$CIFRADA" = "si" ]; then
+  # pg_restore -j necesita un fichero: se descifra en un directorio 700 del disco
+  # de respaldo (montado en /backup) y se borra al terminar, pase lo que pase.
+  DIR_DESCIFRADO="$(mktemp -d "$BACKUP_DIR/.restaurando-XXXXXX")"
+  chmod 700 "$DIR_DESCIFRADO"
+  log "Descifrando la copia (se borra al terminar)..."
+  descifrar "$DUMP" > "$DIR_DESCIFRADO/volcado.dump" || fatal "No se pudo descifrar $DUMP (¿RESPALDO_CLAVE distinta?)."
+  DUMP_EFECTIVO="$DIR_DESCIFRADO/volcado.dump"
+else
+  DUMP_EFECTIVO="$DUMP"
+fi
+case "$DUMP_EFECTIVO" in
+  "$BACKUP_DIR"/*) DUMP_CONT="/backup/${DUMP_EFECTIVO#"$BACKUP_DIR"/}" ;;
   *)
     DUMP_TEMPORAL="/tmp/lims-restauracion-$$.dump"
     log "El volcado está fuera de $BACKUP_DIR: se copia al contenedor de PostgreSQL..."
-    $COMPOSE cp "$DUMP" "postgres:$DUMP_TEMPORAL" >/dev/null \
+    $COMPOSE cp "$DUMP_EFECTIVO" "postgres:$DUMP_TEMPORAL" >/dev/null \
       || fatal "No se pudo copiar $DUMP al contenedor de PostgreSQL."
     DUMP_CONT="$DUMP_TEMPORAL"
     ;;
@@ -179,10 +208,12 @@ TXT
   # respalda el estado actual. Si la copia restaurada resulta ser la
   # equivocada, este volcado es la única vuelta atrás.
   log "Respaldando el estado ACTUAL antes de sobrescribirlo..."
-  PREV="/backup/pre-restauracion-$(date '+%Y%m%d-%H%M%S').dump"
+  # Cifrado como cualquier otra copia (pentest INF-77/78).
+  cifrado_preparar || fatal "Falta RESPALDO_CLAVE: no se puede guardar cifrado el estado actual. Se aborta."
+  PREV="$BACKUP_DIR/pre-restauracion-$(date '+%Y%m%d-%H%M%S').dump.enc"
   $COMPOSE exec -T -e PGPASSWORD postgres \
-    pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z6 --no-owner --no-privileges -f "$PREV" \
-    || fatal "No se pudo respaldar el estado actual. Se aborta la restauración."
+    pg_dump -U "$POSTGRES_USER" -d "$POSTGRES_DB" -Fc -Z6 --no-owner --no-privileges </dev/null | cifrar_a "$PREV" \
+    || { rm -f "$PREV"; fatal "No se pudo respaldar el estado actual. Se aborta la restauración."; }
   ok "Estado previo guardado en $BACKUP_DIR/$(basename "$PREV")"
 else
   BD_DESTINO="$BD_TEMPORAL"
@@ -240,12 +271,15 @@ POST_OK="si"
 APP_DIR="$APP_DIR" COMPOSE="$COMPOSE" bash "$POST_SCRIPT" "$BD_DESTINO" || POST_OK="no"
 
 # --- MinIO --------------------------------------------------------------------
-MINIO_TAR="$(find "$DIR_COPIA" -maxdepth 1 -name 'minio-*.tar.gz' | head -1)"
+MINIO_TAR="$(find "$DIR_COPIA" -maxdepth 1 \( -name 'minio-*.tar.gz.enc' -o -name 'minio-*.tar.gz' \) | head -1)"
 if [ -n "$MINIO_TAR" ] && [ "$SOBRE_PROD" = "si" ] && [ "$CON_MINIO" = "si" ]; then
   log "Restaurando los objetos de MinIO..."
   $COMPOSE stop minio >/dev/null 2>&1 || true
   mv "$DATA_DIR/minio" "$DATA_DIR/minio.previo-$(date +%s)"
-  tar -xzf "$MINIO_TAR" -C "$DATA_DIR"
+  case "$MINIO_TAR" in
+    *.enc) cifrado_preparar && descifrar "$MINIO_TAR" | tar -xzf - -C "$DATA_DIR" ;;
+    *)     tar -xzf "$MINIO_TAR" -C "$DATA_DIR" ;;
+  esac
   chown -R 1000:1000 "$DATA_DIR/minio" 2>/dev/null || true
   $COMPOSE start minio >/dev/null 2>&1 || true
   ok "Objetos restaurados (el árbol anterior se conservó como minio.previo-*)"

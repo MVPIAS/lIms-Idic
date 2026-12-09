@@ -23,6 +23,8 @@
 # Código de salida 0 = basebackup creado y VERIFICADO (o verificación correcta).
 # =============================================================================
 set -euo pipefail
+# Los basebackups llevan la base entera: solo los lee root.
+umask 077
 
 APP_DIR="${APP_DIR:-/opt/lims-idic}"
 [ -f "$APP_DIR/.env" ] || { echo "ERROR: no se encuentra $APP_DIR/.env"; exit 1; }
@@ -31,6 +33,9 @@ set -a; . "$APP_DIR/.env"; set +a
 # valor (docker la toma de este entorno): con `-e PGPASSWORD=<valor>` quedaba en
 # la línea de órdenes de docker, visible en `ps` y en `systemctl status`.
 export PGPASSWORD="${POSTGRES_PASSWORD:-}"
+# Cifrado con RESPALDO_CLAVE (pentest INF-77/78): base.tar.gz.enc y pg_wal.tar.gz.enc.
+# shellcheck source=cifrado.sh
+. "$(dirname "${BASH_SOURCE[0]}")/cifrado.sh"
 
 COMPOSE="docker compose -f $APP_DIR/docker-compose.onpremise.yml --env-file $APP_DIR/.env"
 BACKUP_DIR="${LIMS_BACKUP_DIR:-/srv/lims-backup}"
@@ -76,13 +81,21 @@ verificar_basebackup() {
   local dir="$1"
   [ -f "$dir/backup_manifest" ] || { log "  falta backup_manifest en $dir"; return 1; }
   grep -q '"WAL-Ranges"' "$dir/backup_manifest" || { log "  el manifest no declara WAL-Ranges"; return 1; }
-  local tar
-  for tar in "$dir"/base.tar.gz "$dir"/pg_wal.tar.gz; do
-    [ -f "$tar" ] || { log "  falta $tar"; return 1; }
-    # gzip -t recorre el fichero comprimido entero: detecta truncados y corruptos.
-    gzip -t "$tar" 2>/dev/null || { log "  $tar está corrupto (gzip -t)"; return 1; }
+  local nombre f
+  for nombre in base.tar.gz pg_wal.tar.gz; do
+    if [ -f "$dir/$nombre.enc" ]; then
+      f="$dir/$nombre.enc"
+      # Se descifra en memoria y gzip -t recorre el fichero entero: detecta
+      # truncados, corruptos y una clave equivocada.
+      descifrar "$f" 2>/dev/null | gzip -t 2>/dev/null || { log "  $f no se puede descifrar o está corrupto"; return 1; }
+    elif [ -f "$dir/$nombre" ]; then
+      # Basebackup anterior al cifrado (en claro).
+      gzip -t "$dir/$nombre" 2>/dev/null || { log "  $dir/$nombre está corrupto (gzip -t)"; return 1; }
+    else
+      log "  falta $dir/$nombre(.enc)"; return 1
+    fi
   done
-  log "  basebackup íntegro (base.tar.gz + pg_wal.tar.gz + manifest)"
+  log "  basebackup íntegro (base + pg_wal + manifest)"
   return 0
 }
 
@@ -90,6 +103,7 @@ verificar_basebackup() {
 # MODO verificar
 # =============================================================================
 if [ "$MODO" = "verificar" ]; then
+  cifrado_preparar || fatal "Sin RESPALDO_CLAVE no se puede verificar un basebackup cifrado."
   ULTIMO="$(find "$BASE_DIR_HOST" -maxdepth 1 -type d -name '20*' 2>/dev/null | sort | tail -1)"
   [ -n "$ULTIMO" ] || fatal "No hay ningún basebackup que verificar en $BASE_DIR_HOST."
   log "Verificando el último basebackup: $ULTIMO"
@@ -130,6 +144,7 @@ fi
 # =============================================================================
 # MODO crear (por defecto)
 # =============================================================================
+cifrado_preparar || fatal "Falta RESPALDO_CLAVE en el .env: no se hace ningún basebackup sin cifrar."
 mkdir -p "$WAL_DIR_HOST" "$BASE_DIR_HOST"
 chmod 700 "$WAL_DIR_HOST" "$BASE_DIR_HOST" 2>/dev/null || true
 # El archivador de WAL corre como el usuario `postgres` (uid 70 en alpine), no
@@ -170,6 +185,17 @@ if ! $COMPOSE exec -T -e PGPASSWORD postgres \
 fi
 
 # --- Verificación -------------------------------------------------------------
+# Cifrado: pg_basebackup -Ft escribe los tar en el disco de respaldo (directorio
+# 700); se cifran aquí mismo y se borra el original en cuanto el descifrado
+# coincide byte a byte. backup_manifest queda en claro: solo lista ficheros,
+# tamaños y sumas, y hace falta para el LSN de inicio.
+log "Cifrando el basebackup con RESPALDO_CLAVE..."
+for t in "$DESTINO_HOST"/base.tar.gz "$DESTINO_HOST"/pg_wal.tar.gz; do
+  gzip -t "$t" 2>/dev/null || { rm -rf "$DESTINO_HOST"; fatal "$(basename "$t") está corrupto antes de cifrarlo."; }
+  cifrar_fichero "$t" || { rm -rf "$DESTINO_HOST"; fatal "No se pudo cifrar $(basename "$t")."; }
+done
+chmod 700 "$DESTINO_HOST"; chmod 600 "$DESTINO_HOST"/* 2>/dev/null || true
+
 log "Verificando la integridad del basebackup..."
 verificar_basebackup "$DESTINO_HOST" \
   || { rm -rf "$DESTINO_HOST"; fatal "El basebackup NO supera la verificación. Descartado."; }
@@ -202,7 +228,7 @@ fi
   echo "tam_base_mb : ${TAM_BD_MB:-?}"
   echo "start_lsn   : ${START_LSN:-?}"
   echo "start_wal   : $(cat "$DESTINO_HOST/START_WAL" 2>/dev/null || echo '?')"
-  echo "formato     : tar.gz (-Ft -z -Xstream)"
+  echo "formato     : tar.gz (-Ft -z -Xstream), cifrado .enc (AES-256-CBC, PBKDF2 $CIFRADO_ITER, RESPALDO_CLAVE)"
 } > "$DESTINO_HOST/MANIFIESTO.txt"
 
 # Sellado por checksums (igual criterio que backup.sh).

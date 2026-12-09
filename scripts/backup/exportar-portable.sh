@@ -27,6 +27,8 @@
 # Restauración: restaurar-portable.sh (GUIA_ONPREMISE.md §7.6).
 # =============================================================================
 set -euo pipefail
+# Volcados y CSV en claro durante la exportación: solo root (pentest INF-78).
+umask 077
 
 APP_DIR="${APP_DIR:-/opt/lims-idic}"
 ENV_FILE="${ENV_FILE:-$APP_DIR/.env}"
