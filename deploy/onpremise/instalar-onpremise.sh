@@ -162,7 +162,7 @@ command -v openssl >/dev/null || fatal "Falta openssl (necesario para generar se
 if [ ! -f "$APP_DIR/.env" ]; then
   log "No existe .env: se genera desde la plantilla con secretos aleatorios..."
   cp "$KIT_DIR/conf/env.onpremise.example" "$APP_DIR/.env"
-  for var in POSTGRES_PASSWORD JWT_SECRET CLAVE_CIFRADO_SECRETOS MINIO_ROOT_PASSWORD RESPALDO_CLAVE METABASE_LECTURA_PASSWORD; do
+  for var in POSTGRES_PASSWORD JWT_SECRET CLAVE_CIFRADO_SECRETOS REDIS_PASSWORD MINIO_ROOT_PASSWORD RESPALDO_CLAVE METABASE_LECTURA_PASSWORD; do
     sec="$(generar_secreto)"
     # Delimitador '|' para no chocar con '/' del base64.
     sed -i "s|^${var}=<<GENERAR>>|${var}=${sec}|" "$APP_DIR/.env"
@@ -206,6 +206,11 @@ if ! grep -qE '^METABASE_ADMIN_PASSWORD=.{16,}' "$APP_DIR/.env"    || grep -qE '
   ok "Generada la contraseña del administrador de Metabase (METABASE_ADMIN_PASSWORD, en el .env)"
 fi
 grep -qE '^METABASE_ADMIN_EMAIL=.+@' "$APP_DIR/.env" || fijar_env METABASE_ADMIN_EMAIL "bi-admin@idic.local"
+# Contraseña de Redis (pentest SAST-28). Un .env anterior no la trae.
+if ! grep -qE '^REDIS_PASSWORD=.{20,}' "$APP_DIR/.env"    || grep -qE '^REDIS_PASSWORD=<<GENERAR>>' "$APP_DIR/.env"; then
+  fijar_env REDIS_PASSWORD "$(generar_secreto)"
+  ok "Generada la contraseña de Redis (REDIS_PASSWORD, en el .env)"
+fi
 # Clave de cifrado de secretos (pentest SAST-37/36). Un .env anterior no la trae:
 # se genera UNA vez y no se vuelve a tocar (cambiarla deja ilegibles los secretos).
 if ! grep -qE '^CLAVE_CIFRADO_SECRETOS=.{32,}' "$APP_DIR/.env"    || grep -qE '^CLAVE_CIFRADO_SECRETOS=<<GENERAR>>' "$APP_DIR/.env"; then
@@ -246,6 +251,7 @@ exigir POSTGRES_PASSWORD   "${POSTGRES_PASSWORD:-}"   20
 # y con un mensaje comprensible, no con un contenedor en bucle de reinicio.
 exigir JWT_SECRET          "${JWT_SECRET:-}"          32
 exigir CLAVE_CIFRADO_SECRETOS "${CLAVE_CIFRADO_SECRETOS:-}" 32
+exigir REDIS_PASSWORD      "${REDIS_PASSWORD:-}"      20
 exigir RESPALDO_CLAVE      "${RESPALDO_CLAVE:-}"      20
 exigir MINIO_ROOT_USER     "${MINIO_ROOT_USER:-}"     3
 exigir MINIO_ROOT_PASSWORD "${MINIO_ROOT_PASSWORD:-}" 20
@@ -574,7 +580,8 @@ paso "9/9 · Usuario administrador y monitorización"
 # =============================================================================
 log "Esperando a que la API responda..."
 INTENTOS=0
-until $COMPOSE exec -T api wget -q -O - http://localhost:3001/api/health 2>/dev/null | grep -q '"status":"ok"'; do
+# Imagen node:22-bookworm-slim sin wget (SAST-27): se consulta con el fetch de Node.
+until $COMPOSE exec -T api node -e "fetch('http://127.0.0.1:3001/api/health').then(r=>r.text()).then(t=>process.stdout.write(t)).catch(()=>process.exit(1))" 2>/dev/null | grep -q '"status":"ok"'; do
   INTENTOS=$((INTENTOS+1))
   [ "$INTENTOS" -lt 40 ] || { warn "La API no respondió en 2 minutos. Revise: $COMPOSE logs api"; break; }
   sleep 3

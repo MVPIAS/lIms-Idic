@@ -78,7 +78,8 @@ services:
       TZ: ${ZONA_HORARIA:-America/Santiago}
     expose: ["3000"]
     healthcheck:
-      test: ["CMD", "wget", "-q", "-O", "-", "http://localhost:3000/"]
+      # Imagen node:22-bookworm-slim sin wget (SAST-27): se usa el fetch de Node.
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -99,7 +100,8 @@ services:
       NODE_ENV: production
       API_PORT: 3001
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      REDIS_URL: redis://redis:6379
+      # Redis con contraseña (pentest SAST-28); la genera el instalador.
+      REDIS_URL: redis://:${REDIS_PASSWORD:?defina REDIS_PASSWORD en .env}@redis:6379
       JWT_SECRET: ${JWT_SECRET:?defina JWT_SECRET en .env}
       # Clave de cifrado de secretos guardados en la base (contraseña SMTP y
       # secreto 2FA · AES-256-GCM, pentest SAST-37/36). Al menos 32 caracteres.
@@ -183,7 +185,7 @@ services:
     healthcheck:
       # /api/health devuelve status=degraded si la BD no responde, pero HTTP 200
       # igualmente; por eso se comprueba el contenido, no solo el código.
-      test: ["CMD-SHELL", "wget -q -O - http://localhost:3001/api/health | grep -q '\"status\":\"ok\"'"]
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>r.json()).then(j=>process.exit(j.status==='ok'?0:1)).catch(()=>process.exit(1))"]
       interval: 30s
       timeout: 10s
       retries: 3
@@ -308,11 +310,15 @@ services:
     pull_policy: never
     restart: always
     logging: *logging
-    command: redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?defina REDIS_PASSWORD en .env}
+    # requirepass desde el entorno (pentest SAST-28).
+    command: ["sh", "-c", "exec redis-server --appendonly yes --maxmemory 512mb --maxmemory-policy noeviction --requirepass \"$$REDIS_PASSWORD\""]
     volumes:
       - ${LIMS_DATA_DIR}/redis:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # Con contraseña (SAST-28): un ping sin autenticar respondería NOAUTH.
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5

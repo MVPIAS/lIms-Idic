@@ -41,7 +41,9 @@ services:
       NODE_ENV: production
       API_PORT: 3001
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      REDIS_URL: redis://redis:6379
+      # Redis con contraseña (pentest SAST-28). Hoy la API no lo usa; quien lo use
+      # (colas) debe tomar esta URL, que ya la lleva.
+      REDIS_URL: redis://:${REDIS_PASSWORD:?defina REDIS_PASSWORD en .env}@redis:6379
       JWT_SECRET: ${JWT_SECRET}
       # Clave de cifrado de secretos guardados en la base (contraseña SMTP y
       # secreto 2FA · AES-256-GCM, pentest SAST-37/36). Al menos 32 caracteres.
@@ -116,17 +118,25 @@ services:
     image: redis:7-alpine
     container_name: lims-redis
     restart: unless-stopped
-    command: redis-server --appendonly yes
+    environment:
+      REDIS_PASSWORD: ${REDIS_PASSWORD:?defina REDIS_PASSWORD en .env}
+    # requirepass desde el entorno (pentest SAST-28): sin contraseña, cualquier
+    # contenedor de la red interna podía leer y escribir en Redis.
+    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
     volumes:
       - redis_data:/data
     healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
+      # Con contraseña (SAST-28): un ping sin autenticar respondería NOAUTH.
+      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
       interval: 10s
       timeout: 3s
       retries: 5
 
   minio:
-    image: minio/minio:latest
+    # Fijada por digest (pentest SAST-28): la misma imagen validada que lleva el
+    # kit on-premise (deploy/onpremise/exportar-imagenes.sh, MINIO_REF). La
+    # etiqueta :latest se movía y el fabricante ya no publica imágenes nuevas.
+    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
     container_name: lims-minio
     restart: unless-stopped
     environment:

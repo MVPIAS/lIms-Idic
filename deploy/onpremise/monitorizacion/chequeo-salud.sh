@@ -147,7 +147,7 @@ done
 # =============================================================================
 # 2 · API
 # =============================================================================
-SALUD_API="$(docker exec lims-api wget -q -O - http://localhost:3001/api/health 2>/dev/null)"
+SALUD_API="$(docker exec lims-api node -e "fetch('http://127.0.0.1:3001/api/health').then(r=>r.text()).then(t=>process.stdout.write(t)).catch(()=>process.exit(1))" 2>/dev/null)"
 if echo "$SALUD_API" | grep -q '"status":"ok"'; then
   bien "API /api/health: ok"
   metrica 'lims_api_salud 1'

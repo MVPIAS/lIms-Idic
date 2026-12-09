@@ -1,12 +1,19 @@
-# Web Next.js 14 · build desde la raíz del monorepo (pnpm workspace)
+# Web Next.js · build desde la raíz del monorepo (pnpm workspace)
 # Construir con:  docker build -f apps/web/Dockerfile -t lims-web .
-FROM node:20-alpine AS build
+#
+# Pentest SAST-27: Node.js 22 LTS sobre Debian bookworm-slim, instalación EXACTA
+# del pnpm-lock.yaml (--frozen-lockfile) y, en la imagen final, solo la salida
+# «standalone» de Next (servidor + dependencias que usa), de propiedad de root;
+# el usuario node solo puede escribir en .next/cache.
+ARG NODE_IMAGEN=node:22-bookworm-slim
+
+FROM ${NODE_IMAGEN} AS build
 RUN corepack enable
 WORKDIR /repo
-COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY packages ./packages
 COPY apps/web ./apps/web
-RUN pnpm install --no-frozen-lockfile
+RUN pnpm install --frozen-lockfile --filter "@lims-idic/web..."
 # Minutos de inactividad hasta el cierre de sesión. Next.js incrusta las
 # variables NEXT_PUBLIC_* al COMPILAR, así que se fija con --build-arg y no en
 # el .env del servidor. Vacío = valor por defecto de la aplicación (20).
@@ -18,17 +25,25 @@ ARG NEXT_PUBLIC_ZONA_HORARIA=""
 ENV NEXT_PUBLIC_ZONA_HORARIA=$NEXT_PUBLIC_ZONA_HORARIA
 RUN pnpm --filter @lims-idic/web build
 
-FROM node:20-alpine AS run
+FROM ${NODE_IMAGEN} AS run
 ENV NODE_ENV=production
-WORKDIR /repo
-# Propiedad del usuario node: Next.js escribe su caché en .next/cache.
-COPY --from=build --chown=node:node /repo ./
-WORKDIR /repo/apps/web
+ENV PORT=3000
+ENV HOSTNAME=0.0.0.0
+WORKDIR /app
+# Salida standalone (next.config.js: output "standalone"): server.js y solo las
+# dependencias que usa. Los estáticos se copian aparte, como indica Next.
+COPY --from=build /repo/apps/web/.next/standalone ./
+COPY --from=build /repo/apps/web/.next/static ./apps/web/.next/static
+# Única carpeta escribible por el proceso: la caché de Next.
+RUN mkdir -p ./apps/web/.next/cache && chown -R node:node ./apps/web/.next/cache
+WORKDIR /app/apps/web
 EXPOSE 3000
-# Se arranca Next con node directamente, SIN pnpm. Con `pnpm start`, corepack
-# descargaba pnpm de registry.npmjs.org en cada arranque: en el servidor aislado
-# del IDIC (sin Internet) el contenedor entraba en bucle de reinicio y la web
-# no llegaba a levantar. Detectado en el ensayo on-premise del 13-10-2026.
+# Pentest SAST-26: estado del contenedor (sin wget ni curl en la imagen slim).
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3000/').then(r=>process.exit(r.status<500?0:1)).catch(()=>process.exit(1))"]
+# Se arranca con node directamente, SIN pnpm: con `pnpm start`, corepack
+# descargaba pnpm de registry.npmjs.org en cada arranque y en el servidor
+# aislado del IDIC (sin Internet) el contenedor no levantaba (ensayo 13-10-2026).
 # Sin privilegios de administrador dentro del contenedor.
 USER node
-CMD ["node", "node_modules/next/dist/bin/next", "start", "-p", "3000"]
+CMD ["node", "server.js"]

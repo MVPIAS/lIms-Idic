@@ -1,27 +1,62 @@
 # API NestJS · build desde la raíz del monorepo (pnpm workspace)
 # Construir con:  docker build -f apps/api/Dockerfile -t lims-api .
-FROM node:20-alpine AS build
-# openssl: Prisma lo necesita para detectar la versión y generar el engine correcto (musl/OpenSSL 3)
-RUN apk add --no-cache openssl
+#
+# Pentest SAST-27: Node.js 22 LTS sobre Debian bookworm-slim (Node 20 llegó a fin
+# de vida el 30-04-2026), instalación EXACTA del pnpm-lock.yaml auditado
+# (--frozen-lockfile) y una imagen final solo con dist + dependencias de
+# producción (sin devDependencies, sin el código fuente ni el resto del repo).
+ARG NODE_IMAGEN=node:22-bookworm-slim
+
+# --- 1 · Compilación -----------------------------------------------------------
+FROM ${NODE_IMAGEN} AS build
+# openssl: Prisma lo usa para detectar la versión y generar el engine correcto.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 RUN corepack enable
 WORKDIR /repo
-COPY pnpm-workspace.yaml package.json pnpm-lock.yaml* ./
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
 COPY packages ./packages
 COPY apps/api ./apps/api
-RUN pnpm install --no-frozen-lockfile
-# Generar Prisma Client (obligatorio: la API tipa contra @prisma/client)
+RUN pnpm install --frozen-lockfile --filter "@lims-idic/api..."
+# Prisma Client (la API tipa contra @prisma/client) y compilación.
 RUN pnpm --filter @lims-idic/db exec prisma generate
 RUN pnpm --filter @lims-idic/api build
+# Cliente Prisma generado, para llevarlo a las dependencias de producción.
+RUN mkdir -p /salida && cp -r node_modules/.pnpm/@prisma+client@*/node_modules/.prisma /salida/prisma-generado
 
-FROM node:20-alpine AS run
-# libssl.so.3 en runtime: el query engine de Prisma la enlaza dinámicamente
-RUN apk add --no-cache openssl
+# --- 2 · Dependencias de producción (mismo lockfile, sin devDependencies) ------
+FROM ${NODE_IMAGEN} AS deps
 RUN corepack enable
+WORKDIR /repo
+COPY pnpm-workspace.yaml package.json pnpm-lock.yaml ./
+COPY packages/db/package.json ./packages/db/
+COPY packages/shared/package.json ./packages/shared/
+COPY apps/api/package.json ./apps/api/
+RUN pnpm install --frozen-lockfile --prod --filter "@lims-idic/api..."
+COPY --from=build /salida/prisma-generado /tmp/prisma-generado
+RUN set -e; d="$(echo node_modules/.pnpm/@prisma+client@*/node_modules)"; \
+    rm -rf "$d/.prisma"; cp -r /tmp/prisma-generado "$d/.prisma"; rm -rf /tmp/prisma-generado
+
+# --- 3 · Imagen final ------------------------------------------------------------
+FROM ${NODE_IMAGEN} AS run
+# libssl.so.3 en tiempo de ejecución: el query engine de Prisma la enlaza.
+RUN apt-get update && apt-get install -y --no-install-recommends openssl ca-certificates \
+ && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production
 WORKDIR /repo
-COPY --from=build /repo ./
+COPY --from=deps /repo/node_modules ./node_modules
+COPY --from=deps /repo/packages ./packages
+COPY --from=deps /repo/apps/api/node_modules ./apps/api/node_modules
+COPY --from=build /repo/apps/api/package.json ./apps/api/package.json
+COPY --from=build /repo/apps/api/dist ./apps/api/dist
+# Documentación de integraciones que la API sirve (integracion/documentacion-integracion.ts).
+COPY --from=build /repo/apps/api/documentacion ./apps/api/documentacion
 WORKDIR /repo/apps/api
 EXPOSE 3001
+# Pentest SAST-26: estado del contenedor con /api/health (sin wget ni curl en la
+# imagen slim: se usa el fetch de Node). «degraded» responde 200: se exige «ok».
+HEALTHCHECK --interval=30s --timeout=10s --start-period=60s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:3001/api/health').then(r=>r.json()).then(j=>process.exit(j.status==='ok'?0:1)).catch(()=>process.exit(1))"]
 # Sin privilegios de administrador dentro del contenedor (usuario node, uid
 # 1000, que trae la imagen oficial). El código queda de root y solo lectura
 # para este usuario; las carpetas que la API escribe (IBIS e instrumentos) son

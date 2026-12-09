@@ -1,6 +1,13 @@
+const path = require("path");
+
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Imagen Docker mínima (pentest SAST-27): «next build» deja en .next/standalone
+  // un server.js con solo las dependencias que usa. La raíz del rastreo es la del
+  // monorepo, para que entren las dependencias enlazadas por pnpm.
+  output: "standalone",
+  outputFileTracingRoot: path.join(__dirname, "../../"),
   // No anunciar el framework en cada respuesta (cabecera X-Powered-By).
   poweredByHeader: false,
   // El LIMS no usa next/image. Con el optimizador apagado, la ruta
