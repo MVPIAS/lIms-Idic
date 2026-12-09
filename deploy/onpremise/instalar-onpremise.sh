@@ -162,7 +162,7 @@ command -v openssl >/dev/null || fatal "Falta openssl (necesario para generar se
 if [ ! -f "$APP_DIR/.env" ]; then
   log "No existe .env: se genera desde la plantilla con secretos aleatorios..."
   cp "$KIT_DIR/conf/env.onpremise.example" "$APP_DIR/.env"
-  for var in POSTGRES_PASSWORD LIMS_APP_PASSWORD METABASE_DB_PASSWORD JWT_SECRET CLAVE_CIFRADO_SECRETOS REDIS_PASSWORD MINIO_ROOT_PASSWORD RESPALDO_CLAVE METABASE_LECTURA_PASSWORD; do
+  for var in POSTGRES_PASSWORD LIMS_APP_PASSWORD METABASE_DB_PASSWORD JWT_SECRET CLAVE_CIFRADO_SECRETOS GRAFANA_PASSWORD RESPALDO_CLAVE METABASE_LECTURA_PASSWORD; do
     sec="$(generar_secreto)"
     # Delimitador '|' para no chocar con '/' del base64.
     sed -i "s|^${var}=<<GENERAR>>|${var}=${sec}|" "$APP_DIR/.env"
@@ -206,10 +206,17 @@ if ! grep -qE '^METABASE_ADMIN_PASSWORD=.{16,}' "$APP_DIR/.env"    || grep -qE '
   ok "Generada la contraseña del administrador de Metabase (METABASE_ADMIN_PASSWORD, en el .env)"
 fi
 grep -qE '^METABASE_ADMIN_EMAIL=.+@' "$APP_DIR/.env" || fijar_env METABASE_ADMIN_EMAIL "bi-admin@idic.local"
-# Contraseña de Redis (pentest SAST-28). Un .env anterior no la trae.
-if ! grep -qE '^REDIS_PASSWORD=.{20,}' "$APP_DIR/.env"    || grep -qE '^REDIS_PASSWORD=<<GENERAR>>' "$APP_DIR/.env"; then
-  fijar_env REDIS_PASSWORD "$(generar_secreto)"
-  ok "Generada la contraseña de Redis (REDIS_PASSWORD, en el .env)"
+# Redis y MinIO se retiraron (pentest dic-2026): el sistema no usa caché ni
+# almacenamiento de objetos. Un .env de una versión anterior trae sus variables:
+# se quitan para que no quede ningún secreto sin uso en el servidor.
+if grep -qE '^(REDIS_PASSWORD|REDIS_IMAGE|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|MINIO_IMAGE)=' "$APP_DIR/.env"; then
+  sed -i -E '/^(REDIS_PASSWORD|REDIS_IMAGE|MINIO_ROOT_USER|MINIO_ROOT_PASSWORD|MINIO_IMAGE)=/d' "$APP_DIR/.env"
+  ok "Retiradas del .env las variables de Redis y MinIO (componentes ya no incluidos)"
+fi
+# Contraseña del administrador de Grafana (pila de monitorización opcional).
+if ! grep -qE '^GRAFANA_PASSWORD=.{20,}' "$APP_DIR/.env" || grep -qE '^GRAFANA_PASSWORD=<<GENERAR>>' "$APP_DIR/.env"; then
+  fijar_env GRAFANA_PASSWORD "$(generar_secreto)"
+  ok "Generada la contraseña del administrador de Grafana (GRAFANA_PASSWORD, en el .env)"
 fi
 # Clave de cifrado de secretos (pentest SAST-37/36). Un .env anterior no la trae:
 # se genera UNA vez y no se vuelve a tocar (cambiarla deja ilegibles los secretos).
@@ -275,10 +282,7 @@ exigir METABASE_DB_PASSWORD "${METABASE_DB_PASSWORD:-}" 20
 # y con un mensaje comprensible, no con un contenedor en bucle de reinicio.
 exigir JWT_SECRET          "${JWT_SECRET:-}"          32
 exigir CLAVE_CIFRADO_SECRETOS "${CLAVE_CIFRADO_SECRETOS:-}" 32
-exigir REDIS_PASSWORD      "${REDIS_PASSWORD:-}"      20
 exigir RESPALDO_CLAVE      "${RESPALDO_CLAVE:-}"      20
-exigir MINIO_ROOT_USER     "${MINIO_ROOT_USER:-}"     3
-exigir MINIO_ROOT_PASSWORD "${MINIO_ROOT_PASSWORD:-}" 20
 # BI_ACTIVO se decide en el paso 6; se valida aquí para no descubrir un valor
 # erróneo después de cargar las imágenes (varios minutos).
 case "${BI_ACTIVO:-auto}" in
@@ -296,18 +300,17 @@ ok "Secretos y variables validados"
 for img in "${LIMS_REGISTRY:-lims-idic}/api:${LIMS_VERSION}" \
            "${LIMS_REGISTRY:-lims-idic}/web:${LIMS_VERSION}" \
            "${CADDY_IMAGE:-caddy:2.11.9-alpine}" "${POSTGRES_IMAGE:-postgres:16.16-alpine}" \
-           "${REDIS_IMAGE:-redis:7.4.12-alpine3.22}" "${MINIO_IMAGE:-minio/minio:lims-idic}" \
            "${METABASE_IMAGE:-metabase/metabase:v0.62.19.6}"; do
   docker image inspect "$img" >/dev/null 2>&1 \
     || fatal "La imagen '$img' no está cargada. ¿LIMS_VERSION del .env coincide con el kit?
    Imágenes disponibles: $(docker images --format '{{.Repository}}:{{.Tag}}' | tr '\n' ' ')"
 done
-ok "Las 7 imágenes requeridas están presentes"
+ok "Las 5 imágenes requeridas están presentes"
 
 # =============================================================================
 paso "6/9 · Directorios de datos y certificado TLS"
 # =============================================================================
-mkdir -p "$LIMS_DATA_DIR"/{postgres,redis,minio,metabase,certs,caddy/data,caddy/config}
+mkdir -p "$LIMS_DATA_DIR"/{postgres,metabase,certs,caddy/data,caddy/config}
 mkdir -p "${LIMS_BACKUP_DIR:-/srv/lims-backup}"/{diarios,semanales,mensuales,wal,basebackups,portables}
 chmod 700 "$LIMS_DATA_DIR/certs" "${LIMS_BACKUP_DIR:-/srv/lims-backup}"
 # Carpetas de intercambio con IBIS. Si no existen, Docker las crea como root al
@@ -325,13 +328,9 @@ mkdir -p "$INSTR_HOST_DIR"
 # (paso 7), desde dentro del contenedor, para acertar con el uid sea cual sea la
 # imagen. Aquí solo se fijan permisos 700 (datos sensibles). Ver PITR.md.
 chmod 700 "${LIMS_BACKUP_DIR:-/srv/lims-backup}"/wal "${LIMS_BACKUP_DIR:-/srv/lims-backup}"/basebackups
-# MinIO, Metabase y la API no corren como root dentro del contenedor. La API
+# Metabase y la API no corren como root dentro del contenedor. La API
 # (usuario node, uid 1000) mueve los XML de IBIS y los archivos de los
 # instrumentos ya leídos: sus carpetas deben ser suyas.
-chown -R 1000:1000 "$LIMS_DATA_DIR/minio" 2>/dev/null || true
-# Redis corre como su usuario (uid 999, gid 1000), no como root (INF-58/61).
-chown -R 999:1000 "$LIMS_DATA_DIR/redis" 2>/dev/null || true
-chmod 700 "$LIMS_DATA_DIR/redis" "$LIMS_DATA_DIR/minio" 2>/dev/null || true
 chown -R 1000:1000 "$IBIS_HOST_DIR" "$INSTR_HOST_DIR" 2>/dev/null || true
 chown -R 2000:2000 "$LIMS_DATA_DIR/metabase" 2>/dev/null || true
 ok "Árbol de datos en $LIMS_DATA_DIR"
@@ -729,7 +728,7 @@ log "Comprobando que todos los servicios quedaron operativos (hasta 6 min: Metab
 estado_de() {
   docker inspect -f '{{.State.Status}}/{{if .State.Health}}{{.State.Health.Status}}{{else}}sin-sonda{{end}}' "$1" 2>/dev/null || echo ausente
 }
-NUCLEO="lims-postgres lims-redis lims-minio lims-api lims-web lims-caddy"
+NUCLEO="lims-postgres lims-api lims-web lims-caddy"
 PEND_NUCLEO=""; PEND_BI=""
 for _ in $(seq 1 72); do
   PEND_NUCLEO=""

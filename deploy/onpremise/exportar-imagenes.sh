@@ -23,21 +23,18 @@ set -euo pipefail
 
 # --- Digests de las imágenes de terceros -------------------------------------
 # Fijados por DIGEST, no por etiqueta. Corresponden EXACTAMENTE a las imágenes
-# verificadas: caddy, postgres, redis y metabase actualizadas el 2026-12-09 tras
-# el pentest de infraestructura (INF-07/10/70-73); minio, la última publicada.
+# verificadas: caddy, postgres y metabase actualizadas el 2026-12-09 tras el
+# pentest de infraestructura (INF-07/10/70-73). Redis y MinIO ya no forman parte
+# del kit: el sistema no usa caché ni almacenamiento de objetos (pentest dic-2026).
 # Una etiqueta como ":latest" o incluso ":16-alpine" se mueve; el digest no.
 # Al actualizar, revalidar primero en preproducción y anotar el digest nuevo.
 CADDY_REF="caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0"
 POSTGRES_REF="postgres:16.16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf"
-REDIS_REF="redis:7.4.12-alpine3.22@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe"
-MINIO_REF="minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e"
 METABASE_REF="metabase/metabase:v0.62.19.6@sha256:bdbe961bc99ce87a2d396a48bdc899a48f51fc6af1ded04f10e45513740e6333"
 
 # Etiqueta local estable con la que el compose referencia cada imagen.
 CADDY_TAG="caddy:2.11.9-alpine"
 POSTGRES_TAG="postgres:16.16-alpine"
-REDIS_TAG="redis:7.4.12-alpine3.22"
-MINIO_TAG="minio/minio:lims-idic"        # upstream solo publica :latest (móvil)
 METABASE_TAG="metabase/metabase:v0.62.19.6"
 
 # Monitorización opcional (nivel 2, ver GUIA_ONPREMISE.md §8)
@@ -118,9 +115,8 @@ ok "lims-idic/web:$VERSION"
 
 # --- 2. Descargar imágenes de terceros por digest -----------------------------
 log "2/6 · Descargando imágenes de terceros (fijadas por digest)..."
-# Un digest fijado puede DESAPARECER del registro: en octubre de 2026 Docker Hub
-# ya no sirve minio/minio (el fabricante retiró sus imágenes públicas). Si el
-# registro no la entrega pero esta máquina conserva una copia con EXACTAMENTE
+# Un digest fijado puede DESAPARECER del registro (un fabricante puede retirar
+# sus imágenes públicas). Si el registro no la entrega pero esta máquina conserva una copia con EXACTAMENTE
 # ese digest, se usa la copia local: es byte a byte la imagen validada. Si
 # tampoco está, se puede cargar antes desde un .tar guardado:
 #   docker load -i <copia>.tar.gz      (ver GUIA_ONPREMISE.md §5.1)
@@ -140,12 +136,10 @@ descargar_y_etiquetar() {
 }
 descargar_y_etiquetar "$CADDY_REF"    "$CADDY_TAG"
 descargar_y_etiquetar "$POSTGRES_REF" "$POSTGRES_TAG"
-descargar_y_etiquetar "$REDIS_REF"    "$REDIS_TAG"
-descargar_y_etiquetar "$MINIO_REF"    "$MINIO_TAG"
 descargar_y_etiquetar "$METABASE_REF" "$METABASE_TAG"
 
 IMAGENES=("lims-idic/api:$VERSION" "lims-idic/web:$VERSION"
-          "$CADDY_TAG" "$POSTGRES_TAG" "$REDIS_TAG" "$MINIO_TAG" "$METABASE_TAG")
+          "$CADDY_TAG" "$POSTGRES_TAG" "$METABASE_TAG")
 
 if [ "$CON_MONITOR" = "si" ]; then
   log "    · incluyendo monitorización de nivel 2 (Prometheus/Grafana)..."
@@ -173,8 +167,6 @@ MANIFIESTO="$KIT_DIR/MANIFIESTO.txt"
   echo "--- Imágenes y su procedencia (digest de origen) ---------------"
   printf ' %-34s %s\n' "$CADDY_TAG"    "$CADDY_REF"
   printf ' %-34s %s\n' "$POSTGRES_TAG" "$POSTGRES_REF"
-  printf ' %-34s %s\n' "$REDIS_TAG"    "$REDIS_REF"
-  printf ' %-34s %s\n' "$MINIO_TAG"    "$MINIO_REF"
   printf ' %-34s %s\n' "$METABASE_TAG" "$METABASE_REF"
   printf ' %-34s %s\n' "lims-idic/api:$VERSION"  "construida desde el monorepo"
   printf ' %-34s %s\n' "lims-idic/web:$VERSION"  "construida desde el monorepo"
@@ -187,7 +179,7 @@ MANIFIESTO="$KIT_DIR/MANIFIESTO.txt"
 } > "$MANIFIESTO"
 
 for img in "${IMAGENES[@]}"; do
-  # nombre de fichero seguro: minio/minio:lims-idic -> minio_minio__lims-idic.tar.gz
+  # nombre de fichero seguro: metabase/metabase:v0.62.19.6 -> metabase_metabase__v0.62.19.6.tar.gz
   archivo="$(echo "$img" | tr '/:' '__').tar.gz"
   printf '    exportando %-40s -> %s\n' "$img" "$archivo"
   # gzip -1: el cuello de botella es el USB, no la CPU; -9 tarda 5x más para

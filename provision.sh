@@ -45,7 +45,7 @@ if [ ! -f .env ]; then
   exit 0
 fi
 
-echo ">> 7/7 · Build + arranque del stack (caddy, web, api, postgres, redis, minio, metabase, respaldo)..."
+echo ">> 7/7 · Build + arranque del stack (caddy, web, api, postgres, metabase, respaldo)..."
 docker compose -f docker-compose.prod.yml --env-file .env up -d --build
 
 echo ">> Esperando a PostgreSQL y aplicando schema + seeds..."

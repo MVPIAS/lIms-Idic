@@ -59,18 +59,17 @@ Siete contenedores sobre una única red Docker (`lims-idic`):
                    ┌──▼──┐ ┌──▼──┐
                    │ API │ │ Web │       API: NestJS · Web: Next.js
                    └──┬──┘ └─────┘
-          ┌───────────┼───────────┐
-     ┌────▼────┐ ┌────▼───┐ ┌─────▼────┐   ┌──────────┐
-     │Postgres │ │ Redis  │ │  MinIO   │   │ Metabase │
-     │  (BD)   │ │(hoy sin│ │(hoy sin  │   │   (BI)   │
-     │         │ │  uso)  │ │  uso)    │   │          │
-     └─────────┘ └────────┘ └──────────┘   └──────────┘
+                      │
+                 ┌────▼────┐            ┌──────────┐
+                 │Postgres │◄───────────│ Metabase │
+                 │  (BD)   │ solo lect. │   (BI)   │
+                 └─────────┘            └──────────┘
         ── Sin puertos publicados: solo accesibles por la red interna ──
 ```
 
-> **Nota de seguridad.** Solo Caddy publica puertos (80 y 443). PostgreSQL, Redis, MinIO y Metabase **no son accesibles directamente desde la red del cuartel**: solo desde dentro de la red Docker (Metabase, únicamente a través de Caddy en `https://bi.<dominio>` cuando el BI está activado, §5.7). Esto es intencionado y no debe modificarse sin una evaluación de seguridad.
+> **Nota de seguridad.** Solo Caddy publica puertos (80 y 443). PostgreSQL y Metabase **no son accesibles directamente desde la red del cuartel**: solo desde dentro de la red Docker (Metabase, únicamente a través de Caddy en `https://bi.<dominio>` cuando el BI está activado, §5.7). Esto es intencionado y no debe modificarse sin una evaluación de seguridad.
 
-> **Redis y MinIO hoy no se usan.** El despliegue los incluye (la API recibe su dirección y credenciales), pero la versión actual del LIMS no guarda nada en ellos: los documentos y adjuntos cargados se guardan **en PostgreSQL** y los informes, certificados y cotizaciones en PDF se generan desde la base. Lo que importa respaldar y restaurar es, por tanto, la base de datos y el `.env`.
+> **El sistema no usa almacenamiento de objetos ni caché; se retiraron MinIO y Redis para reducir la superficie de ataque (pentest dic-2026).** Los documentos y adjuntos cargados se guardan **en PostgreSQL** y los informes, certificados y cotizaciones en PDF se generan desde la base. Lo que importa respaldar y restaurar es, por tanto, la base de datos y el `.env`. Al actualizar una instalación anterior, el instalador elimina los contenedores `lims-redis` y `lims-minio` (`up --remove-orphans`) y quita sus variables del `.env`; las carpetas `/srv/lims-idic/redis` y `/srv/lims-idic/minio` se dejan en el disco y el administrador las borra cuando lo confirme (estaban vacías de datos del LIMS).
 
 ### 1.3 Dónde viven los datos
 
@@ -79,8 +78,6 @@ Todo el estado persistente está bajo `LIMS_DATA_DIR` (por defecto `/srv/lims-id
 ```
 /srv/lims-idic/
 ├── postgres/     Base de datos (muestras, ensayos, resultados, custodia)
-├── minio/        Almacén de objetos (hoy sin uso: los documentos van en PostgreSQL)
-├── redis/        Caché/colas (hoy sin uso)
 ├── metabase/     Complementos de BI
 ├── certs/        Certificado y clave TLS   ← permisos 700
 └── caddy/        Estado y registro de accesos del proxy
@@ -115,7 +112,7 @@ Todo el estado persistente está bajo `LIMS_DATA_DIR` (por defecto `/srv/lims-id
 - **Ubuntu Server 22.04 LTS o 24.04 LTS** (validado por Aiuken), o Rocky/Alma Linux 9.
 - Arquitectura **x86_64**. Las imágenes del kit son `linux/amd64`.
 - Docker Engine **24+** con el complemento `docker compose` **v2**.
-- **No se requiere Windows Server ni ninguna licencia de pago.** La solución completa es software libre: PostgreSQL, Redis, MinIO, Caddy, Metabase y Docker. Coste de licencia: cero.
+- **No se requiere Windows Server ni ninguna licencia de pago.** La solución completa es software libre: PostgreSQL, Caddy, Metabase y Docker. Coste de licencia: cero.
 
 ### 2.3 Red
 
@@ -301,7 +298,7 @@ IDLE_MINUTES=15 ./exportar-imagenes.sh --version 1.0.0
 
 Genera `salida/kit-lims-idic-1.0.0.tar.gz` (≈ 2-3 GB) con las imágenes en `.tar.gz`, el código, los SQL, la configuración, esta guía y el `MANIFIESTO.txt` con el **SHA-256 de cada artefacto**.
 
-> **MinIO ya no se descarga de Internet.** Desde octubre de 2026 Docker Hub no entrega `minio/minio`: el fabricante retiró sus imágenes públicas. El exportador usa la copia local con el mismo digest que se validó en preproducción y lo anota en `MANIFIESTO.txt`. Si la máquina que construye el kit no la tiene, cárguela antes desde el resguardo que conserva Aiuken (`07_despliegue/imagenes_resguardo`): `docker load -i minio_minio__sha256-14cea493d9a3.tar.gz`.
+> **Imagen retirada del registro.** Si un fabricante deja de publicar una imagen fijada por digest, el exportador usa la copia local con ese mismo digest y lo anota en `MANIFIESTO.txt`. Desde dic-2026 el kit ya no incluye MinIO ni Redis.
 
 ### 5.2 Fase 2 · Traslado
 
@@ -464,16 +461,16 @@ Recorra esta lista tras instalar. **No dé el sistema por entregado hasta que lo
 
 | # | Comprobación | Orden | Esperado |
 |---|---|---|---|
-| 1 | Contenedores | `docker compose -f /opt/lims-idic/docker-compose.onpremise.yml ps` | 7, todos `running`/`healthy` |
+| 1 | Contenedores | `docker compose -f /opt/lims-idic/docker-compose.onpremise.yml ps` | 5 (caddy, web, api, postgres, metabase), todos `running`/`healthy`; 4 si el BI está desactivado |
 | 2 | API | `curl -k https://$DOMAIN/api/health` | `{"status":"ok"}` (sin más detalle; el detalle está en `/api/health/detalle`, con sesión de administración) |
 | 3 | Certificado | `echo \| openssl s_client -connect localhost:443 -servername $DOMAIN 2>/dev/null \| openssl x509 -noout -subject -dates` | CN y fechas correctos |
 | 4 | Base de datos | `docker exec lims-postgres psql -U lims -d lims_idic -c "SELECT count(*) FROM metodo"` | > 100 métodos |
-| 5 | Puertos | `ss -tlnp \| grep -E ':(5432\|6379\|9000)'` | **Vacío**: no deben estar publicados |
+| 5 | Puertos | `ss -tlnp \| grep -E ':(5432\|3000\|3001)'` | **Vacío**: no deben estar publicados |
 | 6 | Web | Abrir `https://<dominio>` e iniciar sesión con `admin` y su contraseña temporal (§5.8) | Entra sin aviso de certificado y pide cambiar la contraseña antes de seguir |
 | 7 | Respaldo | `sudo /opt/lims-idic/scripts/backup/backup.sh --tipo diario` | "COPIA CORRECTA Y VERIFICADA" |
 | 8 | Chequeo | `sudo /opt/lims-idic/monitorizacion/chequeo-salud.sh --verboso` | "Todo correcto" |
 | 9 | Redes | `docker run --rm --network lims-idic-frontend postgres:16.16-alpine pg_isready -h postgres -t 3` | `no response` o error de nombre: PostgreSQL no se alcanza desde la red de Caddy |
-| 10 | Redis | `docker exec lims-redis redis-cli ping` | `NOAUTH`: Redis exige contraseña |
+| 10 | Componentes retirados | `docker ps -a --format '{{.Names}}' \| grep -E 'lims-(redis\|minio)'` | **Vacío**: Redis y MinIO ya no forman parte del sistema |
 
 > **El punto 5 es de seguridad.** Si aparece algo, alguien ha añadido `ports:` a un servicio interno y ha expuesto la base de datos a la red del cuartel.
 
@@ -495,7 +492,6 @@ sudo /opt/lims-idic/monitorizacion/chequeo-salud.sh --probar-correo
 |---|---|---|
 | `lims_idic-<fecha>.dump.enc` | PostgreSQL (`pg_dump -Fc -Z6`), cifrado | Todo el laboratorio: muestras, ensayos, resultados, custodia |
 | `metabase-<fecha>.dump.enc` | Base interna de Metabase, cifrada | Paneles y consultas del BI |
-| `minio-<fecha>.tar.gz.enc` | Objetos de MinIO, cifrados | Hoy MinIO no guarda nada (§1.2): los documentos van dentro del dump. Se respalda por si una versión futura lo usa |
 | `config-<fecha>.tar.gz.enc` | `.env`, certificados, compose, cifrados | **Sin el `.env`, un dump no reconstruye el servicio**: otro `JWT_SECRET` invalida las sesiones y se pierden las claves de respaldo (`RESPALDO_CLAVE`) y del BI |
 | `SHA256SUMS` | Checksums | Detección de corrupción |
 | `MANIFIESTO.txt` | Fecha, versión, tipo | Trazabilidad |
@@ -554,7 +550,7 @@ Salvaguardas del script:
 5. Verifica el resultado y muestra el recuento por tabla.
 6. Reaplica los ajustes post-restauración (zona horaria y permisos de `lims_lectura` y `lims_app`, §7.4) antes de volver a arrancar `api` y `web`.
 
-Los objetos de MinIO **no** se restauran salvo que añada `--con-minio`. Hoy MinIO no guarda documentos del LIMS (§1.2), así que normalmente no hace falta.
+Los documentos y adjuntos viajan dentro del volcado de la base (§1.2): no hay otro almacén que restaurar. Una copia de una versión anterior puede traer un `minio-<fecha>.tar.gz.enc`; se ignora (la opción `--con-minio` se admite por compatibilidad y no hace nada).
 
 > Todo lo que haya entrado en el LIMS **después** de la copia se pierde. Con el respaldo diario `pg_dump` la ventana máxima de pérdida sería de **24 horas**. Por eso el kit incluye además **WAL archiving + PITR** (§7.7), que reduce esa ventana a **≈5 minutos** y permite restaurar a un instante concreto.
 
@@ -639,7 +635,7 @@ docker compose -f docker-compose.onpremise.yml \
 ssh -L 3000:localhost:3000 operador@<servidor>     # → http://localhost:3000
 ```
 
-Grafana va con `GF_ANALYTICS_*` y la comprobación de actualizaciones **desactivadas**: sin ellas intentaría contactar `grafana.com` en cada arranque, tardaría minutos en levantar y, sobre todo, emitiría telemetría. Lo mismo con `MINIO_UPDATE=off` y `MB_ANON_TRACKING_ENABLED=false` en el stack principal.
+Grafana va con `GF_ANALYTICS_*` y la comprobación de actualizaciones **desactivadas**: sin ellas intentaría contactar `grafana.com` en cada arranque, tardaría minutos en levantar y, sobre todo, emitiría telemetría. Lo mismo con `MB_ANON_TRACKING_ENABLED=false` y `MB_CHECK_FOR_UPDATES=false` en el stack principal. La contraseña del administrador de Grafana es `GRAFANA_PASSWORD` del `.env` (la genera el instalador).
 
 ### 8.2 Qué se vigila
 
@@ -797,7 +793,7 @@ sudo /opt/lims-idic/scripts/backup/restore.sh --desde <copia> --sobre-produccion
 1. Servidor nuevo con los requisitos de §2 y Docker (§3.1).
 2. Instale el kit de la versión correspondiente (§5.3).
 3. Recupere `config-<fecha>.tar.gz` de la copia: contiene el `.env` **y los certificados originales**. Sin ese `.env` todas las sesiones se invalidan y se pierden las claves de las exportaciones cifradas (`RESPALDO_CLAVE`) y del BI.
-4. Restaure con `--sobre-produccion` (añada `--con-minio` solo si la copia trae objetos de MinIO; hoy el LIMS no los usa, §1.2). `restore.sh` reaplica al final los ajustes post-restauración (§7.4).
+4. Restaure con `--sobre-produccion`. `restore.sh` reaplica al final los ajustes post-restauración (§7.4).
 5. Verifique (§6).
 
 ---
@@ -815,7 +811,7 @@ kit-lims-idic-<versión>/
 ├── MANIFIESTO.txt               Versión, digests de origen y checksums
 ├── MANIFIESTO.sha256            Checksum de cada fichero del kit
 ├── imagenes/
-│   ├── *.tar.gz                 7 imágenes (+5 si hay monitorización)
+│   ├── *.tar.gz                 5 imágenes (+5 si hay monitorización)
 │   └── SHA256SUMS
 ├── codigo/
 │   ├── docker-compose.onpremise.yml
@@ -875,7 +871,7 @@ docker exec -it lims-postgres psql -U lims -d lims_idic
 | Imágenes en `.tar` en vez de registro | No hay Internet. `docker save`/`load` es la única vía |
 | Referencia por **etiqueta** + digest fijado al exportar | `docker save`/`load` no preserva `RepoDigests` de forma fiable: una referencia por digest haría que Compose intentara un `pull` que aquí **fallaría**. El digest se fija y verifica al exportar; la integridad la garantiza el SHA-256 del `.tar` |
 | `pull_policy: never` | Ante una imagen ausente, error claro e inmediato en vez de un cuelgue buscando red |
-| `minio:lims-idic`, `metabase:lims-idic` | Sus upstreams solo publican `:latest`, que es una etiqueta **móvil**. Re-etiquetar congela la versión validada |
+| Sin Redis ni MinIO | El sistema no usa almacenamiento de objetos ni caché: los documentos van en PostgreSQL. Se retiraron para reducir la superficie de ataque (pentest dic-2026): dos servicios, dos secretos y una imagen sin mantenimiento menos |
 | Rutas de host, no volúmenes Docker | Respaldo, auditoría y migración triviales |
 | `restart: always` | Tras un corte de luz el LIMS vuelve solo |
 | `pg_dump -Fc` en vez de `-Fp` | Comprimido, restauración selectiva y **verificable** con `pg_restore --list` |
@@ -898,9 +894,9 @@ docker exec -it lims-postgres psql -U lims -d lims_idic
 3. **Servidor único.** Sin alta disponibilidad: una avería de hardware implica restaurar en otro equipo (§11.3). Un LIMS de laboratorio con horario de oficina lo admite; si el IDIC exige HA, es un cambio de alcance.
 4. **Copia externa manual.** El kit deja las copias en el propio servidor (§7.6).
 5. **Renovación del certificado manual.** Inevitable sin ACME. Mitigado con el aviso a 30 días.
-7. **MinIO sin actualizaciones (riesgo residual aceptado, INF-68/69/74).** La imagen empaquetada es la última pública (septiembre de 2025, fijada por digest) y el fabricante ya no publica nuevas ni deja escanearla: no recibirá parches. Se mantiene porque hoy el LIMS **no guarda nada en MinIO** (§1.2) y porque sustituirla (compilarla desde fuente o pasar a SeaweedFS/Garage) es un cambio de alcance que no aporta mientras no se use. Mitigación aplicada: solo en la red interna `backend` (sin salida ni acceso desde Caddy, web o Metabase), sin puertos publicados, consola no publicada, sin root (uid 1000), `no-new-privileges` y `cap_drop: ALL`, credenciales propias. Decisión pendiente del IDIC: retirarlo del despliegue o sustituirlo cuando una versión del LIMS lo necesite.
+7. ~~**MinIO sin actualizaciones (INF-68/69/74).**~~ **Resuelto (dic-2026):** MinIO y Redis se retiraron del sistema; no guardaban datos del LIMS.
 8. **Restaurar Metabase es manual.** `restore.sh` restaura la base del LIMS. Los paneles del BI se recuperan con `pg_restore -d lims_metabase metabase-<fecha>.dump`.
-6. **El volcado de MinIO es un `tar` en caliente.** Consistente por objeto; un fichero subido *durante* el volcado podría no entrar. Hoy no afecta: MinIO no guarda documentos del LIMS.
+6. ~~**El volcado de MinIO es un `tar` en caliente.**~~ Ya no aplica: MinIO se retiró (dic-2026).
 9. **El WAL archivado va en claro.** Los segmentos de `${LIMS_BACKUP_DIR}/wal` los escribe PostgreSQL dentro de su contenedor y no se cifran (el resto de copias sí, §7.1). Quedan en un directorio 700 del disco de respaldo; si salen del servidor, deben ir a un medio cifrado.
 10. **sudo sin contraseña (INF-48).** Se mantiene por decisión del IDIC (09-12-2026) para las cuentas de instalación. Mitigación: SSH solo por llave y cortafuegos (§3.5). Cuando se autorice: borrar `/etc/sudoers.d/90-*` con `visudo` y usar sudo con contraseña para un grupo de administración.
 11. **Disco sin cifrar (INF-52).** Los volúmenes del servidor no usan LUKS; cifrarlos exige reinstalar. Mitigado con las copias cifradas (§7.1).

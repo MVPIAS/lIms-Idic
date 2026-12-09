@@ -3,7 +3,8 @@ version: "3.9"
 # SOLO DESARROLLO LOCAL. Contraseñas fijas de prueba y puertos publicados solo
 # en 127.0.0.1 (pentest SAST-23): ningún equipo de la red llega a estos
 # servicios. Producción usa docker-compose.onpremise.yml / docker-compose.prod.yml,
-# que toman las credenciales del .env y no publican la base, Redis ni MinIO.
+# que toman las credenciales del .env y no publican la base. El sistema no usa
+# Redis ni MinIO (retirados en dic-2026): aquí tampoco se levantan.
 services:
   postgres:
     image: postgres:16-alpine
@@ -25,40 +26,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-  redis:
-    image: redis:7-alpine
-    container_name: lims-idic-redis
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:6379:6379"
-    volumes:
-      - redis_data:/data
-    command: redis-server --appendonly yes
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-
-  minio:
-    image: minio/minio:latest
-    container_name: lims-idic-minio
-    restart: unless-stopped
-    environment:
-      MINIO_ROOT_USER: minio
-      MINIO_ROOT_PASSWORD: minio-secret-key
-    ports:
-      - "127.0.0.1:9000:9000"
-      - "127.0.0.1:9001:9001"
-    volumes:
-      - minio_data:/data
-    command: server /data --console-address ":9001"
-    healthcheck:
-      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
-      interval: 30s
-      timeout: 10s
-      retries: 3
 
   # Mailhog para testing de emails en desarrollo
   mailhog:
@@ -90,5 +57,3 @@ services:
 
 volumes:
   pg_data:
-  redis_data:
-  minio_data:

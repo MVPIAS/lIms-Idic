@@ -3,7 +3,7 @@
 # =============================================================================
 # Lo dispara lims-basebackup.timer. Crea la copia física base sobre la que se
 # aplica el WAL archivado para lograr recuperación a un instante (PITR).
-# No sustituye a lims-backup (pg_dump + MinIO + config): lo complementa.
+# No sustituye a lims-backup (pg_dump + config): lo complementa.
 #   systemctl start lims-basebackup.service   # forzar un basebackup ahora
 #   journalctl -u lims-basebackup -f          # seguir la ejecución
 # =============================================================================

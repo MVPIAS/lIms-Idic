@@ -3,9 +3,10 @@
 # LIMS IDIC · Copia de seguridad · Ejército de Chile · Aiuken
 # =============================================================================
 # Respalda, en una sola ejecución consistente:
-#   1. La base PostgreSQL (pg_dump formato custom, comprimido)
-#   2. Los objetos de MinIO (informes, certificados firmados, adjuntos)
-#   3. La configuración (.env, certificados, compose, Caddyfile)
+#   1. La base PostgreSQL (pg_dump formato custom, comprimido). Incluye los
+#      documentos y adjuntos: el LIMS los guarda en la base, no en ficheros.
+#   2. La configuración (.env, certificados, compose, Caddyfile)
+# (Desde dic-2026 el sistema no lleva MinIO: no hay objetos que volcar.)
 #
 # Todo se guarda CIFRADO con RESPALDO_CLAVE (AES-256, PBKDF2; ver cifrado.sh,
 # pentest INF-77/78): *.dump.enc y *.tar.gz.enc. El volcado no toca el disco en
@@ -174,7 +175,7 @@ registro_inicio
 DUMP_NOMBRE="lims_idic-$FECHA.dump.enc"
 DUMP_HOST="$DESTINO/$DUMP_NOMBRE"
 
-log "1/4 · Volcando PostgreSQL (pg_dump -Fc, cifrado al vuelo)..."
+log "1/3 · Volcando PostgreSQL (pg_dump -Fc, cifrado al vuelo)..."
 # -Fc (custom): comprimido, permite restauración selectiva y verificación con
 # pg_restore --list. -Z6: buen equilibrio tamaño/CPU.
 # --no-owner/--no-privileges: la restauración no depende de que existan los
@@ -203,28 +204,16 @@ if [ "$($COMPOSE exec -T -e PGPASSWORD postgres psql -U "$POSTGRES_USER" -d post
 fi
 
 # --- 2. Verificación de integridad (antes de dar la copia por buena) ---------
-log "2/4 · Verificando la integridad del volcado (se descifra en memoria)..."
+log "2/3 · Verificando la integridad del volcado (se descifra en memoria)..."
 verificar_dump "$DUMP_HOST" \
   || { rm -rf "$DESTINO"; fatal "El volcado NO supera la verificación. Copia descartada."; }
 
-# --- 3. MinIO -----------------------------------------------------------------
-log "3/4 · Volcando los objetos de MinIO..."
-if [ -d "$DATA_DIR/minio" ]; then
-  # MinIO escribe cada objeto de forma atómica, así que un tar del árbol es
-  # consistente a nivel de objeto. Un objeto subido DURANTE el tar podría
-  # quedar fuera: por eso el respaldo corre de madrugada (02:15).
-  tar -czf - -C "$DATA_DIR" minio 2>/dev/null | cifrar_a "$DESTINO/minio-$FECHA.tar.gz.enc" \
-    || fatal "Falló el volcado de MinIO."
-  log "  $(du -h "$DESTINO/minio-$FECHA.tar.gz.enc" | cut -f1) en objetos (cifrados)"
-else
-  log "  AVISO: no existe $DATA_DIR/minio; se omite."
-fi
-
-# --- 4. Configuración ---------------------------------------------------------
+# --- 3. Configuración ---------------------------------------------------------
 # Sin .env ni certificados, un dump no sirve para reconstruir el servicio:
-# JWT_SECRET distinto invalida las sesiones y las claves de MinIO no coincidirían.
+# JWT_SECRET distinto invalida las sesiones y CLAVE_CIFRADO_SECRETOS distinta deja
+# ilegibles los secretos cifrados en la base.
 # Va cifrada como el resto: lleva el .env y la clave privada del certificado.
-log "4/4 · Volcando la configuración (.env, certificados, compose)..."
+log "3/3 · Volcando la configuración (.env, certificados, compose)..."
 tar -czf - \
     -C "$APP_DIR" .env docker-compose.onpremise.yml Caddyfile.onpremise \
     -C "$DATA_DIR" certs 2>/dev/null | cifrar_a "$DESTINO/config-$FECHA.tar.gz.enc" \

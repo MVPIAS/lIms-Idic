@@ -2,15 +2,18 @@
 # LIMS IDIC · Preproducción (VPS) · stack completo detrás de Caddy (HTTPS)
 # Colocar este archivo en la RAÍZ del monorepo (lims-idic/) junto al .env
 # Arrancar:  docker compose -f docker-compose.prod.yml --env-file .env up -d --build
-# Solo Caddy expone 80/443. Postgres/Redis/MinIO NO se publican a Internet.
+# Solo Caddy expone 80/443. Postgres NO se publica a Internet.
+#
+# Sin Redis ni MinIO (pentest dic-2026): el sistema no usa almacenamiento de
+# objetos ni caché. Retiro en un servidor que aún los tenga: docs/RESPALDOS_Y_BI.md §3.
 #
 # Endurecimiento (pentest de infraestructura 09-12-2026):
 #   · imágenes de terceros fijadas por digest (INF-68..73);
 #   · no-new-privileges en todos y cap_drop ALL donde no hacen falta (INF-60/63);
 #   · límites de memoria y CPU en todos (INF-64);
 #   · redes separadas (INF-66/67): «frontend» (caddy, web, api, metabase),
-#     «backend» interna (api, postgres, redis, minio, respaldo) y «bi» interna
-#     (postgres, metabase): Metabase ya no alcanza Redis ni MinIO.
+#     «backend» interna (api, postgres, respaldo) y «bi» interna
+#     (postgres, metabase): Metabase solo alcanza PostgreSQL.
 # =============================================================================
 x-sin-privilegios: &sin-privilegios
   - no-new-privileges:true
@@ -71,9 +74,6 @@ services:
       NODE_ENV: production
       API_PORT: 3001
       DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB}
-      # Redis con contraseña (pentest SAST-28). Hoy la API no lo usa; quien lo use
-      # (colas) debe tomar esta URL, que ya la lleva.
-      REDIS_URL: redis://:${REDIS_PASSWORD:?defina REDIS_PASSWORD en .env}@redis:6379
       JWT_SECRET: ${JWT_SECRET}
       # Clave de cifrado de secretos guardados en la base (contraseña SMTP y
       # secreto 2FA · AES-256-GCM, pentest SAST-37/36). Al menos 32 caracteres.
@@ -96,9 +96,6 @@ services:
       BPCH_ARMAS_IPS: ${BPCH_ARMAS_IPS:-}
       BPCH_ARMAS_FIRMA_LEGADA: ${BPCH_ARMAS_FIRMA_LEGADA:-false}
       LIMS_URL_INTEGRACION: ${LIMS_URL_INTEGRACION:-}
-      S3_ENDPOINT: http://minio:9000
-      S3_ACCESS_KEY: ${MINIO_ROOT_USER}
-      S3_SECRET_KEY: ${MINIO_ROOT_PASSWORD}
       # Frente f8 · zona horaria del IDIC: «hoy», el corte de día, el año de la
       # numeración y las fechas impresas (common/fecha-chile.ts). La API fija
       # además la zona de su sesión de base de datos con ella.
@@ -123,7 +120,6 @@ services:
     expose: ["3001"]
     depends_on:
       postgres: { condition: service_healthy }
-      redis: { condition: service_healthy }
 
   postgres:
     image: postgres:16.16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf
@@ -148,55 +144,6 @@ services:
       interval: 10s
       timeout: 5s
       retries: 5
-
-  redis:
-    image: redis:7.4.12-alpine3.22@sha256:7f7d30b7fdd09467bac58198a1f166dd69789d348d4fe859cccb20e0cf287fbe
-    container_name: lims-redis
-    restart: unless-stopped
-    # Sigue como root aquí: el volumen redis_data se creó con ficheros de root
-    # (el «sh -c» del command evita que la imagen baje a redis). En on-premise ya
-    # corre como 999:1000 porque el instalador cede la carpeta.
-    security_opt: *sin-privilegios
-    cap_drop: [ALL]
-    networks: [backend]
-    deploy:
-      resources:
-        limits: { cpus: "1.0", memory: 768M }
-    environment:
-      REDIS_PASSWORD: ${REDIS_PASSWORD:?defina REDIS_PASSWORD en .env}
-    # requirepass desde el entorno (pentest SAST-28): sin contraseña, cualquier
-    # contenedor de la red interna podía leer y escribir en Redis.
-    command: ["sh", "-c", "exec redis-server --appendonly yes --requirepass \"$$REDIS_PASSWORD\""]
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      # Con contraseña (SAST-28): un ping sin autenticar respondería NOAUTH.
-      test: ["CMD-SHELL", "redis-cli -a \"$$REDIS_PASSWORD\" --no-auth-warning ping | grep -q PONG"]
-      interval: 10s
-      timeout: 3s
-      retries: 5
-
-  minio:
-    # Fijada por digest (pentest SAST-28): la misma imagen validada que lleva el
-    # kit on-premise (deploy/onpremise/exportar-imagenes.sh, MINIO_REF). La
-    # etiqueta :latest se movía y el fabricante ya no publica imágenes nuevas.
-    image: minio/minio@sha256:14cea493d9a34af32f524e538b8346cf79f3321eff8e708c1e2960462bd8936e
-    container_name: lims-minio
-    restart: unless-stopped
-    # Sigue como root en preproducción: su volumen tiene objetos de root y pasar
-    # a uid 1000 exige un chown previo (en on-premise ya corre como 1000).
-    security_opt: *sin-privilegios
-    networks: [backend]
-    deploy:
-      resources:
-        limits: { cpus: "1.0", memory: 1G }
-    environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD}
-    command: server /data --console-address ":9001"
-    volumes:
-      - minio_data:/data
-    # consola/API solo internas; exponer vía Caddy si se necesita
 
   metabase:
     # Versión FIJA (línea LTS 0.64): «latest» es una etiqueta móvil y un
@@ -286,7 +233,5 @@ networks:
 
 volumes:
   pg_data:
-  redis_data:
-  minio_data:
   caddy_data:
   caddy_config:

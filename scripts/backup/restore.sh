@@ -50,7 +50,7 @@ COMPOSE="${COMPOSE:-docker compose -f $APP_DIR/docker-compose.onpremise.yml --en
 BACKUP_DIR="${LIMS_BACKUP_DIR:-/srv/lims-backup}"
 DATA_DIR="${LIMS_DATA_DIR:-/srv/lims-idic}"
 
-DESDE=""; BD_TEMPORAL=""; SOBRE_PROD="no"; LISTAR="no"; CON_MINIO="no"
+DESDE=""; BD_TEMPORAL=""; SOBRE_PROD="no"; LISTAR="no"
 
 log()   { printf '\033[1;34m>>\033[0m %s\n' "$*"; }
 ok()    { printf '\033[1;32m ✓\033[0m %s\n' "$*"; }
@@ -62,7 +62,9 @@ while [ $# -gt 0 ]; do
     --desde)          DESDE="${2:-}"; shift 2 ;;
     --a-bd-temporal)  BD_TEMPORAL="${2:-}"; shift 2 ;;
     --sobre-produccion) SOBRE_PROD="si"; shift ;;
-    --con-minio)      CON_MINIO="si"; shift ;;
+    # Compatibilidad: versiones anteriores aceptaban --con-minio. Ya no hay
+    # MinIO (dic-2026); se admite y se ignora.
+    --con-minio)      warn "--con-minio se ignora: el sistema ya no usa MinIO."; shift ;;
     --listar)         LISTAR="si"; shift ;;
     -h|--help) sed -n '2,33p' "$0"; exit 0 ;;
     *) fatal "Argumento desconocido: $1" ;;
@@ -270,24 +272,9 @@ log "Reaplicando los ajustes post-restauración: $(bash "$POST_SCRIPT" --listar 
 POST_OK="si"
 APP_DIR="$APP_DIR" COMPOSE="$COMPOSE" bash "$POST_SCRIPT" "$BD_DESTINO" || POST_OK="no"
 
-# --- MinIO --------------------------------------------------------------------
-MINIO_TAR="$(find "$DIR_COPIA" -maxdepth 1 \( -name 'minio-*.tar.gz.enc' -o -name 'minio-*.tar.gz' \) | head -1)"
-if [ -n "$MINIO_TAR" ] && [ "$SOBRE_PROD" = "si" ] && [ "$CON_MINIO" = "si" ]; then
-  log "Restaurando los objetos de MinIO..."
-  $COMPOSE stop minio >/dev/null 2>&1 || true
-  mv "$DATA_DIR/minio" "$DATA_DIR/minio.previo-$(date +%s)"
-  case "$MINIO_TAR" in
-    *.enc) cifrado_preparar && descifrar "$MINIO_TAR" | tar -xzf - -C "$DATA_DIR" ;;
-    *)     tar -xzf "$MINIO_TAR" -C "$DATA_DIR" ;;
-  esac
-  chown -R 1000:1000 "$DATA_DIR/minio" 2>/dev/null || true
-  $COMPOSE start minio >/dev/null 2>&1 || true
-  ok "Objetos restaurados (el árbol anterior se conservó como minio.previo-*)"
-elif [ -n "$MINIO_TAR" ] && [ "$SOBRE_PROD" = "si" ]; then
-  warn "La copia incluye objetos de MinIO pero NO se han restaurado.
-   Los documentos y certificados firmados siguen siendo los actuales.
-   Si también necesita recuperarlos, repita añadiendo --con-minio."
-fi
+# Copias de versiones anteriores pueden traer minio-*.tar.gz.enc: MinIO nunca
+# guardó documentos del LIMS (van en la base) y ya no forma parte del sistema,
+# así que ese fichero se ignora.
 
 # --- Cierre -------------------------------------------------------------------
 AVISO_POST=""

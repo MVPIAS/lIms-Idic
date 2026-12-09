@@ -1,7 +1,7 @@
 # LIMS IDIC · Repositorio del producto
 
 Sistema LIMS para el Instituto de Investigaciones y Control del Ejército de Chile.
-Stack: **NestJS + Next.js + PostgreSQL + Prisma + Redis + MinIO** con autenticación LDAP/AD.
+Stack: **NestJS + Next.js + PostgreSQL + Prisma** con autenticación LDAP/AD. Los documentos se guardan en PostgreSQL (sin Redis ni MinIO desde dic-2026).
 
 ## Estructura del monorepo
 
@@ -33,7 +33,7 @@ lims-idic/
 │   │       └── seed.ts
 │   └── shared/              # tipos compartidos api ↔ web
 ├── docker/
-│   └── docker-compose.yml   # PG + Redis + MinIO para desarrollo local
+│   └── docker-compose.yml   # PostgreSQL (+ Mailhog y Metabase opcionales) para desarrollo local
 ├── package.json             # workspace root (pnpm)
 ├── pnpm-workspace.yaml
 └── .env.example
@@ -45,7 +45,7 @@ lims-idic/
 - **pnpm** 9.15+ — no hace falta instalarlo a mano: `corepack enable` activa la
   versión exacta fijada en `packageManager` (raíz). Evitar `pnpm@9.0.0`: su
   ejecución de lifecycle-scripts es incompatible con Node 24 y aborta el install.
-- **Docker Desktop** (para PostgreSQL, Redis, MinIO locales)
+- **Docker Desktop** (para PostgreSQL local)
 - **Git** 2.40+
 
 ## Arranque en 5 minutos
@@ -61,7 +61,7 @@ pnpm install
 cp .env.example .env
 # Editar .env si es necesario (los defaults sirven para dev local)
 
-# 4. Levantar PostgreSQL + Redis + MinIO con Docker
+# 4. Levantar PostgreSQL con Docker
 docker compose -f docker/docker-compose.yml up -d
 
 # 5. Crear schema en PostgreSQL (carga el schema.sql del proyecto)
@@ -144,7 +144,7 @@ Ver `docs/adr/` para registro formal de decisiones. Las clave:
 | 005 | Active Directory por LDAPS con ldapjs (auth/directorio.ts) | Validación directa con conmutación entre controladores y grupo de acceso |
 | 006 | Motor BPM propio + bpmn-js | Diferenciador comercial (ver `01_analisis/motor_bpm_y_disenador.html`) |
 | 007 | Audit log particionado por mes | Performance + retención larga (NCh-ISO 17025) |
-| 008 | MinIO en lugar de filesystem | S3-compatible, on-premise IDIC, sin lock-in |
+| 008 | Documentos en PostgreSQL (MinIO retirado en dic-2026) | Un solo almacén que respaldar; menos superficie de ataque |
 
 ## Tests y CI
 

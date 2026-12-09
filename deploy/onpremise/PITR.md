@@ -23,7 +23,7 @@ No sustituye a `backup.sh`; lo **complementa**:
 
 | Mecanismo | Qué es | Cuándo | Sirve para |
 |---|---|---|---|
-| `backup.sh` (ya existente) | `pg_dump` lógico + MinIO + config, rotación GFS | Diario 02:15 | Copia portable, verificable, restauración completa o selectiva; migración entre servidores |
+| `backup.sh` (ya existente) | `pg_dump` lógico + config, rotación GFS | Diario 02:15 | Copia portable, verificable, restauración completa o selectiva; migración entre servidores |
 | `basebackup.sh` (**nuevo**) | Copia **física** con `pg_basebackup` | Semanal, dom 03:00 | Punto de partida del PITR |
 | **WAL archiving** (**nuevo**) | Flujo continuo de segmentos WAL comprimidos | Continuo (cada commit / ≤5 min) | Rellenar el hueco entre basebackups → PITR |
 

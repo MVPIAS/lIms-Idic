@@ -6,7 +6,7 @@
 #   journalctl -u lims-backup -f            # seguir la ejecución
 # =============================================================================
 [Unit]
-Description=LIMS IDIC · copia de seguridad (PostgreSQL + MinIO + configuración)
+Description=LIMS IDIC · copia de seguridad (PostgreSQL + configuración)
 Documentation=file:/opt/lims-idic/GUIA_ONPREMISE.md
 # El respaldo necesita el stack en pie: pg_dump corre dentro del contenedor.
 Requires=docker.service

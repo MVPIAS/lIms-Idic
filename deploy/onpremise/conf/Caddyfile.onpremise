@@ -130,11 +130,3 @@ bi.{$DOMAIN} {
 		Permissions-Policy "geolocation=(), camera=(), microphone=(), payment=(), usb=(), magnetometer=(), gyroscope=(), accelerometer=()"
 	}
 }
-
-# --- Consola de MinIO (opcional) ---------------------------------------------
-# Descomentar solo si el IDIC necesita administrar los documentos a mano.
-# Requiere SAN s3.<dominio> en el certificado.
-# s3.{$DOMAIN} {
-# 	tls /etc/caddy/certs/lims.crt /etc/caddy/certs/lims.key
-# 	reverse_proxy minio:9001
-# }

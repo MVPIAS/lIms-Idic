@@ -120,7 +120,7 @@ echo "── LIMS IDIC · chequeo de salud · $(date '+%Y-%m-%d %H:%M:%S')"
 # =============================================================================
 # 1 · Contenedores
 # =============================================================================
-ESPERADOS="lims-caddy lims-web lims-api lims-postgres lims-redis lims-minio"
+ESPERADOS="lims-caddy lims-web lims-api lims-postgres"
 # Metabase solo se vigila si el BI está activado (URL_BI con valor): sin BI el
 # instalador lo deja retirado a propósito.
 [ -n "${URL_BI:-}" ] && ESPERADOS="$ESPERADOS lims-metabase"
@@ -354,7 +354,7 @@ fi
 # Resultado y alerta
 # =============================================================================
 if [ "${#ALERTAS[@]}" -eq 0 ]; then
-  echo "── Todo correcto (7 servicios, API, BD, disco, certificado y copias)"
+  echo "── Todo correcto (servicios, API, BD, disco, certificado y copias)"
   # Al volver a la normalidad se avisa una vez: cerrar el incidente importa
   # tanto como abrirlo.
   if [ -f "$ESTADO_DIR/alerta-activa" ]; then

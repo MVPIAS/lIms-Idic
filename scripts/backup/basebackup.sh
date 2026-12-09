@@ -11,7 +11,7 @@
 #   WAL WAL WAL WAL WAL   │  = se puede restaurar a CUALQUIER punto de esta línea
 #   ──────────────────────┴──────────────────────>  tiempo
 #
-# NO sustituye a backup.sh (pg_dump + MinIO + config con rotación GFS): lo
+# NO sustituye a backup.sh (pg_dump + config con rotación GFS): lo
 # COMPLEMENTA. pg_dump sigue siendo la copia lógica portable y verificable;
 # basebackup + WAL son la copia física que baja el RPO a minutos. Ver PITR.md.
 #

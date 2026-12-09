@@ -180,3 +180,38 @@ Las personas que usarán Metabase se crean en Metabase › Administración › P
 ### 2.3 Si no hay asistente en Python
 
 Desde el navegador en `https://bi.<DOMAIN>`: Administración › Bases de datos › Agregar › PostgreSQL, host `postgres`, puerto `5432`, base `$POSTGRES_DB`, usuario `lims_lectura` y la contraseña de `METABASE_LECTURA_PASSWORD`. Las preguntas de los tableros son consultas SQL nativas sobre las vistas de la tabla anterior (el texto exacto está en `scripts/metabase/configurar-metabase.py`).
+
+---
+
+## 3. Retiro de Redis y MinIO (dic-2026)
+
+El sistema no usa almacenamiento de objetos ni caché: los documentos y adjuntos se guardan en PostgreSQL y los PDF se generan desde la base. Redis y MinIO se retiraron de `docker-compose.prod.yml` y del kit on-premise para reducir la superficie de ataque (pentest dic-2026). En un servidor de preproducción que todavía los tenga en marcha:
+
+```bash
+cd /opt/lims-idic            # carpeta del despliegue
+git pull                     # o copiar los ficheros de la versión nueva
+
+# 1. Comprobar que siguen vacíos antes de retirar nada (no deberían tener datos del LIMS)
+docker exec lims-minio sh -c 'ls -la /data' 2>/dev/null
+docker exec lims-redis sh -c 'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning dbsize' 2>/dev/null
+
+# 2. Recrear el stack sin ellos: --remove-orphans detiene y elimina los
+#    contenedores lims-redis y lims-minio, que ya no están en el compose.
+docker compose -f docker-compose.prod.yml --env-file .env up -d --build --remove-orphans
+
+# 3. Comprobar
+docker ps --format '{{.Names}}' | grep -E 'lims-(redis|minio)' || echo "retirados"
+curl -s https://$DOMAIN/api/health
+```
+
+4. Quitar del `.env` las variables que ya no se usan: `REDIS_PASSWORD`, `MINIO_ROOT_USER` y `MINIO_ROOT_PASSWORD`.
+
+**Los volúmenes se conservan.** `up --remove-orphans` no borra volúmenes: `<proyecto>_redis_data` y `<proyecto>_minio_data` quedan en el disco (`docker volume ls | grep -E 'redis|minio'`). Se eliminan solo cuando el responsable del entorno confirme que no hacen falta:
+
+```bash
+docker volume rm <proyecto>_redis_data <proyecto>_minio_data
+```
+
+Las imágenes `redis` y `minio/minio` también pueden quedar en el servidor; se borran con `docker image rm` una vez retirados los volúmenes.
+
+En on-premise el instalador hace el retiro solo: arranca con `--remove-orphans`, quita esas variables del `.env` y deja sin tocar las carpetas `${LIMS_DATA_DIR}/redis` y `${LIMS_DATA_DIR}/minio` de una instalación anterior, que el administrador puede borrar cuando lo confirme (GUIA_ONPREMISE.md).

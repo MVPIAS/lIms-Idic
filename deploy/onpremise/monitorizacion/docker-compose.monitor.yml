@@ -130,7 +130,7 @@ services:
     logging: *logging
     environment:
       GF_SECURITY_ADMIN_USER: admin
-      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:-${MINIO_ROOT_PASSWORD}}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_PASSWORD:?defina GRAFANA_PASSWORD en .env}
       # Sin Internet y sin telemetría: si no se desactivan, Grafana intenta
       # contactar grafana.com en cada arranque y tarda minutos en levantar.
       GF_ANALYTICS_REPORTING_ENABLED: "false"
