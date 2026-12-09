@@ -809,6 +809,15 @@ export const GRUPOS_CONFIG: GrupoConfig[] = [
         ayuda: "Contrato §4.7.6: desconexión por inactividad. Por defecto 20 minutos.",
         porDefecto: "20",
       },
+      // Pentest SAST-36 (auth/dos-factores.ts). Requiere CLAVE_CIFRADO_SECRETOS en el servidor.
+      "2fa_obligatorio_admin": {
+        tipo: "sino",
+        nombre: "Exigir la verificación en dos pasos (2FA) a Superadministración y Administración",
+        opciones: SI_NO,
+        ayuda:
+          "Con «Sí», un usuario con rol SUPERADMIN o ADMIN sin 2FA solo puede activarlo (Mi perfil › Seguridad) antes de usar el sistema. Rige desde su próximo ingreso. Por defecto «No».",
+        porDefecto: "no",
+      },
     },
   },
   // --- Menú: módulos heredados ocultos (R1, R10; F077: antes solo por SQL) ---

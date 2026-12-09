@@ -135,6 +135,25 @@ Los combos (tipo de cliente, forma de pago, toma de muestra, productos por
 laboratorio…) siguen en la tabla de arriba, como antes. Los porcentajes de la tasa
 de internación (`bpch_tasa`) siguen en su recuadro propio (frente K).
 
+### Verificación en dos pasos obligatoria para administración (pentest SAST-36)
+
+Grupo «Sesión de los usuarios» (`sesion`), parámetro `2fa_obligatorio_admin`
+(Sí / No, **No por defecto**, sembrado por `align_seguridad_0912.sql`). Con «Sí»,
+un usuario con rol SUPERADMIN o ADMIN que aún no tiene el 2FA activo entra con una
+sesión limitada (claim `alta2fa` del token): la pantalla le muestra «Mi perfil ›
+Seguridad» y la API responde 403 `ALTA_2FA_REQUERIDA` a todo lo demás hasta que lo
+active. Al activarlo recibe una sesión nueva sin esa marca. Rige desde el próximo
+ingreso o renovación de la sesión. Lo aplica `apps/api/src/auth/dos-factores.ts`.
+
+Antes de ponerlo en «Sí»:
+
+- El servidor debe tener `CLAVE_CIFRADO_SECRETOS` (32 caracteres o más) en el
+  `.env`: el secreto TOTP se guarda cifrado con AES-256-GCM y sin esa clave no se
+  puede activar el 2FA. La misma clave cifra la contraseña SMTP de Configuración ›
+  Correo. No se debe cambiar una vez en uso, y se guarda junto con los respaldos.
+- Al menos un SUPERADMIN debe tener ya el 2FA activo, para no depender de que
+  todos lo activen en su siguiente ingreso.
+
 ## Reglas
 
 - **Motivo obligatorio** (5–500 caracteres) en cada cambio y alta.

@@ -24,6 +24,8 @@ export interface JwtPayload {
   pu?: string;
   /** true = contraseña temporal pendiente de cambio (PermisoGuard bloquea casi todo). */
   cambioClave?: boolean;
+  /** true = administrador que debe activar el 2FA obligatorio (SAST-36). */
+  alta2fa?: boolean;
   // Tipo de token: "refresh" solo debe servir para renovar en /auth/refresh,
   // nunca como bearer de API. Los access token no llevan `type` (o "access").
   type?: string;
@@ -87,6 +89,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
       perfil: payload.perfil,
       perfilUnidad: typeof payload.pu === "string" ? payload.pu : null,
       cambioClave: payload.cambioClave === true,
+      alta2fa: payload.alta2fa === true,
     };
   }
 }

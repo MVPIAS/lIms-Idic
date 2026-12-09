@@ -6,7 +6,7 @@ import { z } from "zod";
 
 import { AuthService } from "./auth.service";
 import { Public } from "./public.decorator";
-import { PermiteCambioClavePendiente } from "./cambio-clave.decorator";
+import { PermiteAlta2faPendiente, PermiteCambioClavePendiente } from "./cambio-clave.decorator";
 import { CLAVE_MAX } from "./clave";
 import { directorioHabilitado } from "./directorio";
 
@@ -96,6 +96,7 @@ export class AuthController {
    * Devuelve el usuario autenticado.
    */
   @Get("me")
+  @PermiteAlta2faPendiente()
   @PermiteCambioClavePendiente()
   @UseGuards(AuthGuard("jwt"))
   @ApiBearerAuth()
@@ -108,6 +109,7 @@ export class AuthController {
    * Minutos de inactividad hasta el cierre de sesión (Parámetros › Sesión, §4.7.6).
    */
   @Get("sesion-config")
+  @PermiteAlta2faPendiente()
   @PermiteCambioClavePendiente()
   @UseGuards(AuthGuard("jwt"))
   @ApiBearerAuth()
@@ -120,6 +122,7 @@ export class AuthController {
    * Invalida el refresh token.
    */
   @Post("logout")
+  @PermiteAlta2faPendiente()
   @PermiteCambioClavePendiente()
   @UseGuards(AuthGuard("jwt"))
   @ApiBearerAuth()
@@ -181,6 +184,7 @@ export class AuthController {
    * Genera un secreto TOTP (aún inactivo) y devuelve el otpauthUrl + QR dataURL.
    */
   @Post("2fa/setup")
+  @PermiteAlta2faPendiente()
   @UseGuards(AuthGuard("jwt"))
   @ApiBearerAuth()
   async setup2fa(@Req() req: any) {
@@ -192,12 +196,13 @@ export class AuthController {
    * Verifica el código y activa el segundo factor.
    */
   @Post("2fa/activar")
+  @PermiteAlta2faPendiente()
   @UseGuards(AuthGuard("jwt"))
   @ApiBearerAuth()
   @ApiBody({ schema: { example: { codigo: "123456" } } })
   async activar2fa(@Req() req: any, @Body() body: unknown) {
     const { codigo } = CodigoSchema.parse(body);
-    return this.auth.activar2fa(req.user.sub, codigo);
+    return this.auth.activar2fa(req.user.sub, codigo, req.user.perfilUnidad ?? null);
   }
 
   /**

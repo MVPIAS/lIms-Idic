@@ -8,7 +8,8 @@ import {
 import { Reflector } from "@nestjs/core";
 import { PERMISOS_ALGUNO_KEY, PERMISOS_CRUD_KEY, PERMISOS_KEY, PermisosCrud } from "./permisos.decorator";
 import { PUBLIC_KEY } from "./public.decorator";
-import { CODIGO_CAMBIO_CLAVE, PERMITE_CAMBIO_CLAVE_KEY } from "./cambio-clave.decorator";
+import { CODIGO_CAMBIO_CLAVE, PERMITE_ALTA_2FA_KEY, PERMITE_CAMBIO_CLAVE_KEY } from "./cambio-clave.decorator";
+import { CODIGO_ALTA_2FA } from "./dos-factores";
 
 /** Verbo HTTP → clave del mapa @RequierePermisoCrud. */
 const VERBO_A_ACCION: Record<string, keyof PermisosCrud> = {
@@ -61,6 +62,18 @@ export class PermisoGuard implements CanActivate {
           statusCode: 403,
           codigo: CODIGO_CAMBIO_CLAVE,
           message: "Debe cambiar su contraseña temporal antes de continuar (Mi perfil › Cambiar contraseña).",
+        });
+      }
+    }
+    // SAST-36: administrador con el 2FA obligatorio sin activar: solo las rutas
+    // de activación (@PermiteAlta2faPendiente) hasta que lo active.
+    if (usuario?.alta2fa) {
+      const permitida = this.reflector.getAllAndOverride<boolean>(PERMITE_ALTA_2FA_KEY, [ctx.getHandler(), ctx.getClass()]);
+      if (!permitida) {
+        throw new ForbiddenException({
+          statusCode: 403,
+          codigo: CODIGO_ALTA_2FA,
+          message: "Su perfil exige la verificación en dos pasos: actívela antes de continuar (Mi perfil › Seguridad).",
         });
       }
     }

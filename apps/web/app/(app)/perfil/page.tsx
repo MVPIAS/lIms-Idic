@@ -1,7 +1,8 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import CambioClave from "@/components/CambioClave";
+import CambioClave, { sesionConAlta2faPendiente } from "@/components/CambioClave";
+import { guardarSesionNueva } from "@/lib/api";
 import { fechaHora } from "@/lib/format";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "/api";
@@ -78,6 +79,14 @@ export default function PerfilPage() {
       });
       const data = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(data.message ?? `Error ${res.status}`);
+      // El servidor devuelve una sesión nueva: si el 2FA era obligatorio
+      // (SAST-36), la nueva ya no lo exige y se entra al sistema.
+      const eraObligatorio = sesionConAlta2faPendiente();
+      if (data.accessToken) guardarSesionNueva(data);
+      if (eraObligatorio) {
+        window.location.href = "/";
+        return;
+      }
       setEnrolando(false);
       setQr("");
       setCodigo("");

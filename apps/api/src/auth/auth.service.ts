@@ -13,6 +13,8 @@ import * as QRCode from "qrcode";
 import { createHash, timingSafeEqual } from "crypto";
 import { AlcanceService } from "../rbac/alcance.service";
 import { erroresNuevaClave } from "./clave";
+import { PARAMETRO_2FA, ROLES_2FA_OBLIGATORIO, dosFactoresObligatorio, exigeAlta2fa } from "./dos-factores";
+import { ClaveCifradoAusente, cifrarSecreto, hayClaveCifrado, leerSecreto } from "../common/cifrado-secretos";
 import { DirectorioService, directorioHabilitado, normalizarUsuario, leerConfigDirectorio, type MotivoRechazo } from "./directorio";
 
 // Ventana de tolerancia ±1 período (30 s) para compensar el desfase de reloj
@@ -421,7 +423,8 @@ export class AuthService {
         // Estado inconsistente: activo pero sin secreto. No se puede validar.
         throw new UnauthorizedException("2FA mal configurado; contacte al administrador");
       }
-      if (!totp || !authenticator.verify({ token: String(totp), secret: usuario.totpSecret })) {
+      const secreto = await this.secretoTotp(usuario.id, usuario.totpSecret);
+      if (!totp || !authenticator.verify({ token: String(totp), secret: secreto })) {
         // Contraseña correcta pero falta/ falla el segundo factor: el cliente
         // debe reintentar el login incluyendo el campo `totp`.
         traza.motivo = totp ? "Código de verificación (2FA) incorrecto" : null;
@@ -467,6 +470,7 @@ export class AuthService {
       perfilUnidad,
     );
     const cambioClave = usuario.debeCambiarPassword === true;
+    const alta2fa = await this.pendienteAlta2fa(usuario.id, usuario.tenantId, roles);
 
     const payload = {
       sub: usuario.id,
@@ -488,6 +492,8 @@ export class AuthService {
       // Contraseña temporal: hasta cambiarla, PermisoGuard solo deja usar las
       // rutas de cambio de contraseña (@PermiteCambioClavePendiente).
       ...(cambioClave ? { cambioClave: true } : {}),
+      // 2FA obligatorio sin activar (SAST-36): solo puede activarlo.
+      ...(alta2fa ? { alta2fa: true } : {}),
       // Versión de token: se incrementa en cada logout. El refresh token solo
       // renueva si su `tv` coincide con el actual del usuario (invalida sesiones
       // tras logout sin necesidad de blacklist en Redis).
@@ -508,6 +514,8 @@ export class AuthService {
       refreshToken,
       // La pantalla de ingreso pide el cambio antes de entrar al sistema.
       debeCambiarPassword: cambioClave,
+      // La pantalla lleva a activar el 2FA antes de entrar al sistema (SAST-36).
+      ...(alta2fa ? { requiereAlta2fa: true } : {}),
       // Sin roles vigentes: la pantalla de ingreso avisa que falta el perfil.
       sinPerfil: roles.length === 0,
       ...(roles.length === 0 ? { mensajeSinPerfil: MENSAJE_SIN_PERFIL } : {}),
@@ -749,11 +757,47 @@ export class AuthService {
         perfil,
         ...(perfilActivo ? { pu: perfilActivo } : {}),
         ...(usuario.debeCambiarPassword ? { cambioClave: true } : {}),
+        ...((await this.pendienteAlta2fa(payload.sub, payload.tenantId, roles)) ? { alta2fa: true } : {}),
         tv: usuario.tokenVersion ?? 0,
       });
       return { accessToken };
     } catch {
       throw new UnauthorizedException("Refresh token inválido");
+    }
+  }
+
+  /**
+   * Secreto TOTP en claro (SAST-36). Uno antiguo guardado en claro se vuelve a
+   * guardar cifrado si hay clave. Si no se puede descifrar, el 2FA queda
+   * inutilizable y se responde como «mal configurado» (no se deja pasar).
+   */
+  private async secretoTotp(usuarioId: string, guardado: string): Promise<string> {
+    try {
+      const { texto, migrar } = leerSecreto(guardado);
+      if (migrar) await this.prisma.usuario.update({ where: { id: usuarioId }, data: { totpSecret: migrar } });
+      return texto ?? "";
+    } catch (e) {
+      this.logger.error(`Secreto 2FA ilegible (${usuarioId}): ${e instanceof Error ? e.message : String(e)}`);
+      throw new UnauthorizedException("2FA mal configurado; contacte al administrador");
+    }
+  }
+
+  /** ¿Administrador que debe activar el 2FA obligatorio antes de seguir? (SAST-36) */
+  private async pendienteAlta2fa(usuarioId: string, tenantId: string, roles: string[]): Promise<boolean> {
+    if (!roles.some((r) => ROLES_2FA_OBLIGATORIO.includes(r))) return false;
+    try {
+      const filas = await this.prisma.$queryRawUnsafe<{ valor: string | null; activo: boolean }[]>(
+        `SELECT valor, activo FROM parametro_sistema WHERE tenant_id = $1::uuid AND categoria = $2 AND codigo = $3`,
+        tenantId,
+        PARAMETRO_2FA.categoria,
+        PARAMETRO_2FA.codigo,
+      );
+      if (!dosFactoresObligatorio(filas?.[0])) return false;
+      const u = await this.prisma.usuario.findUnique({ where: { id: usuarioId }, select: { totpActivo: true } });
+      return exigeAlta2fa({ obligatorio: true, roles, totpActivo: u?.totpActivo === true });
+    } catch {
+      // Base sin la tabla de parámetros (instalación incompleta): no se exige.
+      return false;
     }
   }
 
@@ -821,6 +865,10 @@ export class AuthService {
       throw new BadRequestException("El 2FA ya está activo; desactívelo antes de regenerarlo");
     }
 
+    // SAST-36: el secreto se guarda cifrado; sin clave de cifrado no se activa.
+    if (!hayClaveCifrado()) {
+      throw new BadRequestException(new ClaveCifradoAusente().message + " Pida al administrador del servidor que la defina para poder activar el 2FA.");
+    }
     const secret = authenticator.generateSecret();
     const otpauthUrl = authenticator.keyuri(usuario.username, TOTP_ISSUER, secret);
     const qrDataUrl = await QRCode.toDataURL(otpauthUrl);
@@ -828,7 +876,7 @@ export class AuthService {
     // Se guarda el secreto pero totpActivo sigue en false hasta confirmar código.
     await this.prisma.usuario.update({
       where: { id: usuario.id },
-      data: { totpSecret: secret, totpActivo: false },
+      data: { totpSecret: cifrarSecreto(secret), totpActivo: false },
     });
 
     return { otpauthUrl, qrDataUrl };
@@ -838,7 +886,7 @@ export class AuthService {
    * Verifica el primer código TOTP contra el secreto guardado y, si es válido,
    * activa el segundo factor.
    */
-  async activar2fa(usuarioId: string, codigo: string) {
+  async activar2fa(usuarioId: string, codigo: string, perfilUnidad: string | null = null) {
     const usuario = await this.prisma.usuario.findUnique({
       where: { id: usuarioId },
       select: { id: true, totpSecret: true, totpActivo: true },
@@ -848,16 +896,17 @@ export class AuthService {
     if (!usuario.totpSecret) {
       throw new BadRequestException("No hay un secreto pendiente; ejecute primero /auth/2fa/setup");
     }
-    if (!authenticator.verify({ token: String(codigo), secret: usuario.totpSecret })) {
+    if (!authenticator.verify({ token: String(codigo), secret: await this.secretoTotp(usuario.id, usuario.totpSecret) })) {
       throw new UnauthorizedException("Código 2FA inválido");
     }
 
-    await this.prisma.usuario.update({
+    const actualizado = await this.prisma.usuario.update({
       where: { id: usuario.id },
       data: { totpActivo: true },
     });
 
-    return { ok: true, activo: true };
+    // Sesión nueva: si el 2FA era obligatorio (claim alta2fa), deja de serlo.
+    return { ok: true, activo: true, ...(await this.emitirSesion(actualizado, perfilUnidad)) };
   }
 
   /**
@@ -873,7 +922,7 @@ export class AuthService {
     if (!usuario.totpActivo || !usuario.totpSecret) {
       throw new BadRequestException("El 2FA no está activo");
     }
-    if (!authenticator.verify({ token: String(codigo), secret: usuario.totpSecret })) {
+    if (!authenticator.verify({ token: String(codigo), secret: await this.secretoTotp(usuario.id, usuario.totpSecret) })) {
       throw new UnauthorizedException("Código 2FA inválido");
     }
 

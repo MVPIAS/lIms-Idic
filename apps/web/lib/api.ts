@@ -43,6 +43,11 @@ function guardarSesion(r: Sesion) {
   localStorage.setItem("lims_user", JSON.stringify({ ...(r.user ?? {}), sinPerfil: r.sinPerfil === true }));
 }
 
+/** Guarda la sesión nueva que devuelve el servidor (p. ej. al activar el 2FA). */
+export function guardarSesionNueva(r: Sesion) {
+  guardarSesion(r);
+}
+
 async function request<T = any>(path: string, init: RequestInit = {}): Promise<T> {
   const res = await fetch(`${API}${path}`, {
     ...init,

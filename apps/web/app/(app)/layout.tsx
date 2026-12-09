@@ -5,7 +5,8 @@ import Sidebar from "@/components/Sidebar";
 import Topbar from "@/components/Topbar";
 import IdleLogout from "@/components/IdleLogout";
 import { FeedbackHost } from "@/components/ui/feedback";
-import CambioClave, { sesionConCambioPendiente } from "@/components/CambioClave";
+import CambioClave, { sesionConAlta2faPendiente, sesionConCambioPendiente } from "@/components/CambioClave";
+import PerfilPage from "./perfil/page";
 import { api } from "@/lib/api";
 
 export default function AppLayout({ children }: { children: React.ReactNode }) {
@@ -14,6 +15,8 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
   // Contraseña temporal pendiente de cambio: el servidor rechaza todo lo demás
   // (403 CAMBIO_CLAVE_REQUERIDO), así que solo se muestra el cambio.
   const [cambioPendiente, setCambioPendiente] = useState(false);
+  // 2FA obligatorio sin activar (SAST-36): el servidor solo deja activarlo.
+  const [alta2fa, setAlta2fa] = useState(false);
   // Sesión sin roles vigentes (típicamente, primer ingreso con la cuenta del
   // dominio): el sistema no tiene nada que mostrarle hasta que le asignen perfil.
   const [sinPerfil, setSinPerfil] = useState(false);
@@ -35,6 +38,7 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
       router.replace("/login");
     } else {
       setCambioPendiente(sesionConCambioPendiente());
+      setAlta2fa(sesionConAlta2faPendiente());
       setSinPerfil(api.getUser()?.sinPerfil === true);
       setOk(true);
     }
@@ -63,6 +67,20 @@ export default function AppLayout({ children }: { children: React.ReactNode }) {
             a entrar.
           </div>
           <button type="button" className="btn primary sm" style={{ marginTop: 12 }} onClick={() => api.logout()}>Salir</button>
+        </div>
+      </div>
+    );
+  }
+
+  if (alta2fa && !cambioPendiente) {
+    return (
+      <div className="login-bg">
+        <div className="login-card" style={{ maxWidth: 720, width: "100%" }}>
+          <div className="alert info" style={{ fontSize: 12, marginBottom: 12 }}>
+            Su perfil exige la verificación en dos pasos (2FA). Actívela aquí para entrar al sistema.
+          </div>
+          <PerfilPage />
+          <button type="button" className="btn outline sm" style={{ marginTop: 12 }} onClick={() => api.logout()}>Salir</button>
         </div>
       </div>
     );

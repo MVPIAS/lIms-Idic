@@ -99,16 +99,26 @@ export default function CambioClave({
   );
 }
 
-/** ¿La sesión guardada tiene el cambio de contraseña pendiente? (claim `cambioClave` del JWT) */
-export function sesionConCambioPendiente(): boolean {
+/** Claim booleano de la sesión guardada (solo para decidir qué pantalla mostrar; el servidor manda). */
+function claimSesion(nombre: string): boolean {
   if (typeof window === "undefined") return false;
   try {
     const tok = localStorage.getItem("lims_token");
     if (!tok) return false;
     const b64 = tok.split(".")[1].replace(/-/g, "+").replace(/_/g, "/");
     const p = JSON.parse(atob(b64 + "=".repeat((4 - (b64.length % 4)) % 4)));
-    return p?.cambioClave === true;
+    return p?.[nombre] === true;
   } catch {
     return false;
   }
+}
+
+/** ¿La sesión guardada tiene el cambio de contraseña pendiente? (claim `cambioClave` del JWT) */
+export function sesionConCambioPendiente(): boolean {
+  return claimSesion("cambioClave");
+}
+
+/** ¿Administrador que debe activar el 2FA obligatorio? (claim `alta2fa` del JWT · SAST-36) */
+export function sesionConAlta2faPendiente(): boolean {
+  return claimSesion("alta2fa");
 }
