@@ -7,6 +7,7 @@ import { ApiTags, ApiBearerAuth, ApiOperation } from "@nestjs/swagger";
 import { CuerpoZod } from "../integracion/cuerpo-zod";
 import { z } from "zod";
 import { zMoneda } from "../common/moneda";
+import { CANTIDAD_MAXIMA_LINEA, MENSAJE_MONTO_MAXIMO, MONTO_MAXIMO, lineaDentroDeRango, totalDentroDeRango } from "../common/monto-maximo";
 import { zMedioEnvio } from "../common/medios-envio";
 import { CONDICIONES_MAX, CotizacionService } from "./cotizacion.service";
 import { hoyEnChile } from "./validez";
@@ -69,9 +70,9 @@ const LineaSchema = z
     catEnsayoId: z.string().uuid().optional(),
     descripcion: z.string().max(2000).optional(),
     categoria: z.string().max(80).optional(),
-    cantidad: z.number().int().positive().default(1),
+    cantidad: z.number().int().positive().max(CANTIDAD_MAXIMA_LINEA).default(1),
     diasOHoras: z.number().optional(),
-    precioUnitario: z.number().positive().optional(),
+    precioUnitario: z.number().positive().max(MONTO_MAXIMO, MENSAJE_MONTO_MAXIMO).optional(),
     // Precio manual: solo un ensayo sin precio en lista ni ficha, con motivo (precio-ficha.ts).
     motivoPrecioManual: z.string().trim().max(250).nullable().optional(),
     tramo: z.string().max(200).optional(),
@@ -89,7 +90,11 @@ const LineaSchema = z
   })
   .refine((l) => l.catEnsayoId || l.precioUnitario, {
     message: "Cada línea debe indicar el ensayo del catálogo (catEnsayoId) o un precioUnitario.",
-  });
+  })
+  .refine(lineaDentroDeRango, { message: MENSAJE_MONTO_MAXIMO, path: ["precioUnitario"] });
+
+/** Líneas de la cotización: además de cada una, el total debe caber en numeric(14,2). */
+const Lineas = z.array(LineaSchema).refine(totalDentroDeRango, { message: MENSAJE_MONTO_MAXIMO });
 
 const fecha = z.union([z.string().regex(/^\d{4}-\d{2}-\d{2}/, "Fecha AAAA-MM-DD"), z.date()]);
 
@@ -170,7 +175,7 @@ const CrearCotSchema = z
     fechaEmision: fecha.optional(),
     // Cotización compartida (sesiones 27-10 y 06-11): Comercial puede guardar solo
     // la cabecera; el laboratorio agrega los ensayos al responder. La firma exige líneas.
-    lineas: z.array(LineaSchema).default([]),
+    lineas: Lineas.default([]),
   })
   .refine((d) => d.moneda !== "USD" || (d.dolarValor ?? 0) > 0, {
     message: "Cotización en USD: indique el valor del dólar del día (dolarValor).",
@@ -187,7 +192,7 @@ const ActualizarCotSchema = z.object({
   moneda: zMoneda.optional(),
   gastosAdminPct: z.number().min(0).max(100).optional(),
   ivaPct: z.number().min(0).max(100).optional(),
-  lineas: z.array(LineaSchema).optional(),
+  lineas: Lineas.optional(),
   // Quinto envío (21-11-2026): motivo obligatorio al modificar una cotización en firma o firmada.
   motivoModificacion: z.string().trim().max(2000).nullable().optional(),
 });

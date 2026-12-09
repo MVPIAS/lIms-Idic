@@ -9,6 +9,7 @@ import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiTags } from "@nestjs/swagger";
 import { CuerpoZod } from "../integracion/cuerpo-zod";
 import { z } from "zod";
+import { CANTIDAD_MAXIMA_LINEA, MENSAJE_MONTO_MAXIMO, MONTO_MAXIMO, lineaDentroDeRango, totalDentroDeRango } from "../common/monto-maximo";
 import { PrismaService } from "../common/prisma.service";
 import { BaseCrudService, DEV_TENANT } from "../common/base-crud.service";
 import { BaseCrudController } from "../common/base-crud.controller";
@@ -408,11 +409,13 @@ export class FacturaService extends BaseCrudService {
     return { ...f, estado };
   }
 }
-const LineaFacturaDto = z.object({
-  descripcion: z.string().min(1),
-  cantidad: z.number().positive().default(1),
-  precioUnitario: z.number().nonnegative(),
-});
+const LineaFacturaDto = z
+  .object({
+    descripcion: z.string().min(1),
+    cantidad: z.number().positive().max(CANTIDAD_MAXIMA_LINEA).default(1),
+    precioUnitario: z.number().nonnegative().max(MONTO_MAXIMO, MENSAJE_MONTO_MAXIMO),
+  })
+  .refine(lineaDentroDeRango, { message: MENSAJE_MONTO_MAXIMO, path: ["precioUnitario"] });
 const FacturaCreate = z.object({
   numero: z.string().min(1).max(30),
   clienteId: z.string().uuid(),
@@ -424,7 +427,7 @@ const FacturaCreate = z.object({
   origen: z.string().max(20).optional(),
   // COM-30: factura o boleta (asistencia técnica de la Delegación 11).
   tipoDocumento: z.enum(TIPOS_DOCUMENTO).default("factura"),
-  lineas: z.array(LineaFacturaDto).min(1),
+  lineas: z.array(LineaFacturaDto).min(1).refine(totalDentroDeRango, { message: MENSAJE_MONTO_MAXIMO }),
 });
 const FacturaEmitir = z.object({
   numero: z.string().trim().min(1, "Indique el folio del documento").max(30),
@@ -435,8 +438,17 @@ const FacturaEmitir = z.object({
 /** Las líneas de ajuste (descuento) pueden ser negativas. */
 const FacturaLineas = z.object({
   lineas: z
-    .array(z.object({ descripcion: z.string().trim().min(1), cantidad: z.number().positive(), precioUnitario: z.number() }))
-    .min(1, "La factura necesita al menos una línea"),
+    .array(
+      z
+        .object({
+          descripcion: z.string().trim().min(1),
+          cantidad: z.number().positive().max(CANTIDAD_MAXIMA_LINEA),
+          precioUnitario: z.number().min(-MONTO_MAXIMO, MENSAJE_MONTO_MAXIMO).max(MONTO_MAXIMO, MENSAJE_MONTO_MAXIMO),
+        })
+        .refine(lineaDentroDeRango, { message: MENSAJE_MONTO_MAXIMO, path: ["precioUnitario"] }),
+    )
+    .min(1, "La factura necesita al menos una línea")
+    .refine(totalDentroDeRango, { message: MENSAJE_MONTO_MAXIMO }),
   ivaPct: z.number().min(0).max(100).optional(),
   observaciones: z.string().max(2000).optional(),
 });
@@ -651,7 +663,7 @@ export class PagoService extends BaseCrudService {
 }
 const PagoCreate = z.object({
   facturaId: z.string().uuid(),
-  monto: z.number().positive(),
+  monto: z.number().positive().max(MONTO_MAXIMO, MENSAJE_MONTO_MAXIMO),
   /** Obligatorio, de la lista medio_pago (EP-00 8.4). */
   medio: z.string().trim().min(1, "Indique el medio de pago.").max(40),
   referencia: z.string().max(80).optional(),
@@ -770,7 +782,7 @@ export class NotaCreditoService extends BaseCrudService {
 const NotaCreditoCreate = z.object({
   facturaId: z.string().uuid(),
   numero: z.string().min(1).max(30),
-  monto: z.number().positive(),
+  monto: z.number().positive().max(MONTO_MAXIMO, MENSAJE_MONTO_MAXIMO),
   motivo: z.string().optional(),
 });
 /**
