@@ -25,11 +25,12 @@ import { DialogoAceptacion, DialogoAnulacion } from "./_components/Dialogos";
 
 type Filtro = "todas" | "abierta" | "porVencer" | "enFirma" | "aceptada" | "anulada" | "expirada" | "historico" | "precot";
 const FILTROS_URL: Filtro[] = ["abierta", "aceptada", "anulada", "expirada", "historico"];
-const FIRMAS = ["pendiente", "firmada", "devuelta", "sin_firma"];
+const FIRMAS = ["revision", "pendiente", "firmada", "devuelta", "sin_firma"];
 const TEXTO_FIRMA: Record<string, string> = {
+  revision: "en revisión del Jefe de la Sección Ventas",
   pendiente: "en firma del Jefe DCO",
   firmada: "firmadas",
-  devuelta: "devueltas por el Jefe DCO",
+  devuelta: "devueltas (en la revisión o en la firma)",
   sin_firma: "en elaboración (sin enviar a firma)",
 };
 

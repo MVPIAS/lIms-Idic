@@ -13,7 +13,12 @@ import {
   estadoTrasRespuesta,
   estadoTrasVb,
   esRefirmaReapertura,
+  destinoEnvio,
   faltantesParaFirma,
+  motivoNoRevisa,
+  type DevueltaEn,
+  type RevisionMatriz,
+  type RevisionResultado,
   motivoNoEditable,
   motivoNoEnviable,
   nivelVbPendiente,
@@ -55,6 +60,14 @@ export interface FilaCot {
   firmadaAt: Date | null;
   firmadaPorNombre: string | null;
   firmaSolicitadaAt: Date | null;
+  firmaSolicitadaPor: string | null;
+  revisadaAt: Date | null;
+  revisadaPorNombre: string | null;
+  revisionComentario: string | null;
+  revisionResultado: RevisionResultado;
+  devueltaEn: DevueltaEn;
+  revisionVersionId: string | null;
+  ejecutivoId: string | null;
   enviadaAt: Date | null;
   enviadaMedio: string | null;
   enviadaMedioTexto: string | null;
@@ -105,7 +118,10 @@ export interface FilaSol {
 const SQL_COT = `
   SELECT c.id, c.tenant_id AS "tenantId", c.codigo, c.estado, c.circuito, c.firma_estado AS "firmaEstado",
          c.firma_devuelta_motivo AS "firmaDevueltaMotivo", c.firmada_at AS "firmadaAt", fp.nombre_completo AS "firmadaPorNombre",
-         c.firma_solicitada_at AS "firmaSolicitadaAt", c.enviada_at AS "enviadaAt", c.enviada_medio AS "enviadaMedio",
+         c.firma_solicitada_at AS "firmaSolicitadaAt", c.firma_solicitada_por AS "firmaSolicitadaPor",
+         c.revisada_at AS "revisadaAt", rv.nombre_completo AS "revisadaPorNombre", c.revision_comentario AS "revisionComentario",
+         c.revision_resultado AS "revisionResultado", c.devuelta_en AS "devueltaEn", c.revision_version_id AS "revisionVersionId",
+         c.ejecutivo_id AS "ejecutivoId", c.enviada_at AS "enviadaAt", c.enviada_medio AS "enviadaMedio",
          (SELECT p.etiqueta FROM parametro_sistema p
            WHERE p.tenant_id = c.tenant_id AND p.categoria = 'medio_envio' AND p.codigo = c.enviada_medio LIMIT 1) AS "enviadaMedioTexto",
          c.enviada_destinatarios AS "enviadaDestinatarios", c.envio_observacion AS "envioObservacion",
@@ -115,6 +131,7 @@ const SQL_COT = `
          (SELECT o.codigo FROM orden_trabajo o WHERE o.cotizacion_id = c.id ORDER BY o.created_at LIMIT 1) AS "otCodigo"
     FROM cotizacion c
     LEFT JOIN usuario fp ON fp.id = c.firmada_por
+    LEFT JOIN usuario rv ON rv.id = c.revisada_por
     LEFT JOIN usuario e  ON e.id = c.ejecutivo_id
    WHERE c.id = $1::uuid AND c.tenant_id = $2::uuid`;
 
@@ -276,6 +293,48 @@ export class CircuitoCotizacionService {
     return [...personas].map(([id, nombre]) => ({ id, nombre }));
   }
 
+  /**
+   * Paso REVISA de la matriz COTIZACION (Jefe de la Sección Ventas), resuelto
+   * igual que la FIRMA (titular, subrogante, asignación y alternativo). Si la
+   * cotización ya está en revisión se resuelve con la versión de la matriz con
+   * que se envió (contrato §4.5.2); si no, con la vigente, que se devuelve en
+   * `versionId` para fijarla al enviar.
+   */
+  async revisionMatriz(tenantId: string, versionId?: string | null): Promise<RevisionMatriz & { versionId: string | null }> {
+    const dco = (await this.alcance.arbol(tenantId)).porCodigo.get("DCO")?.id ?? null;
+    const reglasFijas = versionId ? await this.matriz.reglasDeVersion(versionId) : [];
+    const res = await this.matriz.resolver("COTIZACION", dco, tenantId, reglasFijas.length ? { reglasFijas } : {});
+    const pasos = res.pasos.filter((p) => p.accion === "REVISA");
+    const personas = new Map<string, string>();
+    for (const p of pasos) for (const r of p.responsables) personas.set(r.usuarioId, r.nombre);
+    const vigente = versionId ?? (await this.matriz.versionVigente("COTIZACION", res.unidadRegla?.id ?? null, tenantId).catch(() => null));
+    return { pasoConfigurado: pasos.length > 0, revisores: [...personas].map(([id, nombre]) => ({ id, nombre })), versionId: vigente };
+  }
+
+  /**
+   * Lectura de la ficha y del documento: el alcance de cotizacion.ver o, si no
+   * alcanza, ser revisor designado de la cotización (paso REVISA). El Jefe de la
+   * Sección Ventas tiene alcance de su sección (SVT) y la cotización es del
+   * Departamento Comercial: sin esto no podría abrir lo que debe revisar.
+   */
+  private async exigirLectura(req: any, id: string, tenantId: string) {
+    try {
+      await exigirCotizacionEnAlcance(this.prisma, this.alcance, req, id, "cotizacion.ver");
+    } catch (e) {
+      if (!(e instanceof ForbiddenException)) throw e;
+      const yo = this.yo(req);
+      const c = await this.cot(id, tenantId);
+      if (!yo || c.circuito !== "r1" || !c.firmaEstado) throw e;
+      const rev = await this.revisoresDe(c, tenantId);
+      if (!rev.revisores.some((r) => r.id === yo)) throw e;
+    }
+  }
+
+  /** Revisores de una cotización: con la versión del envío mientras está en revisión. */
+  private revisoresDe(c: FilaCot, tenantId: string) {
+    return this.revisionMatriz(tenantId, c.firmaEstado === "revision" ? c.revisionVersionId : null);
+  }
+
   private tienePermiso(req: any, permisos: string[]): boolean {
     if ((req?.user?.roles ?? []).includes("SUPERADMIN")) return true;
     const tiene: string[] = req?.user?.permisos ?? [];
@@ -289,7 +348,7 @@ export class CircuitoCotizacionService {
     const tenantId = this.tenant(req);
     // COM-09: quien solo costea (analista) abre la ficha de las cotizaciones con solicitud a su laboratorio.
     if (leeSoloPorCosteo(req?.user)) await exigirCotizacionPorCosteo(this.prisma, this.alcance, req, id);
-    else await exigirCotizacionEnAlcance(this.prisma, this.alcance, req, id, "cotizacion.ver");
+    else await this.exigirLectura(req, id, tenantId);
     await this.cotizaciones.vencerFueraDeValidez(tenantId, id);
     const [c, sols, cfg, firmantes] = await Promise.all([
       this.cot(id, tenantId),
@@ -297,6 +356,7 @@ export class CircuitoCotizacionService {
       leerConfigCircuito(this.prisma, tenantId),
       this.firmantes(tenantId),
     ]);
+    const revision = await this.revisoresDe(c, tenantId);
     const yo = this.yo(req);
     const conVb: (FilaSol & { vb: SolicitudRuta["vb"]; puedoResponder: boolean; puedoVb: boolean })[] = [];
     for (const s of sols) {
@@ -326,6 +386,10 @@ export class CircuitoCotizacionService {
       precotizacion: esPrecotizacion(c),
       solicitudes: conVb.map((s) => ({ id: s.id, estado: s.estado, unidad: s.unidadCodigo, unidadId: s.unidadId, numero: s.numero, vb: s.vb })),
       firmantes,
+      revision: { pasoConfigurado: revision.pasoConfigurado, revisores: revision.revisores },
+      revisionResultado: c.revisionResultado,
+      revisadaPor: c.revisadaPorNombre,
+      devueltaEn: c.devueltaEn,
     };
     const ruta = calcularRutaCotizacion(hechos, cfg);
     let puedoActuar = false;
@@ -366,12 +430,16 @@ export class CircuitoCotizacionService {
       ruta: { ...ruta, siguiente: ruta.siguiente ? { ...ruta.siguiente, puedoActuar } : null },
       solicitudes: conVb.map((s) => ({ ...s, etiquetaEstado: ETIQUETA_SOLICITUD[s.estado] ?? s.estado })),
       firmantes: firmantes.map((f) => f.nombre),
+      revisores: revision.revisores.map((f) => f.nombre),
+      revisionConfigurada: revision.pasoConfigurado,
       faltantesFirma: faltanFirma,
       eventos,
       destinatarios,
       puedo: {
         solicitar: editable && this.tienePermiso(req, ["cotizacion.crear"]),
         enviarAFirma: faltanFirma.length === 0 && c.circuito === "r1" && this.tienePermiso(req, ["cotizacion.crear"]),
+        // Regla expresa: quien elaboró también revisa si la matriz lo designa (motivoNoRevisa).
+        revisar: c.circuito === "r1" && c.estado === "abierta" && this.tienePermiso(req, ["cotizacion.revisar"]) && !motivoNoRevisa(c, revision.revisores, yo, c.ejecutivoId),
         firmar: c.firmaEstado === "pendiente" && (c.estado === "abierta" || esRefirmaReapertura(c)) && this.tienePermiso(req, ["cotizacion.firmar"]) && !!yo && firmantes.some((f) => f.id === yo),
         enviarCliente: !motivoNoEnviable(c) && this.tienePermiso(req, ["cotizacion.crear"]),
       },
@@ -766,14 +834,108 @@ export class CircuitoCotizacionService {
     const firmantes = await this.firmantes(tenantId);
     if (!firmantes.length)
       throw new ConflictException("La matriz de firmas COTIZACION no tiene a nadie para firmar (Jefe del Departamento Comercial): asígnelo en Administración › Estructura.");
-    await this.prisma.$executeRawUnsafe(
-      `UPDATE cotizacion SET firma_estado = 'pendiente', firma_solicitada_por = $2::uuid, firma_solicitada_at = now(),
-              firma_devuelta_motivo = NULL, updated_at = now() WHERE id = $1::uuid`,
+    // Paso REVISA (Jefe de la Sección Ventas): con revisores va a revisión; sin
+    // nadie asignado no se detiene y pasa directo a firma (destinoEnvio).
+    const rev = await this.revisionMatriz(tenantId);
+    const destino = destinoEnvio(rev);
+    const filas = (await this.prisma.$queryRawUnsafe(
+      `UPDATE cotizacion SET firma_estado = $3, firma_solicitada_por = $2::uuid, firma_solicitada_at = now(),
+              firma_devuelta_motivo = NULL, devuelta_en = NULL, revisada_por = NULL, revisada_at = NULL,
+              revision_comentario = NULL, revision_resultado = $4, revision_version_id = $5::uuid, updated_at = now()
+        WHERE id = $1::uuid AND (firma_estado IS NULL OR firma_estado = 'devuelta') RETURNING id`,
       id,
       this.yo(req),
+      destino.firmaEstado,
+      destino.revisionResultado,
+      destino.firmaEstado === "revision" ? rev.versionId : null,
+    )) as unknown[];
+    if (!filas.length) throw new ConflictException("La cotización ya fue enviada: recárguela.");
+    if (destino.firmaEstado === "revision") {
+      await this.evento(tenantId, id, "enviada_a_revision", this.yo(req), null, { revisores: rev.revisores.map((x) => x.nombre), versionMatriz: rev.versionId });
+      return { ok: true, mensaje: `Cotización ${c.codigo} enviada a revisión de ${rev.revisores.map((x) => x.nombre).join(", ")} (Jefe de la Sección Ventas).` };
+    }
+    await this.evento(tenantId, id, "revision_sin_revisor", this.yo(req), destino.sinRevisor, { pasoConfigurado: rev.pasoConfigurado });
+    await this.evento(tenantId, id, "enviada_a_firma", this.yo(req), null, { firmantes: firmantes.map((x) => x.nombre), sinRevisor: true });
+    return { ok: true, mensaje: `Cotización ${c.codigo} enviada a firma de ${firmantes.map((x) => x.nombre).join(", ")} (sin revisor asignado en la matriz).` };
+  }
+
+  /* ------------------------------------------------------------- revisión --- */
+
+  /** Exige que quien llama sea revisor designado (paso REVISA). Quien elaboró puede serlo: motivoNoRevisa. */
+  private async exigirRevisor(req: any, c: FilaCot, tenantId: string) {
+    const rev = await this.revisoresDe(c, tenantId);
+    const motivo = motivoNoRevisa(c, rev.revisores, this.yo(req), c.ejecutivoId ?? c.firmaSolicitadaPor);
+    if (!motivo) return rev;
+    if (c.firmaEstado !== "revision") throw new ConflictException(motivo);
+    throw new ForbiddenException(motivo);
+  }
+
+  /** El Jefe de la Sección Ventas aprueba la revisión: la cotización pasa a firma del Jefe DCO. */
+  async aprobarRevision(req: any, id: string, comentario?: string | null) {
+    const tenantId = this.tenant(req);
+    const c = await this.cot(id, tenantId);
+    if (c.circuito !== "r1") throw new ConflictException("Cotización anterior al circuito de firma: no tiene revisión.");
+    await this.exigirRevisor(req, c, tenantId);
+    const sols = await this.solicitudes(id, tenantId);
+    const cfg = await leerConfigCircuito(this.prisma, tenantId);
+    const f = faltantesParaFirma(c, sols.map((s) => ({ id: s.id, estado: s.estado, unidad: s.unidadCodigo, numero: s.numero })), cfg, "revisar");
+    if (f.length) throw new ConflictException(`No se puede aprobar la revisión: ${f.join(" ")}`);
+    const firmantes = await this.firmantes(tenantId);
+    const filas = (await this.prisma.$queryRawUnsafe(
+      `UPDATE cotizacion SET firma_estado = 'pendiente', revisada_por = $2::uuid, revisada_at = now(), revision_comentario = $3,
+              revision_resultado = 'aprobada', updated_at = now()
+        WHERE id = $1::uuid AND firma_estado = 'revision' RETURNING id`,
+      id,
+      this.yo(req),
+      comentario?.trim() || null,
+    )) as unknown[];
+    if (!filas.length) throw new ConflictException("La cotización ya no está en revisión: recárguela.");
+    await this.evento(tenantId, id, "revision_aprobada", this.yo(req), comentario?.trim() || null, {
+      autoRevision: !!this.yo(req) && this.yo(req) === (c.ejecutivoId ?? c.firmaSolicitadaPor),
+    });
+    await this.evento(tenantId, id, "enviada_a_firma", this.yo(req), null, { firmantes: firmantes.map((x) => x.nombre), trasRevision: true });
+    return { ok: true, mensaje: `Revisión aprobada. Cotización ${c.codigo} enviada a firma de ${firmantes.map((x) => x.nombre).join(", ") || "el Jefe DCO"}.` };
+  }
+
+  /** El Jefe de la Sección Ventas devuelve la cotización al ejecutivo con observaciones. */
+  async devolverRevision(req: any, id: string, motivo: string) {
+    const tenantId = this.tenant(req);
+    const c = await this.cot(id, tenantId);
+    await this.exigirRevisor(req, c, tenantId);
+    const filas = (await this.prisma.$queryRawUnsafe(
+      `UPDATE cotizacion SET firma_estado = 'devuelta', devuelta_en = 'revision', firma_devuelta_motivo = $2, updated_at = now()
+        WHERE id = $1::uuid AND firma_estado = 'revision' RETURNING id`,
+      id,
+      motivo,
+    )) as unknown[];
+    if (!filas.length) throw new ConflictException("La cotización ya no está en revisión: recárguela.");
+    await this.evento(tenantId, id, "revision_devuelta", this.yo(req), motivo);
+    return { ok: true, mensaje: `Cotización ${c.codigo} devuelta al ejecutivo con observaciones.` };
+  }
+
+  /** Mi bandeja: cotizaciones en revisión que le tocan al usuario (paso REVISA, con la versión de cada envío). */
+  async porRevisar(req: any): Promise<{ id: string; codigo: string; cliente: string | null; enviadaAt: Date | null; ejecutivo: string | null }[]> {
+    const tenantId = req?.user?.tenantId;
+    const yo = this.yo(req);
+    if (!tenantId || !yo) return [];
+    const filas = await this.prisma.$queryRawUnsafe<{ id: string; codigo: string; cliente: string | null; enviadaAt: Date | null; ejecutivo: string | null; version: string | null }[]>(
+      `SELECT c.id, c.codigo, cl.razon_social AS cliente, c.firma_solicitada_at AS "enviadaAt", e.nombre_completo AS ejecutivo,
+              c.revision_version_id AS version
+         FROM cotizacion c
+         LEFT JOIN cliente cl ON cl.id = c.cliente_id
+         LEFT JOIN usuario e ON e.id = c.ejecutivo_id
+        WHERE c.tenant_id = $1::uuid AND c.estado = 'abierta' AND c.firma_estado = 'revision'
+        ORDER BY c.firma_solicitada_at NULLS LAST, c.codigo`,
+      tenantId,
     );
-    await this.evento(tenantId, id, "enviada_a_firma", this.yo(req), null, { firmantes: firmantes.map((x) => x.nombre) });
-    return { ok: true, mensaje: `Cotización ${c.codigo} enviada a firma de ${firmantes.map((x) => x.nombre).join(", ")}.` };
+    const porVersion = new Map<string, string[]>();
+    const out: typeof filas = [];
+    for (const f of filas) {
+      const k = f.version ?? "";
+      if (!porVersion.has(k)) porVersion.set(k, (await this.revisionMatriz(tenantId, f.version)).revisores.map((r) => r.id));
+      if (porVersion.get(k)!.includes(yo)) out.push(f);
+    }
+    return out.map(({ version: _v, ...f }) => f);
   }
 
   /**
@@ -848,7 +1010,7 @@ export class CircuitoCotizacionService {
     const c = await this.cot(id, tenantId);
     if (c.firmaEstado !== "pendiente") throw new ConflictException("La cotización no está en firma.");
     await this.prisma.$executeRawUnsafe(
-      `UPDATE cotizacion SET firma_estado = 'devuelta', firma_devuelta_motivo = $2, updated_at = now() WHERE id = $1::uuid`,
+      `UPDATE cotizacion SET firma_estado = 'devuelta', devuelta_en = 'firma', firma_devuelta_motivo = $2, updated_at = now() WHERE id = $1::uuid`,
       id,
       motivo,
     );
@@ -860,7 +1022,7 @@ export class CircuitoCotizacionService {
 
   private async documento(req: any, id: string) {
     const tenantId = this.tenant(req);
-    await exigirCotizacionEnAlcance(this.prisma, this.alcance, req, id, "cotizacion.ver");
+    await this.exigirLectura(req, id, tenantId);
     const cot = await this.cotizaciones.detalle(id, tenantId);
     const c = await this.cot(id, tenantId);
     const firmantes = c.firmaEstado === "firmada" ? [] : await this.firmantes(tenantId);

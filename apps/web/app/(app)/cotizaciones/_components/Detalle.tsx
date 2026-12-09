@@ -24,10 +24,12 @@ export interface Acciones { editar: boolean; aceptar: boolean; anular: boolean; 
 export function accionesDe(c: any, puede: (p: string) => boolean, exigirFirma = true): Acciones {
   const vencida = c.estado === "expirada" || ((c.estado === "abierta" || c.estado === "enviada") && fueraDeValidez(c));
   const enFirma = c.firmaEstado === "pendiente" || c.firmaEstado === "firmada";
+  // En revisión del Jefe de la Sección Ventas no se edita: se pide que la devuelvan con observaciones.
+  const enRevision = c.firmaEstado === "revision";
   const sinFirma = exigirFirma && c.circuito === "r1" && c.firmaEstado !== "firmada";
   return {
     // COM-02: una Reabierta (autorizada por el Jefe DCO) se corrige hasta registrar el valor final.
-    editar: ((c.estado === "abierta" && !vencida) || c.estado === "reabierta") && puede("cotizacion.crear"),
+    editar: ((c.estado === "abierta" && !vencida && !enRevision) || c.estado === "reabierta") && puede("cotizacion.crear"),
     editarConMotivo: c.estado === "abierta" && enFirma,
     // Reunión 10: la pre-cotización no se acepta ni genera OT.
     aceptar: !esPrecot(c) && (c.estado === "abierta" || c.estado === "enviada") && !vencida && !sinFirma && puede("cotizacion.aceptar"),
@@ -39,7 +41,9 @@ export function accionesDe(c: any, puede: (p: string) => boolean, exigirFirma = 
       : sinFirma && c.estado === "abierta"
         ? "Aún no está firmada por el Jefe DCO: envíela a firma y, una vez firmada, al cliente."
         : undefined,
-    motivoNoEditar: !enFirma
+    motivoNoEditar: enRevision
+      ? "Está en revisión del Jefe de la Sección Ventas: no se puede editar. Pida que se la devuelvan con observaciones si necesita corregirla."
+      : !enFirma
       ? undefined
       : `${c.firmaEstado === "pendiente" ? "Está en firma del Jefe DCO" : "Ya está firmada (emitida)"}: si la edita, indique el motivo; vuelve a Autorización pendiente del Jefe DCO y queda la traza (no se anula ni se crea otra).`,
   };
@@ -51,6 +55,7 @@ export function FirmaChip({ c }: { c: any }) {
   // Anulada, vencida o aceptada sin firma: no hay circuito en curso que mostrar.
   if (c.firmaEstado !== "firmada" && c.estado !== "abierta") return <span style={{ color: "var(--muted)" }}>—</span>;
   const f: Record<string, [string, string]> = {
+    revision: ["En revisión", "amber"],
     pendiente: ["En firma", "amber"],
     firmada: ["Firmada", "green"],
     devuelta: ["Devuelta", "red"],

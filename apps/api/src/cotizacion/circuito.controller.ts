@@ -102,6 +102,7 @@ const UsarValoresSchema = z.object({
 
 const VbSchema = z.object({ accion: z.enum(["dar", "devolver"]), comentario: texto(2000).nullable().optional() });
 const MotivoSchema = z.object({ motivo: texto(1000).min(3, "Indique el motivo.") });
+const AprobarRevisionSchema = z.object({ comentario: texto(1000).nullable().optional() });
 const EnviarClienteSchema = z.object({
   // Frente f5: «Parámetros del sistema › medio_envio» (el servicio comprueba que esté activo).
   medio: zMedioEnvio,
@@ -219,6 +220,20 @@ export class CircuitoCotizacionController {
   @RequierePermiso("cotizacion.crear")
   enviarAFirma(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
     return this.svc.enviarAFirma(req, id);
+  }
+
+  @Post(":id/revision/aprobar")
+  @RequierePermiso("cotizacion.revisar")
+  @ApiOperation({ summary: "Jefe de la Sección Ventas: aprueba la revisión (paso REVISA de la matriz COTIZACION) y la cotización pasa a firma del Jefe DCO" })
+  aprobarRevision(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    return this.svc.aprobarRevision(req, id, AprobarRevisionSchema.parse(body ?? {}).comentario ?? null);
+  }
+
+  @Post(":id/revision/devolver")
+  @RequierePermiso("cotizacion.revisar")
+  @ApiOperation({ summary: "Jefe de la Sección Ventas: devuelve la cotización al ejecutivo con observaciones" })
+  devolverRevision(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    return this.svc.devolverRevision(req, id, MotivoSchema.parse(body ?? {}).motivo);
   }
 
   @Post(":id/firmar")
