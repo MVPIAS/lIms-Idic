@@ -163,3 +163,44 @@ export function condicionOtEnAlcance(unidades: readonly string[] | null, args: a
     ` WHERE m.id = d.muestra_id AND o.unidad_principal = ANY(${u})))`
   );
 }
+
+/* ------------------------------------------- certificados SAEC (D11) --- */
+
+/**
+ * Tipos documentales del SAEC (evidencias de armas de la Delegación Nº 11).
+ * Pentest SAST-10: el gestor los copia con la unidad D11, pero el filtro por
+ * unidad deja pasar a cualquier perfil global (Comercial, Recepción, Finanzas…).
+ * El módulo SAEC exige el ámbito estricto «D11» (AmbitoUnidadGuard) y la FEA
+ * exige además evidencia.ver (veDocumentoFea): el gestor aplica la misma regla.
+ */
+export const TIPOS_DOCUMENTALES_SAEC = ["CERT_SAEC"] as const;
+export const PERMISO_VER_EVIDENCIA_SAEC = "evidencia.ver";
+
+/**
+ * ¿Ve certificados SAEC? SUPERADMIN siempre; el resto necesita evidencia.ver Y
+ * entrar en el ámbito D11 con ese permiso. Si el ámbito no se puede evaluar
+ * (null: falta la unidad D11 en el organigrama) no se ven: falla cerrado.
+ */
+export function veCertificadosSaec(o: { superadmin: boolean; permisos: readonly string[]; enAmbitoD11: boolean | null }): boolean {
+  if (o.superadmin) return true;
+  if (!o.permisos.includes(PERMISO_VER_EVIDENCIA_SAEC)) return false;
+  return o.enAmbitoD11 === true;
+}
+
+/** Resuelve veCertificadosSaec para el usuario del request (solo consulta el ámbito si tiene evidencia.ver). */
+export async function resolverVeSaec(
+  alcance: { entraEnAmbito: (req: any, codigo: string, permisos?: string | readonly string[] | null) => Promise<{ entra: boolean } | null> },
+  req: any,
+): Promise<boolean> {
+  const superadmin = (req?.user?.roles ?? []).includes("SUPERADMIN");
+  const permisos: string[] = req?.user?.permisos ?? [];
+  if (superadmin || !permisos.includes(PERMISO_VER_EVIDENCIA_SAEC)) return veCertificadosSaec({ superadmin, permisos, enAmbitoD11: null });
+  const r = await alcance.entraEnAmbito(req, "D11", PERMISO_VER_EVIDENCIA_SAEC);
+  return veCertificadosSaec({ superadmin, permisos, enAmbitoD11: r ? r.entra : null });
+}
+
+/** Condición SQL (alias `d`) que oculta los certificados SAEC; añade el parámetro a `args`. */
+export function condicionSinSaec(args: any[]): string {
+  args.push([...TIPOS_DOCUMENTALES_SAEC]);
+  return ` AND (d.tipo_documental IS NULL OR NOT (d.tipo_documental = ANY($${args.length}::text[])))`;
+}

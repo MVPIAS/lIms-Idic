@@ -37,7 +37,7 @@ import {
 import { PlantillaRenderModule } from "../plantilla-render/plantilla-render.module";
 import { PlantillaRenderService } from "../plantilla-render/plantilla-render.service";
 import { OnModuleInit } from "@nestjs/common";
-import { MAX_DOCUMENTO_BYTES } from "./gestor";
+import { MAX_DOCUMENTO_BYTES, resolverVeSaec } from "./gestor";
 import { ApiTags, ApiBearerAuth } from "@nestjs/swagger";
 import { PrismaClient } from "@prisma/client";
 import { PermisoGuard } from "../auth/permiso.guard";
@@ -132,7 +132,8 @@ export class DocumentosController {
   ): Promise<{ data: DocumentoResultado[]; meta: { page: number; limit: number; total: number } }> {
     const tenantId = this.tenantId(req);
     const { p, l, offset } = this.paginacion(page, limit);
-    const union = await this.unionDocumentos();
+    // Certificados SAEC solo con el ámbito D11 y evidencia.ver (SAST-10).
+    const union = await this.unionDocumentos(await resolverVeSaec(this.alcance, req));
 
     // --- Filtros del buscador, aplicados al conjunto unificado ---
     const args: any[] = [tenantId];
@@ -214,7 +215,8 @@ export class DocumentosController {
   @RequierePermiso("ot.ver")
   async clientes(@Req() req?: any): Promise<{ data: { id: string; razonSocial: string }[] }> {
     const tenantId = this.tenantId(req);
-    const union = await this.unionDocumentos();
+    // Certificados SAEC solo con el ámbito D11 y evidencia.ver (SAST-10).
+    const union = await this.unionDocumentos(await resolverVeSaec(this.alcance, req));
     const unidades = await this.alcance.filtroUnidades(req);
     const data = await this.prisma.$queryRawUnsafe<{ id: string; razonSocial: string }[]>(
       `SELECT cl.id::text AS id, cl.razon_social AS "razonSocial"
@@ -228,13 +230,16 @@ export class DocumentosController {
     return { data };
   }
 
-  /** Unión de informes y certificados SAEC (tenant = $1); la rama SAEC solo si existe su tabla. */
-  private async unionDocumentos(): Promise<string> {
+  /**
+   * Unión de informes y certificados SAEC (tenant = $1); la rama SAEC solo si
+   * existe su tabla y quien consulta puede ver certificados SAEC.
+   */
+  private async unionDocumentos(incluirSaec: boolean): Promise<string> {
     // ¿Existe la tabla del SAEC en este entorno? Si no, no se une su rama.
     const reg = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT to_regclass('public.saec_certificado') IS NOT NULL AS existe`,
     );
-    const haySaec = Boolean(reg[0]?.existe);
+    const haySaec = incluirSaec && Boolean(reg[0]?.existe);
 
     // --- Subconsulta unificada (informes + saec). tenant_id = $1 en ambas ---
     const ramaInforme = `

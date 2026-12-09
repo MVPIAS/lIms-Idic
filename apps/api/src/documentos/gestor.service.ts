@@ -4,7 +4,7 @@ import { createHash } from "crypto";
 import { anioChile, SQL_ZONA } from "../common/fecha-chile";
 import { AlcanceService } from "../rbac/alcance.service";
 import { esDeSoloLectura } from "./registro";
-import { arbolCarpetas, condicionOtEnAlcance, derechosDocumento, esDescendiente, gestionaEnUnidad, nombreSeguro, subarbol, tipoArchivo, type CarpetaFila, type CarpetaNodo } from "./gestor";
+import { arbolCarpetas, condicionOtEnAlcance, condicionSinSaec, resolverVeSaec, derechosDocumento, esDescendiente, gestionaEnUnidad, nombreSeguro, subarbol, tipoArchivo, type CarpetaFila, type CarpetaNodo } from "./gestor";
 
 // ===========================================================================
 // Gestor documental (contrato §4.6.1, §4.6.2, §4.6.3) · packages/db/align_gestor_documental.sql
@@ -82,6 +82,8 @@ interface Contexto {
   gestiona: boolean;
   /** Unidades donde gestiona documentos; null = en todas (perfil global). */
   gestionaEn: string[] | null;
+  /** ¿Ve certificados SAEC (ámbito D11 + evidencia.ver)? (pentest SAST-10) */
+  veSaec: boolean;
 }
 
 @Injectable()
@@ -98,6 +100,7 @@ export class GestorDocumentalService {
       unidades: await this.alcance.filtroUnidades(req, "documento.ver"),
       gestiona,
       gestionaEn: gestiona ? (esSuper(req) ? null : await this.alcance.filtroUnidades(req, "documento.gestionar")) : [],
+      veSaec: await resolverVeSaec(this.alcance, req),
     };
   }
 
@@ -287,6 +290,10 @@ export class GestorDocumentalService {
   private condicionVisible(k: Contexto, carpetas: string[], args: any[], gestionables?: string[]): string {
     args.push(carpetas);
     let s = ` AND d.carpeta_id = ANY($${args.length}::uuid[])`;
+    // Certificados SAEC: solo con el ámbito D11 y evidencia.ver, aunque el perfil
+    // sea global (SAST-10). Pasan por aquí el árbol, el buscador, la carpeta de la
+    // OT, el detalle y la descarga.
+    if (!k.veSaec) s += condicionSinSaec(args);
     // Un documento subido a mano y vinculado a una OT (o a una muestra) solo lo ve
     // quien tiene la unidad de la OT en su alcance, aunque la carpeta no tenga
     // unidad. Un documento del sistema lo gobierna su unidad emisora (la
