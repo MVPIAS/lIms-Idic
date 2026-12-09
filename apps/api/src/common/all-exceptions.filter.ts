@@ -30,6 +30,13 @@ const MENSAJE_4XX: Record<number, string> = {
   415: "Tipo de contenido no admitido",
 };
 
+/** ¿BadRequestException creada por Nest a partir de un JSON o una URI mal formados? */
+export function esErrorDeParseo(status: number, body: unknown): boolean {
+  if (status !== 400 || !body || typeof body !== "object") return false;
+  const m = (body as any).message;
+  return typeof m === "string" && /(in JSON at position|JSON.*(position|token|input)|^Unexpected (token|end of JSON)|URI malformed)/i.test(m);
+}
+
 /** Código 4xx que trae un error de body-parser/Express (status o statusCode), o null. */
 export function estadoClienteDe(e: unknown): number | null {
   if (!e || typeof e !== "object") return null;
@@ -48,6 +55,12 @@ export class AllExceptionsFilter implements ExceptionFilter {
     if (exception instanceof HttpException) {
       const status = exception.getStatus();
       const body = exception.getResponse();
+      // DAST-67: Nest convierte el SyntaxError de body-parser (JSON mal formado)
+      // en BadRequestException con el texto del parser; se responde genérico.
+      if (esErrorDeParseo(status, body)) {
+        res.status(400).json({ statusCode: 400, message: MENSAJE_4XX[400] });
+        return;
+      }
       res.status(status).json(typeof body === "string" ? { statusCode: status, message: body } : body);
       return;
     }

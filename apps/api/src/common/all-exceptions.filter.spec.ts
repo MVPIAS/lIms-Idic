@@ -168,3 +168,20 @@ describe("AllExceptionsFilter · errores de cliente de body-parser (DAST-67)", (
     }
   });
 });
+
+describe("AllExceptionsFilter · JSON mal formado que Nest convierte en 400 (DAST-67)", () => {
+  it("no refleja el texto del parser", () => {
+    for (const m of ["Expected property name or '}' in JSON at position 1 (line 1 column 2)", "Unexpected token } in JSON at position 7", "Unexpected end of JSON input", "URI malformed"]) {
+      const res = resMock();
+      new AllExceptionsFilter().catch(new BadRequestException(m), hostCon(res));
+      expect(res.status).toHaveBeenCalledWith(400);
+      expect(res.json).toHaveBeenCalledWith({ statusCode: 400, message: "Solicitud mal formada" });
+    }
+  });
+
+  it("una BadRequestException de validación normal pasa tal cual", () => {
+    const res = resMock();
+    new AllExceptionsFilter().catch(new BadRequestException("El RUT no es válido"), hostCon(res));
+    expect(res.json.mock.calls[0][0].message).toBe("El RUT no es válido");
+  });
+});
