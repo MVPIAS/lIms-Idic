@@ -6,6 +6,7 @@ import { TokenIntegracionService } from "../integracion/token-integracion.servic
 import { TIPO_TOKEN_INTEGRACION } from "../integracion/token-integracion.reglas";
 import { PermisosPuntualesService } from "../rbac/permisos-puntuales.service";
 import { permisosEnVivo } from "../rbac/permisos-puntuales";
+import { SesionVigenteService } from "./sesion-vigente";
 
 export interface JwtPayload {
   sub: string;
@@ -28,6 +29,8 @@ export interface JwtPayload {
   type?: string;
   /** Token de integración: id de la fila en token_integracion. */
   jti?: string;
+  /** Versión de token del usuario al emitirlo (usuario.token_version). */
+  tv?: number;
 }
 
 @Injectable()
@@ -35,6 +38,7 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
   constructor(
     private readonly integracion: TokenIntegracionService,
     @Optional() private readonly puntuales?: PermisosPuntualesService,
+    @Optional() private readonly sesiones?: SesionVigenteService,
   ) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
@@ -61,6 +65,11 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
     if (payload.type === TIPO_TOKEN_INTEGRACION) {
       return this.integracion.validar(req, payload);
     }
+    // SAST-34: usuario inactivo o borrado, o token anterior a un logout / cambio
+    // de contraseña o de roles (tokenVersion distinta) → 401. Caché de 30 s.
+    if (this.sesiones && !(await this.sesiones.vigente(payload.sub, payload.tv))) {
+      throw new UnauthorizedException("Sesión no vigente");
+    }
     return {
       sub: payload.sub,
       username: payload.username,
@@ -72,8 +81,9 @@ export class JwtStrategy extends PassportStrategy(Strategy, "jwt") {
         ? permisosEnVivo(payload.permisos ?? [], payload.pp, await this.puntuales.de(payload.sub))
         : payload.permisos ?? [],
       unidades: payload.unidades ?? [],
-      // Sin claim (tokens antiguos) → global, para no romper sesiones vigentes.
-      unidadGlobal: payload.unidadGlobal ?? true,
+      // SAST-34: sin claim → NO global (falla cerrado). Todos los tokens que
+      // emite AuthService (ingreso y renovación) llevan el claim.
+      unidadGlobal: payload.unidadGlobal ?? false,
       perfil: payload.perfil,
       perfilUnidad: typeof payload.pu === "string" ? payload.pu : null,
       cambioClave: payload.cambioClave === true,

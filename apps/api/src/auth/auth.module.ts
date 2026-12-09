@@ -6,6 +6,7 @@ import { AuthController } from "./auth.controller";
 import { AuthService } from "./auth.service";
 import { JwtStrategy } from "./jwt.strategy";
 import { DirectorioService } from "./directorio";
+import { SesionVigenteService } from "./sesion-vigente";
 import { getJwtSecret } from "../common/jwt-secret";
 // Tokens de integración (§4.7.4): JwtStrategy los valida contra token_integracion.
 import { IntegracionModule } from "../integracion/integracion.module";
@@ -24,7 +25,7 @@ import { IntegracionModule } from "../integracion/integracion.module";
     }),
   ],
   controllers: [AuthController],
-  providers: [AuthService, JwtStrategy, DirectorioService],
+  providers: [AuthService, JwtStrategy, DirectorioService, SesionVigenteService],
   exports: [AuthService],
 })
 export class AuthModule {}
