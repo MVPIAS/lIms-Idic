@@ -834,7 +834,7 @@ export class BandejaService {
           opiVencida,
           porVencer,
           porEntregar,
-          async () => item("cotizaciones_devueltas_firma", "Cotizaciones devueltas por el Jefe DCO", "Corrija lo observado y vuelva a enviarlas a firma", await q.cotizacionesFirma("devuelta"), "/cotizaciones?estado=abierta&firma=devuelta", "alta"),
+          async () => item("cotizaciones_devueltas_firma", "Cotizaciones devueltas", "Devueltas en la revisión del Jefe de la Sección Ventas o en la firma del Jefe DCO: corrija lo observado y vuelva a enviarlas", await q.cotizacionesFirma("devuelta"), "/cotizaciones?estado=abierta&firma=devuelta", "alta"),
           async () => item("cotizaciones_firmadas_sin_enviar", "Cotizaciones firmadas sin enviar", "Firmadas por el Jefe DCO: envíelas al cliente", await q.cotizacionesFirma("firmada", true), "/cotizaciones?estado=abierta&firma=firmada&enviada=0", "warn"),
           encuestas,
           muestreos,

@@ -362,7 +362,7 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(f.proyectoId)) throw new BadRequestException("proyectoId no es válido.");
       and.push({ id: { in: await cotizacionesDelProyecto(this.prisma, tenantId ?? null, f.proyectoId) } });
     }
-    // Circuito de firma y envío (columnas fuera del modelo Prisma): ?firma=pendiente|firmada|devuelta|sin_firma, ?enviada=0|1.
+    // Circuito de firma y envío (columnas fuera del modelo Prisma): ?firma=revision|pendiente|firmada|devuelta|sin_firma, ?enviada=0|1.
     if (f.firma || f.enviada) {
       const ids: { id: string }[] = await this.prisma.$queryRawUnsafe(
         `SELECT id FROM cotizacion
@@ -370,7 +370,7 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
             AND ($2::text IS NULL OR ($2 = 'sin_firma' AND firma_estado IS NULL AND circuito = 'r1') OR firma_estado = $2)
             AND ($3::text IS NULL OR ($3 = '1') = (enviada_at IS NOT NULL))`,
         tenantId ?? null,
-        f.firma && ["pendiente", "firmada", "devuelta", "sin_firma"].includes(f.firma) ? f.firma : null,
+        f.firma && ["revision", "pendiente", "firmada", "devuelta", "sin_firma"].includes(f.firma) ? f.firma : null,
         f.enviada === "1" || f.enviada === "0" ? f.enviada : null,
       );
       and.push({ id: { in: ids.map((x) => x.id) } });
