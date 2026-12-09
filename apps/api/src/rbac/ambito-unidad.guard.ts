@@ -3,6 +3,7 @@ import {
   ExecutionContext,
   ForbiddenException,
   Injectable,
+  Logger,
   SetMetadata,
 } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
@@ -34,6 +35,8 @@ export const AmbitoUnidad = (...codigos: string[]) => SetMetadata(AMBITO_UNIDAD_
 /** Guard global, registrado en app.module.ts después de PermisoGuard. */
 @Injectable()
 export class AmbitoUnidadGuard implements CanActivate {
+  private readonly logger = new Logger("AmbitoUnidadGuard");
+
   constructor(
     private readonly reflector: Reflector,
     private readonly alcance: AlcanceService,
@@ -59,9 +62,16 @@ export class AmbitoUnidadGuard implements CanActivate {
       nombres.push(r.nombre);
       if (r.entra) return true;
     }
-    // Instalación sin esas unidades en el organigrama: el ámbito no se puede
-    // evaluar y no se bloquea (queda el control por permiso).
-    if (nombres.length === 0) return true;
+    // SAST-14: organigrama sin esas unidades raíz (borradas o con el código
+    // cambiado): el ámbito no se puede evaluar y se FALLA CERRADO. Solo pasa
+    // Superadministración, para poder corregir el organigrama; queda en el log.
+    if (nombres.length === 0) {
+      this.logger.warn(
+        `Ámbito ${codigos.join("/")} sin unidades en el organigrama: acceso denegado a ${req.user.username ?? req.user.sub} en ${req.method ?? ""} ${req.url ?? ""}`,
+      );
+      if ((req.user.roles ?? []).includes("SUPERADMIN")) return true;
+      throw new ForbiddenException("No se puede comprobar el alcance de este módulo: falta su unidad en el organigrama. Avise al administrador.");
+    }
 
     throw new ForbiddenException(`Fuera de su alcance: este módulo pertenece a ${nombres.join(" / ")}`);
   }

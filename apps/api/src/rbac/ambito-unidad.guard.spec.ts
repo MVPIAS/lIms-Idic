@@ -2,7 +2,7 @@
  * AmbitoUnidadGuard con alcance por asignación: el ámbito se evalúa con los
  * roles que conceden el permiso de la ruta, y «D11» (SAEC) es estricto.
  */
-import { ExecutionContext, ForbiddenException } from "@nestjs/common";
+import { ExecutionContext, ForbiddenException, Logger } from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
 import { AlcanceService } from "./alcance.service";
 import { AMBITO_UNIDAD_KEY, AmbitoUnidadGuard } from "./ambito-unidad.guard";
@@ -100,8 +100,18 @@ describe("AmbitoUnidadGuard · alcance por asignación", () => {
     await expect(guard.canActivate(ctx)).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it("raíz inexistente en el organigrama: no se bloquea", async () => {
+  it("raíz inexistente en el organigrama: falla cerrado (403) y lo registra (SAST-14)", async () => {
+    const aviso = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
     const { guard, ctx } = armar(["NOEXISTE"], [fila("ANALISTA", "UNIDAD", "LPN", ["x"])], ["x"]);
+    await expect(guard.canActivate(ctx)).rejects.toBeInstanceOf(ForbiddenException);
+    expect(aviso).toHaveBeenCalled();
+    aviso.mockRestore();
+  });
+
+  it("raíz inexistente: Superadministración pasa para poder corregir el organigrama", async () => {
+    const aviso = jest.spyOn(Logger.prototype, "warn").mockImplementation(() => undefined);
+    const { guard, ctx } = armar(["NOEXISTE"], [], ["x"], ["SUPERADMIN"]);
     await expect(guard.canActivate(ctx)).resolves.toBe(true);
+    aviso.mockRestore();
   });
 });
