@@ -20,3 +20,19 @@ export function dosFactoresObligatorio(fila: { valor: string | null; activo?: bo
 export function exigeAlta2fa(a: { obligatorio: boolean; roles: string[]; totpActivo: boolean }): boolean {
   return a.obligatorio && !a.totpActivo && a.roles.some((r) => ROLES_2FA_OBLIGATORIO.includes(r));
 }
+
+/**
+ * Pentest SAST-36 (pasada 2) · un código TOTP vale una sola vez. otplib acepta
+ * el código del paso de 30 s actual y el de los pasos vecinos (window: 1), así
+ * que quien observe un código (hombro, captura de pantalla, registro de un
+ * proxy) podía reutilizarlo durante ~90 s. Se guarda el último paso usado por
+ * cada usuario (usuario.totp_ultimo_paso) y se rechaza un código de ese paso o
+ * de uno anterior.
+ */
+export const PASO_TOTP_S = 30;
+
+/** Paso de tiempo TOTP al que pertenece un código aceptado con `delta` pasos de desfase. */
+export function pasoTotp(delta: number, ahoraMs: number = Date.now(), pasoS: number = PASO_TOTP_S): number {
+  return Math.floor(ahoraMs / 1000 / pasoS) + delta;
+}
+

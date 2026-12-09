@@ -7,7 +7,7 @@ import { Reflector } from "@nestjs/core";
 import { authenticator } from "otplib";
 import { AuthService } from "./auth.service";
 import { PERMITE_ALTA_2FA_KEY } from "./cambio-clave.decorator";
-import { CODIGO_ALTA_2FA, dosFactoresObligatorio, exigeAlta2fa } from "./dos-factores";
+import { CODIGO_ALTA_2FA, dosFactoresObligatorio, exigeAlta2fa, pasoTotp } from "./dos-factores";
 import { PermisoGuard } from "./permiso.guard";
 import { cifrarSecreto, descifrarSecreto, estaCifrado } from "../common/cifrado-secretos";
 import { defConfigurable } from "../catalogo/parametro-configurable";
@@ -93,5 +93,60 @@ describe("SAST-36 · secreto TOTP cifrado", () => {
     await svc.activar2fa("u", authenticator.generate(secreto));
     expect(estaCifrado(db.usuario.totpSecret)).toBe(true);
     expect(descifrarSecreto(db.usuario.totpSecret)).toBe(secreto);
+  });
+});
+
+describe("SAST-36 (pasada 2) · un código TOTP vale una sola vez", () => {
+  const antes = process.env.CLAVE_CIFRADO_SECRETOS;
+  afterEach(() => {
+    if (antes === undefined) delete process.env.CLAVE_CIFRADO_SECRETOS;
+    else process.env.CLAVE_CIFRADO_SECRETOS = antes;
+  });
+
+  /** Base simulada con usuario.totp_ultimo_paso y el UPDATE condicional del servicio. */
+  function montar(usuario: any) {
+    const db = { usuario: { totpUltimoPaso: null as number | null, ...usuario } };
+    const prisma = {
+      usuario: {
+        findUnique: jest.fn(async () => db.usuario),
+        update: jest.fn(async ({ data }: any) => (db.usuario = { ...db.usuario, ...data })),
+      },
+      $executeRawUnsafe: jest.fn(async (sql: string, _id: string, paso: number) => {
+        expect(sql).toMatch(/totp_ultimo_paso IS NULL OR totp_ultimo_paso < \$2/);
+        if (db.usuario.totpUltimoPaso != null && !(db.usuario.totpUltimoPaso < paso)) return 0;
+        db.usuario.totpUltimoPaso = paso;
+        return 1;
+      }),
+    };
+    const svc = new AuthService({ sign: jest.fn(() => "tok") } as any, {} as any, {} as any);
+    (svc as any).prisma = prisma;
+    (svc as any).emitirSesion = jest.fn(async () => ({ accessToken: "nuevo" }));
+    return { svc, db };
+  }
+
+  it("pasoTotp: paso de 30 s más el desfase aceptado", () => {
+    expect(pasoTotp(0, 90_000)).toBe(3);
+    expect(pasoTotp(-1, 90_000)).toBe(2);
+    expect(pasoTotp(1, 119_999)).toBe(4);
+  });
+
+  it("el mismo código no sirve dos veces (desactivar tras activar con el mismo código)", async () => {
+    process.env.CLAVE_CIFRADO_SECRETOS = CLAVE;
+    const secreto = authenticator.generateSecret();
+    const { svc, db } = montar({ id: "u", totpActivo: false, totpSecret: cifrarSecreto(secreto) });
+    const codigo = authenticator.generate(secreto);
+    await expect(svc.activar2fa("u", codigo)).resolves.toMatchObject({ ok: true });
+    expect(db.usuario.totpUltimoPaso).toBe(pasoTotp(0));
+    await expect(svc.desactivar2fa("u", codigo)).rejects.toThrow(/inválido/);
+    expect(db.usuario.totpActivo).toBe(true);
+  });
+
+  it("un código incorrecto no consume el paso", async () => {
+    process.env.CLAVE_CIFRADO_SECRETOS = CLAVE;
+    const secreto = authenticator.generateSecret();
+    const { svc, db } = montar({ id: "u", totpActivo: false, totpSecret: cifrarSecreto(secreto) });
+    const malo = String((Number(authenticator.generate(secreto)) + 1) % 1_000_000).padStart(6, "0");
+    await expect(svc.activar2fa("u", malo)).rejects.toThrow(/inválido/);
+    expect(db.usuario.totpUltimoPaso).toBeNull();
   });
 });

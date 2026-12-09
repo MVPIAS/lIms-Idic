@@ -13,7 +13,7 @@ import * as QRCode from "qrcode";
 import { createHash, timingSafeEqual } from "crypto";
 import { AlcanceService } from "../rbac/alcance.service";
 import { erroresNuevaClave } from "./clave";
-import { PARAMETRO_2FA, ROLES_2FA_OBLIGATORIO, dosFactoresObligatorio, exigeAlta2fa } from "./dos-factores";
+import { PARAMETRO_2FA, ROLES_2FA_OBLIGATORIO, dosFactoresObligatorio, exigeAlta2fa, pasoTotp } from "./dos-factores";
 import { ClaveCifradoAusente, cifrarSecreto, hayClaveCifrado, leerSecreto } from "../common/cifrado-secretos";
 import { DirectorioService, directorioHabilitado, normalizarUsuario, leerConfigDirectorio, type MotivoRechazo } from "./directorio";
 
@@ -424,7 +424,7 @@ export class AuthService {
         throw new UnauthorizedException("2FA mal configurado; contacte al administrador");
       }
       const secreto = await this.secretoTotp(usuario.id, usuario.totpSecret);
-      if (!totp || !authenticator.verify({ token: String(totp), secret: secreto })) {
+      if (!totp || !(await this.codigoTotpValido(usuario.id, totp, secreto))) {
         // Contraseña correcta pero falta/ falla el segundo factor: el cliente
         // debe reintentar el login incluyendo el campo `totp`.
         traza.motivo = totp ? "Código de verificación (2FA) incorrecto" : null;
@@ -782,6 +782,32 @@ export class AuthService {
     }
   }
 
+  /**
+   * Código TOTP válido Y no usado antes (SAST-36, pasada 2): además de la
+   * verificación de otplib, consume el paso de tiempo del código con un UPDATE
+   * condicional, de modo que dos peticiones simultáneas con el mismo código no
+   * pasan las dos. Base sin la columna totp_ultimo_paso (instalación sin
+   * align_seguridad_0912.sql): se acepta el código y se avisa en el log.
+   */
+  private async codigoTotpValido(usuarioId: string, codigo: string, secreto: string): Promise<boolean> {
+    const delta = authenticator.checkDelta(String(codigo), secreto);
+    if (delta === null || delta === undefined) return false;
+    const paso = pasoTotp(delta);
+    try {
+      const n = await this.prisma.$executeRawUnsafe(
+        `UPDATE usuario SET totp_ultimo_paso = $2
+          WHERE id = $1::uuid AND (totp_ultimo_paso IS NULL OR totp_ultimo_paso < $2)`,
+        usuarioId,
+        paso,
+      );
+      if (n !== 1) this.logger.warn(`Código 2FA reutilizado rechazado (${usuarioId})`);
+      return n === 1;
+    } catch (e) {
+      this.logger.warn(`No se pudo registrar el uso del código 2FA (¿falta usuario.totp_ultimo_paso?): ${e instanceof Error ? e.message : String(e)}`);
+      return true;
+    }
+  }
+
   /** ¿Administrador que debe activar el 2FA obligatorio antes de seguir? (SAST-36) */
   private async pendienteAlta2fa(usuarioId: string, tenantId: string, roles: string[]): Promise<boolean> {
     if (!roles.some((r) => ROLES_2FA_OBLIGATORIO.includes(r))) return false;
@@ -896,7 +922,7 @@ export class AuthService {
     if (!usuario.totpSecret) {
       throw new BadRequestException("No hay un secreto pendiente; ejecute primero /auth/2fa/setup");
     }
-    if (!authenticator.verify({ token: String(codigo), secret: await this.secretoTotp(usuario.id, usuario.totpSecret) })) {
+    if (!(await this.codigoTotpValido(usuario.id, codigo, await this.secretoTotp(usuario.id, usuario.totpSecret)))) {
       throw new UnauthorizedException("Código 2FA inválido");
     }
 
@@ -922,7 +948,7 @@ export class AuthService {
     if (!usuario.totpActivo || !usuario.totpSecret) {
       throw new BadRequestException("El 2FA no está activo");
     }
-    if (!authenticator.verify({ token: String(codigo), secret: await this.secretoTotp(usuario.id, usuario.totpSecret) })) {
+    if (!(await this.codigoTotpValido(usuario.id, codigo, await this.secretoTotp(usuario.id, usuario.totpSecret)))) {
       throw new UnauthorizedException("Código 2FA inválido");
     }
 

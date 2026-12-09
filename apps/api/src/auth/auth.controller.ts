@@ -173,6 +173,8 @@ export class AuthController {
    * Estado del segundo factor del usuario autenticado.
    */
   @Get("2fa/estado")
+  // Solo lee el estado del propio usuario: también durante el alta obligatoria.
+  @PermiteAlta2faPendiente()
   @UseGuards(AuthGuard("jwt"))
   @ApiBearerAuth()
   async estado2fa(@Req() req: any) {
