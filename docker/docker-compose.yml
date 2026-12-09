@@ -1,5 +1,9 @@
 version: "3.9"
 
+# SOLO DESARROLLO LOCAL. Contraseñas fijas de prueba y puertos publicados solo
+# en 127.0.0.1 (pentest SAST-23): ningún equipo de la red llega a estos
+# servicios. Producción usa docker-compose.onpremise.yml / docker-compose.prod.yml,
+# que toman las credenciales del .env y no publican la base, Redis ni MinIO.
 services:
   postgres:
     image: postgres:16-alpine
@@ -12,7 +16,7 @@ services:
       TZ: America/Santiago
       PGTZ: America/Santiago
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - pg_data:/var/lib/postgresql/data
       - ./init-pg.sql:/docker-entrypoint-initdb.d/00-init.sql:ro
@@ -27,7 +31,7 @@ services:
     container_name: lims-idic-redis
     restart: unless-stopped
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     command: redis-server --appendonly yes
@@ -45,8 +49,8 @@ services:
       MINIO_ROOT_USER: minio
       MINIO_ROOT_PASSWORD: minio-secret-key
     ports:
-      - "9000:9000"
-      - "9001:9001"
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
     volumes:
       - minio_data:/data
     command: server /data --console-address ":9001"
@@ -62,8 +66,8 @@ services:
     container_name: lims-idic-mailhog
     restart: unless-stopped
     ports:
-      - "1025:1025"   # SMTP
-      - "8025:8025"   # Web UI
+      - "127.0.0.1:1025:1025"   # SMTP
+      - "127.0.0.1:8025:8025"   # Web UI
 
   # Metabase para BI local (opcional - solo si quieres probar BI)
   metabase:
@@ -71,7 +75,7 @@ services:
     container_name: lims-idic-metabase
     restart: unless-stopped
     ports:
-      - "3030:3000"
+      - "127.0.0.1:3030:3000"
     environment:
       MB_DB_TYPE: postgres
       MB_DB_DBNAME: lims_idic

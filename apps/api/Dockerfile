@@ -5,7 +5,11 @@
 # de vida el 30-04-2026), instalación EXACTA del pnpm-lock.yaml auditado
 # (--frozen-lockfile) y una imagen final solo con dist + dependencias de
 # producción (sin devDependencies, sin el código fuente ni el resto del repo).
-ARG NODE_IMAGEN=node:22-bookworm-slim
+# Imagen base fijada por digest (pentest pasada 2, SAST-27): el build no cambia
+# aunque la etiqueta se mueva en el registro. Para incorporar parches de la base,
+# actualizar el digest a propósito (docker buildx imagetools inspect
+# node:22-bookworm-slim) y volver a pasar trivy sobre la imagen construida.
+ARG NODE_IMAGEN=node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070
 
 # --- 1 · Compilación -----------------------------------------------------------
 FROM ${NODE_IMAGEN} AS build
