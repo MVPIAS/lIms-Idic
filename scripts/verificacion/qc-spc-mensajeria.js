@@ -36,7 +36,7 @@ const SALIDA = arg("--salida", null);
 function claveDemo() {
   if (process.env.CLAVE_DEMO) return process.env.CLAVE_DEMO;
   const src = fs.readFileSync(path.join(RAIZ, "apps/api/src/auth/auth.service.ts"), "utf8");
-  return src.match(/CLAVE_DEMO_EMBEBIDA\s*=\s*"([^"]+)"/)[1];
+  return (() => { throw new Error("Defina CLAVE_DEMO (12 caracteres o más): ya no hay clave embebida en el código (SAST-24)."); })();
 }
 const CLAVE = claveDemo();
 

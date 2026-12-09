@@ -44,7 +44,7 @@ function claveDemo() {
   if (process.env.CLAVE_DEMO) return process.env.CLAVE_DEMO;
   const src = fs.readFileSync(path.join(RAIZ, "apps/api/src/auth/auth.service.ts"), "utf8");
   const m = src.match(/CLAVE_DEMO_EMBEBIDA\s*=\s*"([^"]+)"/);
-  if (!m) throw new Error("No se encontró CLAVE_DEMO_EMBEBIDA; defina CLAVE_DEMO.");
+  if (!m) throw new Error("Defina CLAVE_DEMO (12 caracteres o más): ya no hay clave embebida en el código (SAST-24).");
   return m[1];
 }
 const CLAVE = claveDemo();
@@ -124,7 +124,7 @@ function arrancarApi() {
   const puerto = new URL(BASE).port || "5091";
   const env = {
     // Zona del PROCESO deliberadamente hostil: la regla no debe depender de ella.
-    ...process.env, TZ: TZ_HOSTIL, PORT: puerto, API_PORT: puerto, NODE_ENV: "production", ACCESOS_DEMO: "true",
+    ...process.env, TZ: TZ_HOSTIL, PORT: puerto, API_PORT: puerto, NODE_ENV: "production", ACCESOS_DEMO: "true", ACCESOS_DEMO_CLAVE: CLAVE,
     CORS_ORIGINS: process.env.CORS_ORIGINS || "http://localhost:5092",
     JWT_SECRET: process.env.JWT_SECRET || crypto.randomBytes(32).toString("hex"),
   };
