@@ -12,7 +12,7 @@
  * Quien remite = el usuario conectado (nombre y cargo de su ficha).
  * Reglas: cartas-remision.ts.
  */
-import { BadRequestException, Controller, ForbiddenException, Get, Injectable, Query, Req, Res, UseGuards } from "@nestjs/common";
+import { BadRequestException, Controller, ForbiddenException, Get, Injectable, OnModuleInit, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
@@ -25,7 +25,10 @@ import { fechaChile, hoyChile, SQL_ZONA } from "../common/fecha-chile";
 import { generarPdf } from "../plantilla-render/pdf.renderer";
 import type { Sello } from "../plantilla-render/plantilla-defecto";
 import { leerTiposEncuesta } from "./encuesta-informe.controller";
-import { armarCarta, CARTAS, cuerpoCartaHtml, esCodigoCarta, periodoCarta, type CartaRemision, type FilaCarta } from "./cartas-remision";
+import { armarCarta, CARTAS, cuerpoCartaHtml, esCodigoCarta, MESES, periodoCarta, type CartaRemision, type FilaCarta } from "./cartas-remision";
+import { cuerpoFijo } from "../plantillas-fijas/version-fija";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_ENCUESTA_CARTA, contextoEncuestaCarta, idCarta } from "../plantillas-fijas/docs/encuesta-carta";
 
 @Injectable()
 export class CartasRemisionService {
@@ -105,8 +108,12 @@ export class CartasRemisionService {
     return `carta_remision_encuestas_${c.carta.codigo}_${p}.pdf`;
   }
 
-  async pdf(c: CartaRemision): Promise<Buffer> {
-    const cuerpo = cuerpoCartaHtml(c);
+  async pdf(c: CartaRemision, req?: any): Promise<Buffer> {
+    // Cuerpo con la plantilla vigente SIS-ENC-CARTA (o el formato fijo); queda anotada la versión usada.
+    const { cuerpo } = await cuerpoFijo(this.prisma, req?.user?.tenantId, DEF_ENCUESTA_CARTA, () => contextoEncuestaCarta(c), () => cuerpoCartaHtml(c), {
+      entidadId: idCarta(c),
+      usuarioId: req?.user?.sub ?? null,
+    });
     const sello: Sello = {
       numero: `${c.carta.formulario} · ${c.periodo.texto}`,
       codigoVerificacion: "—",
@@ -116,6 +123,48 @@ export class CartasRemisionService {
       borrador: false,
     };
     return generarPdf(cuerpo, sello, `${c.carta.nombre} · ${c.periodo.texto}`);
+  }
+}
+
+/**
+ * Vista previa de la plantilla SIS-ENC-CARTA con encuestas reales: las tres
+ * cartas de los últimos meses (FORM08, por trimestre), con el alcance de quien la pide.
+ */
+@Injectable()
+export class CartaEncuestaFuentePrevia implements OnModuleInit {
+  constructor(
+    private readonly svc: CartasRemisionService,
+    private readonly fijas: PlantillasFijasService,
+  ) {}
+
+  onModuleInit() {
+    this.fijas.registrar({
+      clave: DEF_ENCUESTA_CARTA.clave,
+      registros: async () => {
+        const [a, m] = hoyChile().split("-").map(Number);
+        const out: { id: string; etiqueta: string }[] = [];
+        for (let i = 0; i < 6; i++) {
+          const total = a * 12 + (m - 1) - i;
+          const anio = Math.floor(total / 12);
+          const mes = (total % 12) + 1;
+          for (const codigo of ["FORM06", "FORM07"] as const)
+            out.push({ id: `${codigo}|${anio}|${mes}|`, etiqueta: `${codigo} · ${CARTAS[codigo].nombre} · ${MESES[mes - 1]} de ${anio}` });
+        }
+        const t = Math.ceil(m / 3);
+        for (let i = 0; i < 4; i++) {
+          const k = t - 1 - i;
+          const tri = ((k % 4) + 4) % 4 + 1;
+          const anio = a + Math.floor(k / 4);
+          out.push({ id: `FORM08|${anio}||${tri}`, etiqueta: `FORM08 · ${CARTAS.FORM08.nombre} · trimestre ${tri} de ${anio}` });
+        }
+        return out;
+      },
+      contexto: async (req, _tenantId, id) => {
+        const [carta, anio, mes, trimestre] = id.split("|");
+        const c = await this.svc.carta(req, { carta, anio, mes, trimestre });
+        return { ctx: contextoEncuestaCarta(c), formatoFijo: () => cuerpoCartaHtml(c), titulo: `${c.carta.nombre} · ${c.periodo.texto}` };
+      },
+    });
   }
 }
 
@@ -137,7 +186,7 @@ export class CartasRemisionController {
   @RequierePermiso("encuesta.ver")
   async pdf(@Query() q: Record<string, string>, @Req() req: any, @Res() res: Response) {
     const c = await this.svc.carta(req, q ?? {});
-    const b = await this.svc.pdf(c);
+    const b = await this.svc.pdf(c, req);
     res.set({ "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${this.svc.nombreArchivo(c)}"` });
     res.send(b);
   }
