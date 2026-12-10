@@ -148,7 +148,7 @@ export interface ConfigCircuito {
 /** ¿Se puede editar el contenido? No mientras está en firma ni ya firmada. */
 export function motivoNoEditable(firmaEstado: FirmaEstado): string | null {
   if (firmaEstado === "revision")
-    return "La cotización está en revisión del Jefe de la Sección Ventas: no se puede editar. Pida que se la devuelvan con observaciones si necesita corregirla.";
+    return "La cotización está en revisión del Jefe de Ventas: no se puede editar. Pida que se la devuelvan con observaciones si necesita corregirla.";
   if (firmaEstado === "pendiente")
     return "La cotización está en firma del Jefe DCO: no se puede editar. Pida que se la devuelvan si necesita corregirla.";
   if (firmaEstado === "firmada")
@@ -202,11 +202,11 @@ export function faltantesParaFirma(c: CotizacionCircuito, solicitudes: Solicitud
   const f: string[] = [];
   const refirma = esRefirmaReapertura(c);
   if (c.estado !== "abierta" && !refirma) f.push(`La cotización ${c.codigo} no está Abierta (está «${c.estado}»).`);
-  if (etapa === "enviar" && c.firmaEstado === "revision") f.push("Ya está enviada: está en revisión del Jefe de la Sección Ventas.");
+  if (etapa === "enviar" && c.firmaEstado === "revision") f.push("Ya está enviada: está en revisión del Jefe de Ventas.");
   if (etapa === "enviar" && c.firmaEstado === "pendiente") f.push("Ya está enviada a firma del Jefe DCO.");
   if (etapa === "enviar" && c.firmaEstado === "firmada") f.push("Ya está firmada.");
   if (etapa === "revisar" && c.firmaEstado !== "revision") f.push("La cotización no está en revisión: el ejecutivo debe enviarla primero (o ya fue revisada).");
-  if (etapa === "firmar" && c.firmaEstado === "revision") f.push("La cotización aún está en revisión del Jefe de la Sección Ventas: se firma una vez aprobada la revisión.");
+  if (etapa === "firmar" && c.firmaEstado === "revision") f.push("La cotización aún está en revisión del Jefe de Ventas: se firma una vez aprobada la revisión.");
   else if (etapa === "firmar" && c.firmaEstado !== "pendiente") f.push("La cotización no está enviada a firma: el ejecutivo debe enviarla primero.");
   if (c.lineas < 1) f.push("La cotización no tiene líneas.");
   if (refirma) return f;
@@ -224,11 +224,14 @@ export function faltantesParaFirma(c: CotizacionCircuito, solicitudes: Solicitud
 
 /**
  * Paso REVISA de la matriz COTIZACION (esquema de roles del IDIC, 02-12-2026):
- * el Jefe de la Sección Ventas revisa la cotización antes de la firma del Jefe
+ * el Jefe de Ventas revisa la cotización antes de la firma del Jefe
  * del Departamento Comercial.
  *   · `pasoConfigurado` = la matriz tiene un paso REVISA activo.
  *   · `revisores`       = quienes lo resuelven (titular, subrogante, asignación
  *                         o alternativo), con la versión de la matriz del envío.
+ *                         Desde align_jefe_ventas_1012.sql: rol Jefe de Ventas
+ *                         en SVT, la jefatura titular o subrogante de SVT y, como
+ *                         alternativo, el Jefe de Sección asignado en SVT.
  */
 export interface RevisionMatriz {
   pasoConfigurado: boolean;
@@ -254,7 +257,7 @@ export function destinoEnvio(r: RevisionMatriz): {
     firmaEstado: "pendiente",
     revisionResultado: "sin_revisor",
     sinRevisor: r.pasoConfigurado
-      ? "Sin revisor asignado: el paso REVISA de la matriz COTIZACION (Jefe de la Sección Ventas) no tiene a nadie; pasa directo a firma del Jefe DCO."
+      ? "Sin revisor asignado: nadie activo tiene el rol Jefe de Ventas ni la jefatura de la Sección Ventas (paso REVISA de la matriz COTIZACION); pasa directo a firma del Jefe DCO."
       : "Sin revisor asignado: la matriz COTIZACION no tiene paso REVISA; pasa directo a firma del Jefe DCO.",
   };
 }
@@ -280,7 +283,7 @@ export function motivoNoRevisa(
 ): string | null {
   if (c.firmaEstado !== "revision") return `La cotización ${c.codigo} no está en revisión.`;
   if (!usuarioId || !revisores.some((r) => r.id === usuarioId))
-    return `Según la matriz de firmas COTIZACION, la revisa el Jefe de la Sección Ventas${revisores.length ? ` (${revisores.map((r) => r.nombre).join(", ")})` : ""}.`;
+    return `Según la matriz de firmas COTIZACION, la revisa el Jefe de Ventas${revisores.length ? ` (${revisores.map((r) => r.nombre).join(", ")})` : ""}.`;
   return null;
 }
 
@@ -387,7 +390,7 @@ export function calcularRutaCotizacion(h: HechosCotizacion, cfg: ConfigCircuito)
             `${aprobadas.length} de ${sol.length} con V°B°`,
           );
 
-  // 4a · Revisión del Jefe de la Sección Ventas (paso REVISA de la matriz)
+  // 4a · Revisión del Jefe de Ventas (paso REVISA de la matriz)
   const devueltaRevision = h.firmaEstado === "devuelta" && h.devueltaEn === "revision";
   const conRevision = !historica && (!!h.revision || h.firmaEstado === "revision" || !!h.revisionResultado || devueltaRevision);
   const TIT_REV = "Revisión del Jefe de Sección Ventas";
@@ -522,14 +525,14 @@ function siguiente(clave: string, h: HechosCotizacion, sol: SolicitudRuta[], cfg
       return {
         etapa: clave,
         texto: `Revisar la cotización ${h.codigo}: aprobar la revisión (pasa a firma del Jefe DCO) o devolverla con observaciones`,
-        leToca: { rol: "Jefe de la Sección Ventas", unidad: "SVT", personas: revisores.map((p) => p.nombre) },
+        leToca: { rol: "Jefe de Ventas", unidad: "SVT", personas: revisores.map((p) => p.nombre) },
         accion: { texto: "Revisar la cotización", pestana: "documento", permisos: ["cotizacion.revisar"], usuarios: revisores.map((p) => p.id) },
       };
     return {
       etapa: clave,
       texto: h.firmaEstado === "devuelta"
-        ? "Corregir lo observado por el Jefe de la Sección Ventas y volver a enviar a revisión"
-        : "Revisar la vista previa y enviar a revisión del Jefe de la Sección Ventas",
+        ? "Corregir lo observado por el Jefe de Ventas y volver a enviar a revisión"
+        : "Revisar la vista previa y enviar a revisión del Jefe de Ventas",
       leToca: EJECUTIVO,
       accion: { texto: "Ir a Documento y firma", pestana: "documento", permisos: ["cotizacion.crear"] },
     };
@@ -551,7 +554,7 @@ function siguiente(clave: string, h: HechosCotizacion, sol: SolicitudRuta[], cfg
         ? "El Jefe DCO devolvió la nueva versión: revise lo observado y vuelva a enviarla a firma"
         : h.firmaEstado === "devuelta"
           ? h.revision?.revisores.length
-            ? "Corregir lo observado por el Jefe DCO y volver a enviar (pasa de nuevo por la revisión del Jefe de la Sección Ventas)"
+            ? "Corregir lo observado por el Jefe DCO y volver a enviar (pasa de nuevo por la revisión del Jefe de Ventas)"
             : "Corregir lo observado y volver a enviar a firma del Jefe DCO"
           : "Revisar la vista previa y enviar a firma del Jefe DCO",
       leToca: EJECUTIVO,

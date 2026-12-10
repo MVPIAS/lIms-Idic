@@ -36,7 +36,7 @@ export class CotizacionModule implements OnModuleInit {
         {
           clave: "cotizaciones_por_revisar",
           titulo: "Revisar la cotización",
-          descripcion: "Cotizaciones enviadas a su revisión (Jefe de la Sección Ventas): apruebe la revisión para que pasen a firma del Jefe DCO, o devuélvalas con observaciones",
+          descripcion: "Cotizaciones enviadas a su revisión (Jefe de Ventas): apruebe la revisión para que pasen a firma del Jefe DCO, o devuélvalas con observaciones",
           cantidad: filas.length,
           ruta: filas.length === 1 ? `/cotizaciones/${filas[0].id}?tab=documento` : "/cotizaciones?estado=abierta&firma=revision",
           severidad: "warn" as const,

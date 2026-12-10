@@ -215,7 +215,7 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
   const [busy, setBusy] = useState(false);
   const [devolviendo, setDevolviendo] = useState(false);
   const [motivo, setMotivo] = useState("");
-  // Revisión del Jefe de la Sección Ventas (paso REVISA de la matriz COTIZACION).
+  // Revisión del Jefe de Ventas (paso REVISA de la matriz COTIZACION).
   const [devolviendoRev, setDevolviendoRev] = useState(false);
   const [observaciones, setObservaciones] = useState("");
   const [aprobandoRev, setAprobandoRev] = useState(false);
@@ -261,7 +261,7 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
       {!historica && (
         <ol aria-label="Circuito de firmas (matriz COTIZACION)" style={{ listStyle: "none", padding: 0, margin: "0 0 10px", display: "flex", gap: 18, flexWrap: "wrap", fontSize: 13 }}>
           <li><b>1 · Elabora</b> (Ejecutivo de Ventas): ✓ {k.ejecutivoNombre ?? "—"}</li>
-          {conRevision && <li><b>2 · Revisa</b> (Jefe de la Sección Ventas): {pasoRevision}</li>}
+          {conRevision && <li><b>2 · Revisa</b> (Jefe de Ventas): {pasoRevision}</li>}
           <li><b>{conRevision ? 3 : 2} · Firma</b> (Jefe del Departamento Comercial): {pasoFirma}</li>
         </ol>
       )}
@@ -272,13 +272,13 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
         </div>
       )}
       {k.firmaEstado === "revision" && !c.puedo.revisar && (
-        <div className="alert info">En revisión del Jefe de la Sección Ventas{revisores.length ? ` (${revisores.join(", ")})` : ""}: una vez aprobada pasa a firma del Jefe DCO. Mientras tanto no se edita.</div>
+        <div className="alert info">En revisión del Jefe de Ventas{revisores.length ? ` (${revisores.join(", ")})` : ""}: una vez aprobada pasa a firma del Jefe DCO. Mientras tanto no se edita.</div>
       )}
       {c.puedo.revisar && (
         <div className="alert info" role="status"><b>Revisar la cotización.</b> Revise la vista previa: si está conforme, apruebe la revisión y pasa a firma del Jefe DCO; si no, devuélvala al ejecutivo con sus observaciones.</div>
       )}
       {k.revisionComentario && k.revisionResultado === "aprobada" && <div className="alert info">Observaciones de la revisión: {k.revisionComentario}</div>}
-      {devueltaRevision && <div className="alert warn">Devuelta por el Jefe de la Sección Ventas: {k.firmaDevueltaMotivo}. Corrija en «Datos» y vuelva a enviarla a revisión.</div>}
+      {devueltaRevision && <div className="alert warn">Devuelta por el Jefe de Ventas: {k.firmaDevueltaMotivo}. Corrija en «Datos» y vuelva a enviarla a revisión.</div>}
       {k.firmaEstado === "devuelta" && !devueltaRevision && <div className="alert warn">Devuelta por el Jefe DCO: {k.firmaDevueltaMotivo}. {k.estado === "aceptada" ? "Si hay que corregir valores, pida una nueva reapertura; si no, vuelva a enviarla a firma." : "Corrija en «Datos» y vuelva a enviarla a firma."}</div>}
       {!historica && c.faltantesFirma.length > 0 && k.firmaEstado !== "pendiente" && k.firmaEstado !== "firmada" && k.firmaEstado !== "revision" && (
         <div className="alert warn">

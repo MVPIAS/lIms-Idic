@@ -1,5 +1,5 @@
 /**
- * Revisión de la cotización por el Jefe de la Sección Ventas (paso REVISA de la
+ * Revisión de la cotización por el Jefe de Ventas (paso REVISA de la
  * matriz COTIZACION, esquema IDIC 02-12-2026 · align_revision_cotizacion_0912.sql).
  * Reglas puras (circuito-cotizacion.ts) y servicio (circuito.service.ts) con la
  * BD y la matriz simuladas.
@@ -35,7 +35,7 @@ describe("Revisión de la cotización · reglas puras", () => {
   it("revisa quien designa el paso REVISA, y solo mientras está en revisión", () => {
     const enRev = { ...cot, firmaEstado: "revision" as const };
     expect(motivoNoRevisa(enRev, [JV], JV.id)).toBeNull();
-    expect(motivoNoRevisa(enRev, [JV], A.id)).toMatch(/Jefe de la Sección Ventas \(Jefe Ventas PRUEBA\)/);
+    expect(motivoNoRevisa(enRev, [JV], A.id)).toMatch(/Jefe de Ventas \(Jefe Ventas PRUEBA\)/);
     expect(motivoNoRevisa(enRev, [JV], null)).not.toBeNull();
     expect(motivoNoRevisa({ ...cot, firmaEstado: "pendiente" }, [JV], JV.id)).toMatch(/no está en revisión/);
   });
@@ -48,7 +48,7 @@ describe("Revisión de la cotización · reglas puras", () => {
   });
 
   it("en revisión no se edita ni se reenvía; el Jefe DCO no firma antes de la revisión", () => {
-    expect(motivoNoEditable("revision")).toMatch(/en revisión del Jefe de la Sección Ventas/);
+    expect(motivoNoEditable("revision")).toMatch(/en revisión del Jefe de Ventas/);
     expect(reglaModificacion({ estado: "abierta", circuito: "r1", firmaEstado: "revision" }, "motivo PRUEBA")).toEqual({ requiere: false, error: null });
     const enRev = { ...cot, firmaEstado: "revision" as const };
     expect(faltantesParaFirma(enRev, [], cfg, "enviar").join(" ")).toMatch(/en revisión/);
@@ -65,14 +65,14 @@ describe("Revisión de la cotización · ruta y siguiente paso", () => {
     const r = calcularRutaCotizacion(base, cfg);
     expect(r.etapas.map((e) => e.clave)).toEqual(["elaboracion", "costeo", "vb", "revision", "firma", "envio", "aceptacion"]);
     expect(r.etapaActual).toBe("revision");
-    expect(r.siguiente?.texto).toMatch(/enviar a revisión del Jefe de la Sección Ventas/);
+    expect(r.siguiente?.texto).toMatch(/enviar a revisión del Jefe de Ventas/);
     expect(r.siguiente?.leToca?.rol).toBe("Ejecutivo de Ventas");
   });
 
-  it("en revisión le toca al Jefe de la Sección Ventas: «Revisar la cotización»", () => {
+  it("en revisión le toca al Jefe de Ventas: «Revisar la cotización»", () => {
     const r = calcularRutaCotizacion({ ...base, firmaEstado: "revision" }, cfg);
     expect(r.etapas.find((e) => e.clave === "revision")).toMatchObject({ estado: "en_curso" });
-    expect(r.siguiente?.leToca).toEqual({ rol: "Jefe de la Sección Ventas", unidad: "SVT", personas: ["Jefe Ventas PRUEBA"] });
+    expect(r.siguiente?.leToca).toEqual({ rol: "Jefe de Ventas", unidad: "SVT", personas: ["Jefe Ventas PRUEBA"] });
     expect(r.siguiente?.accion).toMatchObject({ texto: "Revisar la cotización", pestana: "documento", permisos: ["cotizacion.revisar"], usuarios: ["u-jv"] });
   });
 
@@ -152,7 +152,7 @@ function montar(opts: { fila?: Fila; pasos?: any[]; version?: string | null; yo?
 }
 
 describe("Revisión de la cotización · servicio", () => {
-  it("enviar: va a revisión del Jefe de la Sección Ventas y fija la versión de la matriz", async () => {
+  it("enviar: va a revisión del Jefe de Ventas y fija la versión de la matriz", async () => {
     const m = montar({});
     const r = await m.svc.enviarAFirma(m.req, "c1");
     expect(r.mensaje).toMatch(/enviada a revisión de Jefe Ventas PRUEBA/);

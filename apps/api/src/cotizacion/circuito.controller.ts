@@ -224,14 +224,14 @@ export class CircuitoCotizacionController {
 
   @Post(":id/revision/aprobar")
   @RequierePermiso("cotizacion.revisar")
-  @ApiOperation({ summary: "Jefe de la Sección Ventas: aprueba la revisión (paso REVISA de la matriz COTIZACION) y la cotización pasa a firma del Jefe DCO" })
+  @ApiOperation({ summary: "Jefe de Ventas: aprueba la revisión (paso REVISA de la matriz COTIZACION) y la cotización pasa a firma del Jefe DCO" })
   aprobarRevision(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     return this.svc.aprobarRevision(req, id, AprobarRevisionSchema.parse(body ?? {}).comentario ?? null);
   }
 
   @Post(":id/revision/devolver")
   @RequierePermiso("cotizacion.revisar")
-  @ApiOperation({ summary: "Jefe de la Sección Ventas: devuelve la cotización al ejecutivo con observaciones" })
+  @ApiOperation({ summary: "Jefe de Ventas: devuelve la cotización al ejecutivo con observaciones" })
   devolverRevision(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     return this.svc.devolverRevision(req, id, MotivoSchema.parse(body ?? {}).motivo);
   }

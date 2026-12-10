@@ -15,12 +15,37 @@
  *     tienen excepción, y una vez sin unidad los pasos que no dependen de quién
  *     emite (unidad fija, Calidad, Comercial, Dirección).
  * Las unidades inactivas no se revisan. Función PURA: firmas-sin-firmante.spec.ts.
+ *
+ * Pasos que se SALTAN sin firmante (PASOS_OPCIONALES_SIN_FIRMANTE): el circuito
+ * no se detiene en ellos, así que no van en el aviso de bloqueo
+ * (pasosSinFirmante) sino aparte, como información (pasosOpcionalesSinFirmante).
+ * Hoy solo la revisión de la cotización: sin Jefe de Ventas ni jefatura de la
+ * Sección Ventas, la cotización pasa directo a firma del Jefe DCO
+ * (cotizacion/circuito-cotizacion.ts › destinoEnvio).
  */
 import type { Arbol } from "./alcance";
 import { elegirReglas, resolverFirmas, type JefeUnidad, type ReglaFirma, type TenenciaRol, type UnidadRef } from "./firmas-resolver";
 
 export const TEXTO_AVISO_SIN_FIRMANTE =
   "Pasos de firma sin firmante: los documentos quedarán detenidos en este paso hasta asignar el rol a un usuario activo.";
+
+/**
+ * Pasos que el circuito SALTA cuando nadie puede firmarlos (no detienen el
+ * documento). Debe coincidir con lo que hace el módulo dueño del documento.
+ */
+export const PASOS_OPCIONALES_SIN_FIRMANTE: { tipoDocumento: string; accion: string; nota: string }[] = [
+  {
+    tipoDocumento: "COTIZACION",
+    accion: "REVISA",
+    // circuito-cotizacion.ts › destinoEnvio: sin revisores pasa a 'pendiente' (revision_resultado = 'sin_revisor').
+    nota: "Opcional: sin Jefe de Ventas (ni jefatura de la Sección Ventas) la cotización pasa directo a firma del Jefe DCO.",
+  },
+];
+
+/** Nota del paso si el circuito lo salta sin firmante; null si lo detiene. */
+export function notaPasoOpcional(tipoDocumento: string, accion: string): string | null {
+  return PASOS_OPCIONALES_SIN_FIRMANTE.find((x) => x.tipoDocumento === tipoDocumento && x.accion === accion)?.nota ?? null;
+}
 
 /** Niveles cuyo destino no depende de la unidad que emite. */
 const NIVELES_INDEPENDIENTES = new Set(["FIJA", "CALIDAD", "COMERCIAL", "DIRECCION"]);
@@ -40,9 +65,11 @@ export interface PasoSinFirmante {
   /** Unidad donde se busca a quien firma (null si no se encontró). */
   unidadPaso: UnidadRef | null;
   motivo: string;
+  /** Solo en pasosOpcionalesSinFirmante: por qué no detiene el documento. */
+  nota?: string;
 }
 
-export function pasosSinFirmante(p: {
+type EntradaSinFirmante = {
   reglas: ReglaFirma[];
   arbol: Arbol;
   jefes: JefeUnidad[];
@@ -50,7 +77,22 @@ export function pasosSinFirmante(p: {
   /** Tipo de documento y unidad de los documentos ya emitidos (para revisar la regla general). */
   emisoras?: { tipoDocumento: string; unidadId: string | null }[];
   ahora?: Date;
-}): PasoSinFirmante[] {
+};
+
+/** Pasos sin firmante que DETIENEN el documento (el aviso de la matriz). */
+export function pasosSinFirmante(p: EntradaSinFirmante): PasoSinFirmante[] {
+  return todosSinFirmante(p).filter((x) => !notaPasoOpcional(x.tipoDocumento, x.accion));
+}
+
+/** Pasos sin firmante que el circuito salta (no detienen el documento), con su nota. */
+export function pasosOpcionalesSinFirmante(p: EntradaSinFirmante): PasoSinFirmante[] {
+  return todosSinFirmante(p).flatMap((x) => {
+    const nota = notaPasoOpcional(x.tipoDocumento, x.accion);
+    return nota ? [{ ...x, nota }] : [];
+  });
+}
+
+function todosSinFirmante(p: EntradaSinFirmante): PasoSinFirmante[] {
   const activas = p.reglas.filter((r) => r.activo);
   const tipos = [...new Set(activas.map((r) => r.tipoDocumento))].sort();
   const unidades = [...p.arbol.porId.values()].filter((u) => u.activa !== false);

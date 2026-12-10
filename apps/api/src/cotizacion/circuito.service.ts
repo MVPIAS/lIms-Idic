@@ -294,7 +294,7 @@ export class CircuitoCotizacionService {
   }
 
   /**
-   * Paso REVISA de la matriz COTIZACION (Jefe de la Sección Ventas), resuelto
+   * Paso REVISA de la matriz COTIZACION (Jefe de Ventas), resuelto
    * igual que la FIRMA (titular, subrogante, asignación y alternativo). Si la
    * cotización ya está en revisión se resuelve con la versión de la matriz con
    * que se envió (contrato §4.5.2); si no, con la vigente, que se devuelve en
@@ -834,7 +834,7 @@ export class CircuitoCotizacionService {
     const firmantes = await this.firmantes(tenantId);
     if (!firmantes.length)
       throw new ConflictException("La matriz de firmas COTIZACION no tiene a nadie para firmar (Jefe del Departamento Comercial): asígnelo en Administración › Estructura.");
-    // Paso REVISA (Jefe de la Sección Ventas): con revisores va a revisión; sin
+    // Paso REVISA (Jefe de Ventas): con revisores va a revisión; sin
     // nadie asignado no se detiene y pasa directo a firma (destinoEnvio).
     const rev = await this.revisionMatriz(tenantId);
     const destino = destinoEnvio(rev);
@@ -852,7 +852,7 @@ export class CircuitoCotizacionService {
     if (!filas.length) throw new ConflictException("La cotización ya fue enviada: recárguela.");
     if (destino.firmaEstado === "revision") {
       await this.evento(tenantId, id, "enviada_a_revision", this.yo(req), null, { revisores: rev.revisores.map((x) => x.nombre), versionMatriz: rev.versionId });
-      return { ok: true, mensaje: `Cotización ${c.codigo} enviada a revisión de ${rev.revisores.map((x) => x.nombre).join(", ")} (Jefe de la Sección Ventas).` };
+      return { ok: true, mensaje: `Cotización ${c.codigo} enviada a revisión de ${rev.revisores.map((x) => x.nombre).join(", ")} (Jefe de Ventas).` };
     }
     await this.evento(tenantId, id, "revision_sin_revisor", this.yo(req), destino.sinRevisor, { pasoConfigurado: rev.pasoConfigurado });
     await this.evento(tenantId, id, "enviada_a_firma", this.yo(req), null, { firmantes: firmantes.map((x) => x.nombre), sinRevisor: true });
@@ -870,7 +870,7 @@ export class CircuitoCotizacionService {
     throw new ForbiddenException(motivo);
   }
 
-  /** El Jefe de la Sección Ventas aprueba la revisión: la cotización pasa a firma del Jefe DCO. */
+  /** El Jefe de Ventas aprueba la revisión: la cotización pasa a firma del Jefe DCO. */
   async aprobarRevision(req: any, id: string, comentario?: string | null) {
     const tenantId = this.tenant(req);
     const c = await this.cot(id, tenantId);
@@ -897,7 +897,7 @@ export class CircuitoCotizacionService {
     return { ok: true, mensaje: `Revisión aprobada. Cotización ${c.codigo} enviada a firma de ${firmantes.map((x) => x.nombre).join(", ") || "el Jefe DCO"}.` };
   }
 
-  /** El Jefe de la Sección Ventas devuelve la cotización al ejecutivo con observaciones. */
+  /** El Jefe de Ventas devuelve la cotización al ejecutivo con observaciones. */
   async devolverRevision(req: any, id: string, motivo: string) {
     const tenantId = this.tenant(req);
     const c = await this.cot(id, tenantId);

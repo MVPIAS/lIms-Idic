@@ -59,6 +59,22 @@ const INFO_MUESTREO = {
   descripcion: "Toma las muestras en terreno, completa el formulario de muestreo (NCh 43/44) y las entrega al laboratorio.",
 };
 
+/**
+ * Jefe de Ventas (rol JEFE_VENTAS, align_jefe_ventas_1012.sql): revisa la
+ * cotización antes de la firma del Jefe DCO. Su perfil de bandeja es el
+ * comercial (o el de jefatura de sección si además es titular de SVT), pero la
+ * insignia dice el cargo con el literal del IDIC.
+ */
+const INFO_JEFE_VENTAS = {
+  etiqueta: "Jefe de Ventas",
+  descripcion: "Revisa las cotizaciones de la Sección Ventas antes de la firma del Jefe del Departamento Comercial: aprueba la revisión o la devuelve con observaciones.",
+};
+
+/** ¿Tiene el rol Jefe de Ventas? */
+export function esJefeVentas(roles: string[] = []): boolean {
+  return roles.some((r) => String(r).toUpperCase() === "JEFE_VENTAS");
+}
+
 /** Rol de la Sección Muestreo sin el de Comercial (B-070). */
 export function esSoloMuestreo(roles: string[] = []): boolean {
   const rs = roles.map((r) => String(r).toUpperCase());
@@ -70,6 +86,7 @@ export function infoPerfil(perfil: Perfil | string, roles: string[] = []): { eti
   const base = PERFIL_INFO[perfil as Perfil] ?? { etiqueta: String(perfil), descripcion: "" };
   // B-070: la Sección Muestreo cae en el perfil COMERCIAL (alcance global) pero no es Comercial.
   if (perfil === "COMERCIAL" && esSoloMuestreo(roles)) return INFO_MUESTREO;
+  if ((perfil === "COMERCIAL" || perfil === "JEFE_SECCION") && esJefeVentas(roles)) return INFO_JEFE_VENTAS;
   if (perfil !== "ANALISTA") return base;
   const rs = roles.map((r) => String(r).toUpperCase());
   if (rs.includes("ANALISTA")) return base;
@@ -163,6 +180,7 @@ export function perfilDesdeRoles(roles: string[]): Perfil {
   if (r.has("SUPERADMIN") || r.has("ADMIN")) return "ADMIN";
   if (r.has("DIRECTOR")) return "DIRECTOR";
   if (r.has("JEFE_LAB")) return "JEFE_LAB";
+  if (r.has("JEFE_VENTAS")) return "COMERCIAL";
   if (r.has("ANALISTA_SR") || r.has("TECNICO")) return "ANALISTA";
   if (r.has("CALIDAD")) return "CALIDAD";
   if (r.has("COBRANZA")) return "FINANZAS";

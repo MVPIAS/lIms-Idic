@@ -305,7 +305,7 @@ export const adminApi = {
   cambiosFirmas: (d: { motivo: string; crear?: ReglaInput[]; actualizar?: { id: string; datos: ReglaInput }[]; eliminar?: string[] }) =>
     post<{ ok: boolean }>("/firmas-matriz/cambios", d),
   /** Pasos de firma que hoy nadie activo puede firmar (aviso de la matriz). Solo lectura. */
-  firmasSinFirmante: () => get<{ aviso: string; data: PasoSinFirmante[] }>("/firmas-matriz/sin-firmante"),
+  firmasSinFirmante: () => get<{ aviso: string; data: PasoSinFirmante[]; opcionales?: PasoSinFirmante[] }>("/firmas-matriz/sin-firmante"),
   resolverFirmas: (tipoDocumento: string, unidadId: string) =>
     get<any>(`/firmas-matriz/resolver${qs({ tipoDocumento, unidadId })}`).then((x) => adaptarResolver(x)),
 
@@ -455,6 +455,8 @@ export interface PasoSinFirmante {
   rol: { codigo: string; nombre: string };
   unidadPaso: { id: string; codigo: string; nombre: string } | null;
   motivo: string;
+  /** Solo en `opcionales`: por qué el paso no detiene el documento (p. ej. la revisión de la cotización). */
+  nota?: string;
 }
 
 export const TIPO_DOCUMENTO = Object.fromEntries(TIPOS_DOCUMENTO.map((t) => [t.value, t])) as Record<TipoDocumento, (typeof TIPOS_DOCUMENTO)[number]>;
