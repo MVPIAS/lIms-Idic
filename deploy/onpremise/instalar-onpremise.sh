@@ -22,6 +22,16 @@ KIT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 COMPOSE="docker compose -f $APP_DIR/docker-compose.onpremise.yml --env-file $APP_DIR/.env"
 LOG_FILE="/var/log/lims-instalacion-$(date +%Y%m%d-%H%M%S).log"
 
+# Funciones compartidas con actualizar-lims.sh y cambiar-red.sh (registro de
+# SQL aplicados, edición del .env).
+if [ -r "$KIT_DIR/lib/comun-lims.sh" ]; then
+  # shellcheck source=lib/comun-lims.sh
+  . "$KIT_DIR/lib/comun-lims.sh"
+else
+  echo "ERROR: falta $KIT_DIR/lib/comun-lims.sh. ¿Kit incompleto? Regenérelo con exportar-imagenes.sh." >&2
+  exit 1
+fi
+
 AUTOFIRMADO="no"
 CON_DEMO="no"
 SOLO_VERIFICAR="no"
@@ -145,6 +155,13 @@ cp "$KIT_DIR/GUIA_ONPREMISE.md" "$APP_DIR/" 2>/dev/null || true
 # operador la necesita en el sitio para las restauraciones a un instante.
 cp "$KIT_DIR/PITR.md" "$APP_DIR/" 2>/dev/null || true
 chmod +x "$APP_DIR"/scripts/backup/*.sh "$APP_DIR"/scripts/metabase/*.sh "$APP_DIR"/monitorizacion/*.sh 2>/dev/null || true
+# Guiones de operación en el propio servidor: actualizar-lims.sh --vuelta-atras
+# y cambiar-red.sh tienen que estar a mano aunque el disco del kit ya no esté.
+mkdir -p "$APP_DIR/deploy/lib"
+cp "$KIT_DIR/lib/comun-lims.sh" "$APP_DIR/deploy/lib/"
+for g in actualizar-lims.sh cambiar-red.sh endurecer-servidor.sh; do
+  [ -f "$KIT_DIR/$g" ] && install -m 750 "$KIT_DIR/$g" "$APP_DIR/deploy/$g"
+done
 [ -f "$APP_DIR/scripts/metabase/crear-usuario-lectura.sh" ] \
   || warn "El kit no trae scripts/metabase/crear-usuario-lectura.sh (kit anterior): el BI no podrá habilitar lims_lectura. Regenere el kit."
 ok "Código, SQL y configuración desplegados"
@@ -179,17 +196,8 @@ else
 fi
 
 # Fija VAR=valor en el .env (reemplaza la línea, activa o comentada, o la añade).
-# No imprime el valor: se usa también con secretos.
-fijar_env() {
-  local var="$1" valor="$2"
-  if grep -qE "^${var}=" "$APP_DIR/.env"; then
-    sed -i "s|^${var}=.*|${var}=${valor}|" "$APP_DIR/.env"
-  elif grep -qE "^# ?${var}=" "$APP_DIR/.env"; then
-    sed -i "0,/^# \?${var}=.*/s||${var}=${valor}|" "$APP_DIR/.env"
-  else
-    printf '%s=%s\n' "$var" "$valor" >> "$APP_DIR/.env"
-  fi
-}
+# No imprime el valor: se usa también con secretos. Ver lib/comun-lims.sh.
+fijar_env() { lims_fijar_env "$APP_DIR/.env" "$1" "$2"; }
 
 # Contraseña del usuario de solo lectura del BI (lims_lectura). Un .env de una
 # versión anterior puede no traerla: se genera aquí, sin mostrarla.
@@ -523,13 +531,7 @@ psql_run() { $COMPOSE exec -T postgres psql -v ON_ERROR_STOP=1 -U "$POSTGRES_USE
 
 # Registro de scripts aplicados: hace la instalación idempotente y deja
 # constancia auditable de qué se aplicó, cuándo y con qué checksum.
-psql_run -q -c "
-  CREATE TABLE IF NOT EXISTS _lims_instalacion (
-    fichero     TEXT PRIMARY KEY,
-    sha256      TEXT NOT NULL,
-    aplicado_en TIMESTAMPTZ NOT NULL DEFAULT now(),
-    version     TEXT
-  );" >/dev/null
+rsql_preparar_tabla
 
 # ORDEN CRÍTICO: se lee de packages/db/ORDEN_SQL.txt, la MISMA fuente que usa
 # provision.sh en preproducción. Así los dos despliegues no pueden divergir (la
@@ -546,9 +548,9 @@ ORDEN_SQL="$SQL_DIR/ORDEN_SQL.txt"
 [ -r "$ORDEN_SQL" ] || fatal "Falta $ORDEN_SQL. ¿Kit incompleto o anterior a la versión actual?"
 MODO_SQL="sin-demo"; [ "$CON_DEMO" = "si" ] && MODO_SQL="demo"
 LISTA=()
-while IFS= read -r nombre; do
-  [ -n "$nombre" ] && LISTA+=("$SQL_DIR/$nombre")
-done < <(ORDEN_SQL="$ORDEN_SQL" bash "$APP_DIR/scripts/orden-sql.sh" "$MODO_SQL")
+while IFS= read -r ruta; do
+  [ -n "$ruta" ] && LISTA+=("$ruta")
+done < <(rsql_lista_orden "$SQL_DIR" "$APP_DIR/scripts/orden-sql.sh" "$MODO_SQL")
 [ "${#LISTA[@]}" -gt 0 ] || fatal "ORDEN_SQL.txt no produjo ningún fichero para el modo $MODO_SQL."
 
 # El kit tiene que traer TODOS los ficheros del manifiesto. Antes, uno ausente
@@ -565,8 +567,8 @@ ok "Manifiesto SQL: ${#LISTA[@]} ficheros en modo $MODO_SQL"
 APLICADOS=0; OMITIDOS=0; ERRORES_SQL=0; FICHEROS_CON_ERROR=()
 for f in "${LISTA[@]}"; do
   nombre="$(basename "$f")"
-  suma="$(sha256sum "$f" | cut -d' ' -f1)"
-  previo="$(psql_run -tAq -c "SELECT sha256 FROM _lims_instalacion WHERE fichero='$nombre'" 2>/dev/null | tr -d '[:space:]' || true)"
+  suma="$(rsql_sha "$f")"
+  previo="$(rsql_previo "$nombre")"
   if [ "$previo" = "$suma" ]; then
     printf '    · %-32s (ya aplicado, sin cambios)\n' "$nombre" | tee -a "$LOG_FILE"
     OMITIDOS=$((OMITIDOS+1)); continue
@@ -577,7 +579,7 @@ for f in "${LISTA[@]}"; do
   # siempre por los align_*.sql, que son aditivos e idempotentes.
   if [ "$nombre" = "schema.sql" ] && [ -n "$previo" ]; then
     printf '    · %-32s (base ya creada: los cambios llegan por align_*)\n' "$nombre" | tee -a "$LOG_FILE"
-    psql_run -q -c "UPDATE _lims_instalacion SET sha256='$suma', version='${LIMS_VERSION}' WHERE fichero='$nombre';" >/dev/null
+    rsql_registrar "$nombre" "$suma" "${LIMS_VERSION}"
     OMITIDOS=$((OMITIDOS+1)); continue
   fi
   [ -n "$previo" ] && log "    $nombre ha cambiado desde la última instalación: se reaplica"
@@ -601,10 +603,7 @@ for f in "${LISTA[@]}"; do
       fi
     fi
     rm -f "$SALIDA_SQL"
-    psql_run -q -c "INSERT INTO _lims_instalacion (fichero, sha256, version)
-                    VALUES ('$nombre','$suma','${LIMS_VERSION}')
-                    ON CONFLICT (fichero) DO UPDATE
-                      SET sha256=EXCLUDED.sha256, aplicado_en=now(), version=EXCLUDED.version;" >/dev/null
+    rsql_registrar "$nombre" "$suma" "${LIMS_VERSION}"
     APLICADOS=$((APLICADOS+1))
   else
     cat "$SALIDA_SQL" >>"$LOG_FILE"; rm -f "$SALIDA_SQL"

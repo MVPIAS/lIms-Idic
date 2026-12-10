@@ -228,9 +228,16 @@ cp -r "$AQUI/systemd"                 "$KIT_DIR/conf/"
 cp "$AQUI/instalar-onpremise.sh"      "$KIT_DIR/"
 # Endurecimiento opcional del sistema operativo (pentest INF-37..47).
 cp "$AQUI/endurecer-servidor.sh"      "$KIT_DIR/"
+# Funciones comunes (las carga el instalador) y guiones de operación: el
+# instalador los deja en /opt/lims-idic/deploy para actualizar por disco,
+# volver atrás y cambiar la red sin depender del kit.
+cp -r "$AQUI/lib"                     "$KIT_DIR/"
+cp "$AQUI/actualizar-lims.sh"         "$KIT_DIR/"
+cp "$AQUI/cambiar-red.sh"             "$KIT_DIR/"
 cp "$AQUI/GUIA_ONPREMISE.md"          "$KIT_DIR/"
 cp "$AQUI/PITR.md"                    "$KIT_DIR/"
-chmod +x "$KIT_DIR/instalar-onpremise.sh" "$KIT_DIR/endurecer-servidor.sh" "$KIT_DIR"/codigo/scripts/backup/*.sh \
+chmod +x "$KIT_DIR/instalar-onpremise.sh" "$KIT_DIR/endurecer-servidor.sh" \
+         "$KIT_DIR/actualizar-lims.sh" "$KIT_DIR/cambiar-red.sh" "$KIT_DIR"/codigo/scripts/backup/*.sh \
          "$KIT_DIR"/codigo/scripts/metabase/*.sh "$KIT_DIR"/codigo/scripts/metabase/*.py \
          "$KIT_DIR"/conf/monitorizacion/*.sh 2>/dev/null || true
 ok "configuración, guía e instalador"
