@@ -129,6 +129,10 @@ model Usuario {
   // contraseña en el LIMS). departamento = atributo «department» del directorio.
   origen           String    @default("LOCAL") @db.VarChar(10)
   departamento     String?   @db.VarChar(200)
+  // align_usuarios_plantilla_1012.sql · perfil de ejemplo para «Copiar accesos de…»:
+  // no es una persona, no inicia sesión (sin contraseña, estado 'plantilla') ni
+  // figura como firmante, en bandejas ni en selectores de personas.
+  esPlantilla      Boolean   @default(false) @map("es_plantilla")
   createdAt        DateTime  @default(now()) @map("created_at") @db.Timestamptz
   updatedAt        DateTime  @default(now()) @map("updated_at") @db.Timestamptz
   deletedAt        DateTime? @map("deleted_at") @db.Timestamptz

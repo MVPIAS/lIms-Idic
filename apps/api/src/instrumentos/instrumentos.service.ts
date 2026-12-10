@@ -249,7 +249,7 @@ export class InstrumentosService implements OnModuleInit, OnModuleDestroy {
       if (d.unidadId && e[0].unidad_id && e[0].unidad_id !== d.unidadId) throw new BadRequestException("El equipo es de otro laboratorio.");
     }
     if (d.responsableId) {
-      const u = await this.prisma.$queryRawUnsafe<any[]>(`SELECT 1 FROM usuario WHERE id = $1::uuid AND tenant_id = $2::uuid AND deleted_at IS NULL`, d.responsableId, tenantId);
+      const u = await this.prisma.$queryRawUnsafe<any[]>(`SELECT 1 FROM usuario WHERE id = $1::uuid AND tenant_id = $2::uuid AND deleted_at IS NULL AND NOT es_plantilla`, d.responsableId, tenantId);
       if (!u[0]) throw new BadRequestException("El responsable no existe.");
     }
     const args = [tenantId, d.nombre, d.descripcion, d.equipoId, d.unidadId, d.formato, d.separador, d.decimal, d.filaCabecera, d.elementoRegistro, d.colMuestra, d.colEnsayo, d.colValor, d.colUnidad, d.colFecha, d.ensayoFijo, JSON.stringify(d.equivalencias), d.carpeta, d.responsableId, d.activo];

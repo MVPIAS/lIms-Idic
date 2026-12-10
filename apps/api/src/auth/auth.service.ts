@@ -192,6 +192,10 @@ export class AuthService {
         username,
         deletedAt: null,
         estado: "activo",
+        // Un usuario plantilla (perfil de ejemplo para copiar accesos) nunca
+        // entra: además de no tener contraseña ni estado 'activo' (restricción
+        // usuario_plantilla_sin_ingreso), se excluye aquí de forma explícita.
+        esPlantilla: false,
       },
     });
 
@@ -300,6 +304,13 @@ export class AuthService {
 
     if (existente) {
       traza.usuario = { id: existente.id, tenantId: existente.tenantId };
+      // Un usuario plantilla no es una persona: aunque el dominio tuviera una
+      // cuenta con ese nombre, no entra (ni se convierte en ficha del dominio).
+      if (esCuentaPlantilla(existente)) {
+        await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
+        traza.motivo = "Usuario plantilla: no inicia sesión";
+        throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
+      }
       // Una cuenta local (p. ej. desactivada) no se convierte en cuenta del directorio.
       if (origenDe(existente) !== "AD") {
         await argon2.verify(DUMMY_ARGON2_HASH, password).catch(() => false);
@@ -416,6 +427,11 @@ export class AuthService {
     totp: string | undefined,
     traza: Traza,
   ) {
+    // Última barrera antes de emitir tokens: un usuario plantilla nunca recibe sesión.
+    if (esCuentaPlantilla(usuario as { esPlantilla?: boolean; estado?: string })) {
+      traza.motivo = "Usuario plantilla: no inicia sesión";
+      throw new UnauthorizedException(MENSAJE_INGRESO_FALLIDO);
+    }
     // Segundo factor (TOTP). Solo se exige a usuarios con 2FA activo, por lo que
     // el flujo de quienes no lo tienen (p. ej. el admin actual) no cambia.
     if (usuario.totpActivo) {
@@ -739,7 +755,7 @@ export class AuthService {
       // Invalidación por logout: si el usuario cerró sesión (tokenVersion++),
       // los refresh tokens previos dejan de renovar. Cierra la ventana de 7d.
       const usuario = await this.prisma.usuario.findFirst({
-        where: { id: payload.sub, deletedAt: null, estado: "activo" },
+        where: { id: payload.sub, deletedAt: null, estado: "activo", esPlantilla: false },
         select: { tokenVersion: true, debeCambiarPassword: true },
       });
       if (!usuario || (usuario.tokenVersion ?? 0) !== (payload.tv ?? 0)) {
@@ -976,6 +992,14 @@ export class AuthService {
     });
     return { ok: true };
   }
+}
+
+/**
+ * Usuario plantilla (align_usuarios_plantilla_1012.sql): perfil de ejemplo para
+ * «Copiar accesos de…». No es una persona y nunca inicia sesión.
+ */
+export function esCuentaPlantilla(u: { esPlantilla?: boolean | null; estado?: string | null } | null | undefined): boolean {
+  return !!u && (u.esPlantilla === true || u.estado === "plantilla");
 }
 
 /** Origen de la ficha (usuario.origen, align_ad_0212.sql): todo lo que no sea AD es local. */

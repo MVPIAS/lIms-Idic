@@ -73,6 +73,14 @@ function tenantDe(req: any): string | undefined {
   return req?.user?.tenantId;
 }
 
+/**
+ * ¿Puede esta persona firmar (figurar como responsable de un paso)? Activa, no
+ * borrada y que no sea un usuario plantilla (align_usuarios_plantilla_1012.sql).
+ */
+export function puedeFirmar(u: { estado?: string | null; deletedAt?: Date | null; esPlantilla?: boolean | null }): boolean {
+  return !u.deletedAt && u.estado === "activo" && !u.esPlantilla;
+}
+
 /** Carga los datos y aplica el resolver puro (firmas-resolver.ts). */
 @Injectable()
 export class FirmasMatrizService {
@@ -124,25 +132,26 @@ export class FirmasMatrizService {
     const [jefes, tenencias] = await Promise.all([
       this.prisma.unidadJefe.findMany({
         where: tenantId ? { tenantId } : {},
-        select: { unidadId: true, usuarioId: true, rol: true, usuario: { select: { nombreCompleto: true, estado: true, deletedAt: true } } },
+        select: { unidadId: true, usuarioId: true, rol: true, usuario: { select: { nombreCompleto: true, estado: true, deletedAt: true, esPlantilla: true } } },
       }),
       this.prisma.usuarioRol.findMany({
-        where: { usuario: { deletedAt: null, estado: "activo", ...(tenantId ? { tenantId } : {}) } },
+        // Un usuario plantilla (perfil de ejemplo) nunca firma: estado 'plantilla' y, además, esPlantilla.
+        where: { usuario: { deletedAt: null, estado: "activo", esPlantilla: false, ...(tenantId ? { tenantId } : {}) } },
         select: {
           usuarioId: true,
           unidadId: true,
           vigenteDesde: true,
           vigenteHasta: true,
-          usuario: { select: { nombreCompleto: true } },
+          usuario: { select: { nombreCompleto: true, estado: true, esPlantilla: true } },
           rol: { select: { codigo: true, aliasDe: true } },
         },
       }),
     ]);
     return {
       jefes: jefes
-        .filter((j) => !j.usuario.deletedAt && j.usuario.estado === "activo")
+        .filter((j) => puedeFirmar(j.usuario))
         .map((j) => ({ unidadId: j.unidadId, usuarioId: j.usuarioId, nombre: j.usuario.nombreCompleto, rol: j.rol })),
-      tenencias: tenencias.map((t) => ({
+      tenencias: tenencias.filter((t) => puedeFirmar({ ...t.usuario, deletedAt: null })).map((t) => ({
         usuarioId: t.usuarioId,
         nombre: t.usuario.nombreCompleto,
         rolCodigo: t.rol.codigo,

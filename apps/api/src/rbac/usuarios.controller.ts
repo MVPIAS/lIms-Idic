@@ -56,7 +56,8 @@ const UsuarioCreate = z
       .trim()
       .min(3, "El usuario debe tener al menos 3 caracteres.")
       .max(60)
-      .regex(/^[a-zA-Z0-9._-]+$/, "El usuario solo admite letras, números, punto, guion y guion bajo."),
+      .regex(/^[a-zA-Z0-9._-]+$/, "El usuario solo admite letras, números, punto, guion y guion bajo.")
+      .refine((v) => !esNombrePlantilla(v), "Los nombres «plantilla.…» están reservados para los usuarios plantilla."),
     nombreCompleto: z.string().trim().min(2).max(200).optional(),
     /** Alias de nombreCompleto (pantalla de Administración). */
     nombre: z.string().trim().min(2).max(200).optional(),
@@ -142,6 +143,8 @@ const SELECT_USUARIO = {
   // align_ad_0212.sql · LOCAL o AD (ficha creada por el ingreso con el Active Directory).
   origen: true,
   departamento: true,
+  // align_usuarios_plantilla_1012.sql · perfil de ejemplo para «Copiar accesos de…».
+  esPlantilla: true,
 } as const;
 
 const INCLUDE_ASIGNACIONES = {
@@ -202,6 +205,26 @@ function aDto(u: any, d?: Delegacion, delegables?: ReadonlySet<string>) {
 
 function tenantDe(req: any): string | undefined {
   return req?.user?.tenantId;
+}
+
+/** Prefijo reservado a los usuarios plantilla (align_usuarios_plantilla_1012.sql). */
+export function esNombrePlantilla(username: string): boolean {
+  return /^plantilla\./i.test(username.trim());
+}
+
+/**
+ * Un usuario plantilla no es una persona: no tiene contraseña, estado ni
+ * bloqueo que gestionar (la base lo impide: usuario_plantilla_sin_ingreso), no
+ * reemplaza ni es reemplazado, y solo Administración ajusta sus roles (los usan
+ * todos los departamentos). Lanza 400/403 con el motivo.
+ */
+export function exigirNoPlantilla(u: { esPlantilla?: boolean | null }, que: string): void {
+  if (u?.esPlantilla) throw new BadRequestException(`Es un usuario plantilla (perfil de ejemplo, no una persona): ${que}.`);
+}
+function exigirPlantillaSoloAdmin(d: Delegacion, u: { esPlantilla?: boolean | null }): void {
+  if (u?.esPlantilla && d.modo !== "total") {
+    throw new ForbiddenException("Los usuarios plantilla los ajusta Administración: los usan todos los departamentos.");
+  }
 }
 
 /**
@@ -295,6 +318,7 @@ export class UsuariosController {
     @Query("rolId") rolId?: string,
     @Query("activo") activo?: string,
     @Query("limit") limit?: string,
+    @Query("plantilla") plantilla?: string,
   ) {
     const tenantId = tenantDe(req);
     // Las cuentas de servicio de los tokens de integración (estado «servicio») se
@@ -323,6 +347,10 @@ export class UsuariosController {
     if (filtros.length) where.AND = filtros;
     if (activo === "true") where.estado = "activo";
     else if (activo === "false") where.estado = { not: "activo" };
+    // Plantillas (perfiles de ejemplo): ?plantilla=solo las lista; ?plantilla=no las excluye.
+    // Sin el parámetro vienen todas y la pantalla las separa con el filtro «Plantillas».
+    if (plantilla === "solo" || plantilla === "true") where.esPlantilla = true;
+    else if (plantilla === "no" || plantilla === "false") where.esPlantilla = false;
 
     // Contrato §4.7.6 (≥ 1000 usuarios): la pantalla de Administración carga la
     // lista entera y filtra en el navegador; el tope por defecto cubre 5000.
@@ -479,6 +507,9 @@ export class UsuariosController {
     const dto = UsuarioUpdate.parse(body);
     const tenantId = tenantDe(req);
     const actual = await this.cargar(id, tenantId);
+    if (actual.esPlantilla && (dto.estado !== undefined || dto.activo !== undefined)) {
+      exigirNoPlantilla(actual, "no se activa, desactiva ni bloquea (nunca inicia sesión)");
+    }
 
     const data: any = {};
     if (dto.nombreCompleto !== undefined) data.nombreCompleto = dto.nombreCompleto;
@@ -520,7 +551,7 @@ export class UsuariosController {
   @Delete(":id")
   async eliminar(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
     if (req?.user?.sub === id) throw new BadRequestException("No puede desactivar su propia cuenta.");
-    await this.cargar(id, tenantDe(req));
+    exigirNoPlantilla(await this.cargar(id, tenantDe(req)), "no se desactiva (nunca inicia sesión); si sobra, quítele los roles");
     const u = await this.prisma.usuario.update({
       where: { id },
       data: { estado: "inactivo", tokenVersion: { increment: 1 }, updatedAt: new Date() },
@@ -535,6 +566,7 @@ export class UsuariosController {
     const dto = AsignacionCreate.parse(body);
     const d = await this.deleg.usuarios(req);
     const usuario = await this.cargar(id, tenantDe(req));
+    exigirPlantillaSoloAdmin(d, usuario);
     const unidadId = dto.unidadId ?? null;
     await this.exigirAsignacion(d, id, dto.rolId, unidadId, usuario.tenantId);
     await this.validarAsignacion(dto.rolId, unidadId, usuario.tenantId);
@@ -596,6 +628,7 @@ export class UsuariosController {
   ) {
     const d = await this.deleg.usuarios(req);
     const usuario = await this.cargar(id, tenantDe(req));
+    exigirPlantillaSoloAdmin(d, usuario);
     const a = await this.prisma.usuarioRol.findFirst({ where: { id: asignacionId, usuarioId: id }, include: INCLUDE_ASIGNACIONES.usuarioRoles.include });
     if (!a) throw new NotFoundException(`asignación ${asignacionId} no encontrada`);
     await this.exigirAsignacion(d, id, a.rolId, a.unidadId ?? null, usuario.tenantId);
@@ -624,6 +657,7 @@ export class UsuariosController {
     const dto = VigenciaUpdate.parse(body ?? {});
     const d = await this.deleg.usuarios(req);
     const usuario = await this.cargar(id, tenantDe(req));
+    exigirPlantillaSoloAdmin(d, usuario);
     const a = await this.prisma.usuarioRol.findFirst({ where: { id: asignacionId, usuarioId: id }, include: INCLUDE_ASIGNACIONES.usuarioRoles.include });
     if (!a) throw new NotFoundException(`asignación ${asignacionId} no encontrada`);
     await this.exigirAsignacion(d, id, a.rolId, a.unidadId ?? null, usuario.tenantId);
@@ -658,6 +692,7 @@ export class UsuariosController {
   @Post(":id/desbloquear")
   async desbloquear(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
     const u = await this.cargar(id, tenantDe(req));
+    exigirNoPlantilla(u, "no tiene bloqueo que quitar");
     await this.prisma.usuario.update({
       where: { id },
       data: { intentosFallidos: 0, ...(u.estado === "bloqueado" ? { estado: "activo" } : {}), updatedAt: new Date() },
@@ -669,6 +704,7 @@ export class UsuariosController {
   @Post(":id/reset-password")
   async resetPassword(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
     const actual = await this.cargar(id, tenantDe(req));
+    exigirNoPlantilla(actual, "no tiene contraseña ni puede tenerla");
     if (actual.origen === "AD") {
       throw new BadRequestException(
         "Esta persona entra con su cuenta del dominio: la contraseña la cambia TI en el Active Directory, no el LIMS.",
@@ -726,6 +762,8 @@ export class UsuariosController {
     if (d.modo === "departamento" && d.actorId === id) throw new ForbiddenException("No puede asignarse un reemplazo a sí mismo: lo hace Administración.");
     const usuario = await this.cargar(id, tenantId);
     const reemplazado = await this.cargar(dto.reemplazadoId, tenantId);
+    exigirNoPlantilla(usuario, "no reemplaza a nadie; use «Copiar accesos de…» en la ficha de la persona");
+    exigirNoPlantilla(reemplazado, "no se reemplaza; use «Copiar accesos de…» en la ficha de la persona");
     // Delegada: la persona reemplazada tiene que tener roles en su rama.
     if (d.modo === "departamento") this.exigirPersona(d, reemplazado, false);
     const ahora = new Date();
@@ -837,6 +875,7 @@ export class UsuariosController {
     const tenantId = tenantDe(req);
     const d = await this.deleg.usuarios(req);
     const usuario = await this.cargar(id, tenantId);
+    exigirPlantillaSoloAdmin(d, usuario);
     if (d.modo === "departamento") this.exigirPersona(d, usuario, true);
     const permiso = dto.permisoId
       ? await this.prisma.permiso.findUnique({ where: { id: dto.permisoId } })

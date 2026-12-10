@@ -178,6 +178,7 @@ export class RespaldosService implements OnModuleInit, OnModuleDestroy {
            JOIN permiso p ON p.id = up.permiso_id AND p.codigo = 'admin.respaldos'
           WHERE up.efecto = 'CONCEDER' AND up.vigente_desde <= now() AND (up.vigente_hasta IS NULL OR up.vigente_hasta > now())
        ) x
+       JOIN usuario ux ON ux.id = x.id AND ux.deleted_at IS NULL AND ux.estado = 'activo' AND NOT ux.es_plantilla
        WHERE NOT EXISTS (SELECT 1 FROM usuario_permiso up JOIN permiso p ON p.id = up.permiso_id AND p.codigo = 'admin.respaldos'
                           WHERE up.usuario_id = x.id AND up.efecto = 'NEGAR' AND up.unidad_id IS NULL
                             AND up.vigente_desde <= now() AND (up.vigente_hasta IS NULL OR up.vigente_hasta > now()))`,

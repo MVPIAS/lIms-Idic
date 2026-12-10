@@ -842,7 +842,7 @@ export class GestorDocumentalService {
     const ids = [...new Set(lista.map((a) => a.usuarioId))];
     if (ids.length) {
       const ok = await this.prisma.$queryRawUnsafe<any[]>(
-        `SELECT count(*)::int AS n FROM usuario WHERE id = ANY($1::uuid[]) AND tenant_id = $2::uuid`, ids, k.tenantId);
+        `SELECT count(*)::int AS n FROM usuario WHERE id = ANY($1::uuid[]) AND tenant_id = $2::uuid AND NOT es_plantilla`, ids, k.tenantId);
       if (ok[0].n !== ids.length) throw new BadRequestException("Algún usuario no existe.");
     }
     const restringido = verdadero(b?.restringido);

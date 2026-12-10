@@ -240,7 +240,8 @@ export class UnidadesController {
     const ids = [dto.titularId, dto.subroganteId].filter((x): x is string => !!x);
     if (ids.length) {
       const n = await this.prisma.usuario.count({
-        where: { id: { in: ids }, deletedAt: null, tenantId: unidad.tenantId },
+        // Una plantilla (perfil de ejemplo) nunca dirige una unidad.
+        where: { id: { in: ids }, deletedAt: null, esPlantilla: false, tenantId: unidad.tenantId },
       });
       if (n !== new Set(ids).size) throw new BadRequestException("Usuario titular/subrogante no existe");
     }

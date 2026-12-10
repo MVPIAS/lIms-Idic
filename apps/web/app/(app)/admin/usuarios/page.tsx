@@ -6,6 +6,10 @@
  * Datos · Roles y alcance (asignaciones rol+unidad, subrogancias con fecha) · Permisos
  * puntuales · Acciones (activar/desactivar, restablecer contraseña).
  *
+ * Usuarios plantilla (perfiles de ejemplo, align_usuarios_plantilla_1012.sql):
+ * no son personas ni inician sesión; salen solo con el filtro «Plantillas» y con
+ * la insignia «Plantilla». Sirven de origen en la pestaña «Copiar accesos».
+ *
  * Administración delegada (admin.usuarios.departamento, jefe de departamento):
  * la misma pantalla, acotada a las personas de su departamento, con solo los
  * roles que puede asignar y sin alta de cuentas, datos, contraseñas ni bloqueos.
@@ -15,7 +19,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import DataTable, { type DataColumn } from "@/components/DataTable";
 import {
   ALCANCE, NIVELES_ROL, NIVEL_ROL, adminApi, descendientes, fechaCorta, metaTipo, rolesAsignables, textoAlcance, vigente,
-  type Asignacion, type Delegacion, type PermisoCatalogo, type PermisoPuntual, type Rol, type Unidad, type Usuario,
+  type Asignacion, type Delegacion, type OrigenCopia, type PermisoCatalogo, type PermisoPuntual, type PlanCopia, type Rol, type Unidad, type Usuario,
 } from "@/lib/admin";
 import {
   AdminGuard, CabeceraAdmin, Campo, Drawer, EstadoError, EstadoVacio, IconoUnidad, SkeletonLineas,
@@ -57,7 +61,7 @@ function Usuarios() {
   const [fUnidad, setFUnidad] = useState<string | null>(null);
   const [conDependientes, setConDependientes] = useState(true);
   const [fRol, setFRol] = useState("");
-  const [fEstado, setFEstado] = useState<"todos" | "activos" | "inactivos" | "bloqueados">("activos");
+  const [fEstado, setFEstado] = useState<"todos" | "activos" | "inactivos" | "bloqueados" | "plantillas">("activos");
   const [fSinRol, setFSinRol] = useState(false);
   // Fichas creadas por el Active Directory que esperan su perfil.
   const [fSinPerfil, setFSinPerfil] = useState(false);
@@ -73,6 +77,7 @@ function Usuarios() {
     if (p.get("sinRol") === "1") { setFSinRol(true); setFEstado("todos"); }
     if (p.get("sinPerfil") === "1") setFSinPerfil(true);
     if (p.get("estado") === "bloqueado") setFEstado("bloqueados");
+    else if (p.get("estado") === "plantillas") setFEstado("plantillas");
     else if (p.get("estado") === "inactivos") setFEstado("inactivos");
   }, []);
 
@@ -81,9 +86,10 @@ function Usuarios() {
   const rolPorId = useMemo(() => new Map(listaRoles.map((r) => [r.id, r])), [listaRoles]);
 
   const filtrados = useMemo(() => {
-    let out = usuarios.data ?? [];
+    // Las plantillas no son personas: solo salen con el filtro «Plantillas» (y no cuentan en los demás).
+    let out = (usuarios.data ?? []).filter((u) => (fEstado === "plantillas") === !!u.esPlantilla);
     if (fEstado === "bloqueados") out = out.filter((u) => u.bloqueado);
-    else if (fEstado !== "todos") out = out.filter((u) => u.activo === (fEstado === "activos"));
+    else if (fEstado === "activos" || fEstado === "inactivos") out = out.filter((u) => u.activo === (fEstado === "activos"));
     if (fSinRol) out = out.filter((u) => u.asignaciones.length === 0);
     if (fSinPerfil) out = out.filter((u) => u.origen === "AD" && u.sinPerfil);
     if (fRol) out = out.filter((u) => u.asignaciones.some((a) => a.rol.id === fRol));
@@ -94,7 +100,8 @@ function Usuarios() {
     }
     return out;
   }, [usuarios.data, fEstado, fRol, fSinRol, fSinPerfil, fUnidad, conDependientes, listaUnidades]);
-  const nSinPerfil = useMemo(() => (usuarios.data ?? []).filter((u) => u.origen === "AD" && u.sinPerfil && u.activo).length, [usuarios.data]);
+  const nSinPerfil = useMemo(() => (usuarios.data ?? []).filter((u) => u.origen === "AD" && u.sinPerfil && u.activo && !u.esPlantilla).length, [usuarios.data]);
+  const nPlantillas = useMemo(() => (usuarios.data ?? []).filter((u) => u.esPlantilla).length, [usuarios.data]);
 
   const sel = selId ? (usuarios.data ?? []).find((u) => u.id === selId) ?? (externo?.id === selId ? externo : null) : null;
 
@@ -116,7 +123,8 @@ function Usuarios() {
       render: (u: Usuario) => (
         <span className="inline-flex items-center gap-1">
           <span className="codigo">{u.username}</span>
-          {u.origen === "AD" && <span className="pill gray" title="Entra con su cuenta del dominio (Active Directory)">Dominio</span>}
+          {u.esPlantilla && <span className="pill purple" title="Perfil de ejemplo para «Copiar accesos de…». No es una persona y no inicia sesión.">Plantilla</span>}
+          {u.origen === "AD" && !u.esPlantilla && <span className="pill gray" title="Entra con su cuenta del dominio (Active Directory)">Dominio</span>}
         </span>
       ),
     },
@@ -134,8 +142,10 @@ function Usuarios() {
       ),
     },
     {
-      key: "activo", label: "Estado", value: (u: Usuario) => (u.bloqueado ? "Bloqueado" : u.activo ? "Activo" : "Inactivo"),
-      render: (u: Usuario) => u.bloqueado
+      key: "activo", label: "Estado", value: (u: Usuario) => (u.esPlantilla ? "Plantilla" : u.bloqueado ? "Bloqueado" : u.activo ? "Activo" : "Inactivo"),
+      render: (u: Usuario) => u.esPlantilla
+        ? <span className="pill purple" title="No inicia sesión: sirve para copiar sus accesos a una persona">Plantilla</span>
+        : u.bloqueado
         ? <span className="pill red" title={u.motivoBloqueo ?? undefined}>Bloqueado</span>
         : <span className={`pill ${u.activo ? "green" : "gray"}`}>{u.activo ? "Activo" : "Inactivo"}</span>,
     },
@@ -180,6 +190,7 @@ function Usuarios() {
                   <option value="inactivos">Inactivos</option>
                   <option value="bloqueados">Bloqueados</option>
                   <option value="todos">Todos</option>
+                  <option value="plantillas">Plantillas{nPlantillas ? ` (${nPlantillas})` : ""}</option>
                 </select>
               </Campo>
             </div>
@@ -204,6 +215,11 @@ function Usuarios() {
               )}
               {(fUnidad || fRol || fSinRol || fSinPerfil || fEstado !== "activos") && (
                 <button className="text-[var(--accent)] font-semibold" onClick={() => { setFUnidad(null); setFRol(""); setFSinRol(false); setFSinPerfil(false); setFEstado("activos"); }}>Limpiar filtros</button>
+              )}
+              {fEstado === "plantillas" && (
+                <span className="text-[var(--muted)]">
+                  Perfiles de ejemplo (no son personas, no inician sesión ni firman). Para dar sus accesos a alguien, abra la ficha de la persona › «Copiar accesos».
+                </span>
               )}
               {unidades.error ? <span className="text-[var(--amber)]">No se pudo cargar la estructura para filtrar por unidad.</span> : null}
             </div>
@@ -250,7 +266,7 @@ function ChipAsignacion({ a }: { a: Asignacion }) {
   );
 }
 
-type Tab = "datos" | "roles" | "reemplazos" | "puntuales" | "acciones";
+type Tab = "datos" | "roles" | "copiar" | "reemplazos" | "puntuales" | "acciones";
 
 function PanelUsuario({ usuario, roles, rolPorId, unidades, onCambio, onCreado, tabInicial = "datos", delegada = false }: {
   usuario: Usuario | null; roles: Rol[]; rolPorId: Map<string, Rol>; unidades: Unidad[];
@@ -260,10 +276,14 @@ function PanelUsuario({ usuario, roles, rolPorId, unidades, onCambio, onCreado, 
 }) {
   const [tab, setTab] = useState<Tab>(tabInicial);
   const creando = !usuario;
+  const plantilla = !!usuario?.esPlantilla;
   const pestanas = ([
-    ["datos", "Datos"], ["roles", `Roles y alcance (${usuario?.asignaciones.length ?? 0})`], ["reemplazos", "Reemplazos"],
+    ["datos", "Datos"], ["roles", `Roles y alcance (${usuario?.asignaciones.length ?? 0})`], ["copiar", "Copiar accesos"], ["reemplazos", "Reemplazos"],
     ["puntuales", "Permisos puntuales"], ["acciones", "Acciones"],
-  ] as [Tab, string][]).filter(([k]) => !(delegada && k === "acciones"));
+  ] as [Tab, string][])
+    .filter(([k]) => !(delegada && k === "acciones"))
+    // Una plantilla no copia ni recibe accesos copiados, no reemplaza a nadie y no tiene cuenta que gestionar.
+    .filter(([k]) => !(plantilla && (k === "copiar" || k === "reemplazos" || k === "acciones")));
   return (
     <div>
       {!creando && (
@@ -274,6 +294,14 @@ function PanelUsuario({ usuario, roles, rolPorId, unidades, onCambio, onCreado, 
         </div>
       )}
       {(creando || tab === "datos") && (delegada && usuario ? <DatosSoloLectura usuario={usuario} /> : <TabDatos usuario={usuario} onCambio={onCambio} onCreado={onCreado} />)}
+      {plantilla && (
+        <div className="card text-[12px]" style={{ background: "#f4efff", borderColor: "#dccff7", padding: 10 }}>
+          <b>Usuario plantilla.</b> Es un perfil de ejemplo, no una persona: no tiene contraseña, no inicia sesión, no firma y no aparece en
+          bandejas ni en la asignación de OT. Para dar estos accesos a alguien, abra la ficha de la persona › «Copiar accesos».
+          {delegada ? " Sus roles los ajusta Administración." : ""}
+        </div>
+      )}
+      {!creando && tab === "copiar" && usuario && <TabCopiar usuario={usuario} unidades={unidades} onCambio={onCambio} />}
       {!creando && tab === "roles" && <TabRoles usuario={usuario} roles={roles} rolPorId={rolPorId} unidades={unidades} onCambio={onCambio} delegada={delegada} />}
       {!creando && tab === "reemplazos" && <TabReemplazos usuario={usuario} onCambio={onCambio} />}
       {!creando && tab === "puntuales" && <TabPuntuales usuario={usuario} unidades={unidades} delegada={delegada} />}
@@ -570,6 +598,218 @@ function TabRoles({ usuario, roles, rolPorId, unidades, onCambio, delegada = fal
             <button className="btn primary sm" disabled={guardando || !rolId} onClick={agregar}>{guardando ? "Asignando…" : "Asignar"}</button>
             {usuario.asignaciones.length > 0 && <button className="btn outline sm" onClick={() => setAbierto(false)}>Cancelar</button>}
           </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+/**
+ * «Copiar accesos de…»: da a la persona los roles vigentes (con su unidad) y los
+ * permisos puntuales vigentes de un usuario plantilla o de otra persona. Primero
+ * se ve la vista previa; cada fila se puede llevar a otra unidad u omitir. Lo
+ * que el administrador no puede dar sale como «No permitido» y no se copia.
+ */
+const TEXTO_ACCION: Record<string, [string, string]> = {
+  crear: ["Se copia", "green"],
+  reabrir: ["Se reabre", "green"],
+  ya_tiene: ["Ya lo tiene", "gray"],
+  duplicada: ["Repetida", "gray"],
+  no_permitido: ["No permitido", "red"],
+  omitida: ["No se copia", "gray"],
+};
+
+function TabCopiar({ usuario, unidades, onCambio }: { usuario: Usuario; unidades: Unidad[]; onCambio: () => Promise<void> }) {
+  const toast = useToast();
+  const confirmar = useConfirm();
+  const [q, setQ] = useState("");
+  const [origenes, setOrigenes] = useState<{ plantillas: OrigenCopia[]; personas: OrigenCopia[] } | null>(null);
+  const [origen, setOrigen] = useState<OrigenCopia | null>(null);
+  const [unidadDestinoId, setUnidadDestinoId] = useState<string | null>(null);
+  const [mapeo, setMapeo] = useState<Record<string, string | null>>({});
+  const [omitir, setOmitir] = useState<Set<string>>(new Set());
+  const [reemplazar, setReemplazar] = useState(false);
+  const [motivo, setMotivo] = useState("");
+  const [plan, setPlan] = useState<PlanCopia | null>(null);
+  const [cargando, setCargando] = useState(false);
+  const [ocupado, setOcupado] = useState(false);
+  // Al cambiar de origen o de unidad, las filas no permitidas se omiten solas (se pueden volver a marcar).
+  const autoOmitir = useRef(true);
+  // Solo vale la última vista previa pedida (las respuestas pueden llegar desordenadas).
+  const seq = useRef(0);
+  const t = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const reiniciar = () => { autoOmitir.current = true; setOmitir(new Set()); setMapeo({}); };
+  const elegirOrigen = (o: OrigenCopia | null) => { reiniciar(); setOrigen(o); };
+  const elegirUnidad = (v: string | null) => { reiniciar(); setUnidadDestinoId(v); };
+
+  useEffect(() => {
+    if (t.current) clearTimeout(t.current);
+    t.current = setTimeout(() => { adminApi.origenesCopia(q.trim()).then(setOrigenes).catch((e) => toast.error(e)); }, 250);
+  }, [q]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  async function previsualizar(o = omitir) {
+    if (!origen) { setPlan(null); return; }
+    const n = ++seq.current;
+    setCargando(true);
+    try {
+      const p = await adminApi.vistaPreviaCopia(usuario.id, { origenId: origen.id, unidadDestinoId, mapeo, omitir: [...o], reemplazar });
+      if (n !== seq.current) return;
+      if (autoOmitir.current) {
+        autoOmitir.current = false;
+        const bloqueadas = [...p.roles, ...p.permisos].filter((f) => f.accion === "no_permitido").map((f) => f.clave);
+        if (bloqueadas.length) {
+          const nuevo = new Set([...o, ...bloqueadas]);
+          setOmitir(nuevo);
+          return await previsualizar(nuevo);
+        }
+      }
+      setPlan(p);
+    } catch (e) { if (n === seq.current) { toast.error(e); setPlan(null); } } finally { if (n === seq.current) setCargando(false); }
+  }
+  useEffect(() => { previsualizar(); }, [origen?.id, unidadDestinoId, mapeo, omitir, reemplazar]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const alternar = (clave: string) => setOmitir((s) => { const n = new Set(s); if (n.has(clave)) n.delete(clave); else n.add(clave); return n; });
+  const falta = !origen ? "Elija de quién copiar." : !plan ? "" : plan.bloqueos.length ? "Hay filas no permitidas marcadas: desmárquelas." : !plan.cambios ? "No hay nada que copiar." : motivo.trim().length < 5 ? "Escriba el motivo (al menos 5 caracteres)." : "";
+
+  async function copiar() {
+    if (!origen || !plan) return;
+    const ok = await confirmar({
+      titulo: `¿Copiar accesos a ${usuario.nombre}?`, confirmar: "Copiar",
+      mensaje: <>
+        Desde <b>{origen.nombre}</b>: {plan.roles.filter((f) => f.accion === "crear" || f.accion === "reabrir").map((f) => `${f.rol.nombre} · ${f.unidadDestino?.codigo ?? "IDIC"}`).join(", ") || "sin roles nuevos"}
+        {plan.permisos.some((f) => f.accion === "crear") ? ` y ${plan.permisos.filter((f) => f.accion === "crear").length} permiso(s) puntual(es)` : ""}.
+        {reemplazar && plan.cierres.some((c) => !c.conserva) ? ` Además se cierran ${plan.cierres.filter((c) => !c.conserva).length} acceso(s) que ya tenía.` : ""}
+        {" "}Queda en la bitácora con el motivo.
+      </>,
+    });
+    if (!ok) return;
+    setOcupado(true);
+    try {
+      const r = await adminApi.copiarAccesos(usuario.id, { origenId: origen.id, unidadDestinoId, mapeo, omitir: [...omitir], reemplazar, motivo: motivo.trim() });
+      toast.ok(`Accesos copiados: ${r.texto}. Valen desde el próximo ingreso de la persona.`);
+      setMotivo("");
+      await onCambio();
+      await previsualizar();
+    } catch (e) { toast.error(e); } finally { setOcupado(false); }
+  }
+
+  const selectorFila = (clave: string, actual: string | null, global = false) =>
+    global ? <span className="text-[var(--muted)]">Todo el IDIC</span> : (
+      <SelectorUnidad unidades={unidades} value={actual} compacto ariaLabel="Unidad de destino de la fila"
+        onChange={(v) => setMapeo((m) => ({ ...m, [clave]: v }))} />
+    );
+
+  const listaOrigenes = [...(origenes?.plantillas ?? []), ...(origenes?.personas ?? []).filter((p) => p.id !== usuario.id)];
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="card" style={{ marginBottom: 0 }}>
+        <p className="text-[12px] text-[var(--muted)]" style={{ marginTop: 0 }}>
+          Da a <b>{usuario.nombre}</b> los roles vigentes (con su unidad) y los permisos puntuales vigentes de una <b>plantilla</b> o de otra persona.
+          No quita nada de lo que ya tiene, salvo que marque «Reemplazar». Solo se copia lo que usted puede asignar.
+        </p>
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Campo label="Copiar de" req className="sm:col-span-2">
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar plantilla o persona (p. ej. jefe.laboratorio)" aria-label="Buscar origen" />
+            <select size={6} value={origen?.id ?? ""} style={{ marginTop: 4 }} aria-label="Origen de los accesos"
+              onChange={(e) => elegirOrigen(listaOrigenes.find((o) => o.id === e.target.value) ?? null)}>
+              {(origenes?.plantillas ?? []).length > 0 && (
+                <optgroup label="Plantillas por perfil">
+                  {origenes!.plantillas.map((o) => <option key={o.id} value={o.id}>{o.nombre} — {o.roles.join(", ") || "sin roles"}</option>)}
+                </optgroup>
+              )}
+              {(origenes?.personas ?? []).filter((p) => p.id !== usuario.id).length > 0 && (
+                <optgroup label="Personas">
+                  {origenes!.personas.filter((p) => p.id !== usuario.id).map((o) => <option key={o.id} value={o.id}>{o.nombre} ({o.username}) — {o.roles.join(", ") || "sin roles vigentes"}</option>)}
+                </optgroup>
+              )}
+            </select>
+            <small className="text-[11px] text-[var(--muted)]">Escriba 2 letras o más para buscar también entre las personas.</small>
+          </Campo>
+          <Campo label="Unidad de la persona (opcional)" ayuda="Lleva a esta unidad las filas cuya unidad es del mismo tipo (laboratorio → laboratorio, sucursal → sucursal). Cada fila se puede cambiar abajo.">
+            <SelectorUnidad unidades={unidades} value={unidadDestinoId} onChange={elegirUnidad} nulo="Mantener las unidades del origen" ariaLabel="Unidad de la persona" />
+          </Campo>
+          <Campo label="Lo que ya tiene">
+            <label className="inline-flex items-center gap-2 text-[12.5px] cursor-pointer">
+              <input type="checkbox" checked={reemplazar} onChange={(e) => setReemplazar(e.target.checked)} />
+              Reemplazar: cerrar sus roles y permisos puntuales vigentes que no estén en la copia
+            </label>
+          </Campo>
+        </div>
+      </div>
+
+      {origen && (
+        <div className="card" style={{ marginBottom: 0 }}>
+          <h2>Vista previa {cargando && <span className="text-[11px] text-[var(--muted)]">· actualizando…</span>}</h2>
+          {!plan ? <SkeletonLineas n={3} /> : (
+            <>
+              <table className="data">
+                <thead><tr><th></th><th>Rol</th><th>Unidad en el origen</th><th>Unidad para {usuario.nombre}</th><th>Resultado</th></tr></thead>
+                <tbody>
+                  {plan.roles.length === 0 && <tr><td colSpan={5} className="text-[var(--muted)]">El origen no tiene roles vigentes que se puedan copiar.</td></tr>}
+                  {plan.roles.map((f) => {
+                    const [txt, color] = TEXTO_ACCION[f.accion] ?? [f.accion, "gray"];
+                    return (
+                      <tr key={f.clave} style={{ opacity: f.accion === "omitida" ? 0.55 : 1 }}>
+                        <td><input type="checkbox" checked={!omitir.has(f.clave)} onChange={() => alternar(f.clave)} aria-label={`Copiar ${f.rol.nombre}`} /></td>
+                        <td>{f.rol.nombre}{f.nota ? <div className="text-[11px] text-[var(--muted)]">{f.nota}</div> : null}</td>
+                        <td>{f.unidadOrigen?.codigo ?? "Todo el IDIC"}</td>
+                        <td style={{ minWidth: 180 }}>{selectorFila(f.clave, f.unidadDestino?.id ?? null, f.rol.alcance === "GLOBAL")}
+                          {f.remapeada && <div className="text-[11px] text-[var(--accent)]">re-mapeada</div>}</td>
+                        <td><span className={`pill ${color}`}>{txt}</span>{f.motivo ? <div className="text-[11px] text-[var(--muted)]">{f.motivo}</div> : null}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              {plan.permisos.length > 0 && (
+                <>
+                  <h4 style={{ fontSize: 13, marginTop: 14 }}>Permisos puntuales vigentes</h4>
+                  <table className="data">
+                    <thead><tr><th></th><th>Permiso</th><th>Unidad en el origen</th><th>Unidad para {usuario.nombre}</th><th>Resultado</th></tr></thead>
+                    <tbody>
+                      {plan.permisos.map((f) => {
+                        const [txt, color] = TEXTO_ACCION[f.accion] ?? [f.accion, "gray"];
+                        return (
+                          <tr key={f.clave} style={{ opacity: f.accion === "omitida" ? 0.55 : 1 }}>
+                            <td><input type="checkbox" checked={!omitir.has(f.clave)} onChange={() => alternar(f.clave)} aria-label={`Copiar ${f.permiso}`} /></td>
+                            <td><span className={`pill ${f.efecto === "CONCEDER" ? "green" : "red"}`}>{f.efecto === "CONCEDER" ? "Da" : "Quita"}</span> <span className="codigo">{f.permiso}</span></td>
+                            <td>{f.unidadOrigen?.codigo ?? "Todo el IDIC"}</td>
+                            <td style={{ minWidth: 180 }}>{f.unidadOrigen ? selectorFila(f.clave, f.unidadDestino?.id ?? null) : "Todo el IDIC"}</td>
+                            <td><span className={`pill ${color}`}>{txt}</span>{f.motivo ? <div className="text-[11px] text-[var(--muted)]">{f.motivo}</div> : null}</td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </>
+              )}
+              {reemplazar && (
+                <>
+                  <h4 style={{ fontSize: 13, marginTop: 14 }}>Lo que ya tiene y no está en la copia</h4>
+                  {plan.cierres.length === 0 ? <p className="text-[12px] text-[var(--muted)]">Nada que cerrar.</p> : (
+                    <ul className="text-[12px]" style={{ margin: 0 }}>
+                      {plan.cierres.map((c) => (
+                        <li key={c.id}>{c.texto} — {c.conserva ? <span className="text-[var(--muted)]">se conserva: {c.conserva}</span> : <b>se cierra hoy (queda en el historial)</b>}</li>
+                      ))}
+                    </ul>
+                  )}
+                </>
+              )}
+              <h4 style={{ fontSize: 13, marginTop: 14 }}>No se copia</h4>
+              <ul className="text-[12px] text-[var(--muted)]" style={{ margin: 0 }}>
+                {plan.noSeCopia.map((x) => <li key={x}>{x}</li>)}
+              </ul>
+              <div className="grid gap-3 sm:grid-cols-2 mt-3">
+                <Campo label="Motivo" req className="sm:col-span-2">
+                  <input value={motivo} maxLength={500} onChange={(e) => setMotivo(e.target.value)} placeholder="p. ej. ingreso como jefe del LMB, resolución interna 12/2026" />
+                </Campo>
+              </div>
+              <div className="flex gap-2 mt-3 items-center">
+                <button className="btn primary sm" disabled={ocupado || cargando || !!falta} onClick={copiar}>Copiar accesos</button>
+                {falta && <small className="text-[11px] text-[var(--muted)]">{falta}</small>}
+              </div>
+            </>
+          )}
         </div>
       )}
     </div>

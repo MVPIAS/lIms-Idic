@@ -31,6 +31,8 @@ function baseEnMemoria() {
       if (k === "NOT") return !coincide(u, v);
       if (k === "username" || k === "email") return String(u[k] ?? "").toLowerCase() === String(v ?? "").toLowerCase() && u[k] != null;
       if (k === "deletedAt") return (u.deletedAt ?? null) === v;
+      // Columna con DEFAULT false en la base (align_usuarios_plantilla_1012.sql).
+      if (k === "esPlantilla") return (u.esPlantilla ?? false) === v;
       return u[k] === v;
     });
   const aplicar = (u: Fila, data: Fila) => {
