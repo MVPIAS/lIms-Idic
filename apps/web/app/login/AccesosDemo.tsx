@@ -26,11 +26,11 @@ export interface AccesoDemo {
 
 interface Pestana { clave: string; titulo: string; grupos: (string | null)[] }
 
-// Las unidades de apoyo (finanzas, abastecimiento) participan del flujo
-// comercial; calidad y dirección van con los perfiles generales.
+// Abastecimiento participa del flujo comercial; calidad y dirección van con los
+// perfiles generales. Finanzas (DFZ) ya no existe: la facturación es de Ventas.
 const PESTANAS: Pestana[] = [
   { clave: "general", titulo: "Dirección y sistema", grupos: [null, "DIR", "DGC"] },
-  { clave: "comercial", titulo: "Comercial", grupos: ["DCO", "DFZ", "SAB"] },
+  { clave: "comercial", titulo: "Comercial", grupos: ["DCO", "SAB"] },
   { clave: "quimico", titulo: "Químico", grupos: ["DQO"] },
   { clave: "dsa", titulo: "Sistemas de Armas", grupos: ["DSA"] },
   { clave: "bpch", titulo: "BPCH", grupos: ["BPCH"] },
@@ -38,10 +38,38 @@ const PESTANAS: Pestana[] = [
 
 const ORDEN_TIPO: Record<string, number> = { DIRECCION: 0, DEPARTAMENTO: 1, APOYO: 2, SECCION: 3, LABORATORIO: 4, SUCURSAL: 5, DELEGACION: 6 };
 
-/** «Analista 1 · LQC (prueba)» → «Analista 1»;  «Director técnico (prueba)» → «Director técnico». */
-function etiqueta(a: AccesoDemo): string {
+/** Un usuario con todas sus asignaciones vigentes (una tarjeta por persona). */
+export interface PersonaDemo extends AccesoDemo { roles: string[] }
+
+/** Texto de una asignación: «Jefe de Sección · SVT», «Analista de Ventas · SVT». */
+function textoRol(a: AccesoDemo): string {
+  return a.unidad ? `${a.rolNombre} · ${a.unidad}` : a.rolNombre;
+}
+
+/** Agrupa las asignaciones por usuario, conservando el orden de llegada. */
+export function porUsuario(lista: AccesoDemo[]): PersonaDemo[] {
+  const m = new Map<string, PersonaDemo>();
+  for (const a of lista) {
+    const txt = textoRol(a);
+    const e = m.get(a.username);
+    if (e) { if (!e.roles.includes(txt)) e.roles.push(txt); }
+    else m.set(a.username, { ...a, roles: [txt] });
+  }
+  return [...m.values()];
+}
+
+/**
+ * Nombre del perfil en la tarjeta, completo (sin recortar a «Jefe»):
+ *  · con `porCargo` (pestañas de botones sueltos) manda el cargo:
+ *    «Jefe de Departamento Comercial», «Jefe de Ventas»;
+ *  · en las filas por unidad, el nombre sin la unidad: «Analista 1», «Revisor»,
+ *    «Jefe de laboratorio»; si el nombre solo dice «Jefe · Sección X», el cargo.
+ */
+export function etiqueta(a: AccesoDemo, porCargo = false): string {
   const base = a.nombre.replace(/\s*\(prueba\)\s*$/i, "");
-  return a.unidad && base.includes(" · ") ? base.split(" · ")[0] : base;
+  if (porCargo && a.cargo) return a.cargo;
+  const corto = a.unidad && base.includes(" · ") ? base.split(" · ")[0] : base;
+  return /^jefe$/i.test(corto.trim()) ? a.cargo || a.rolNombre || base : corto;
 }
 
 export default function AccesosDemo({
@@ -127,10 +155,10 @@ export default function AccesosDemo({
 
       {sueltos ? (
         <div className="demo-rejilla">
-          {actual.filas.flatMap((f) => f.usuarios).map((u) => (
-            <button key={u.username} type="button" className="demo-perfil" disabled={ocupado} onClick={() => entrar(u)} title={`${u.username} · ${u.rolNombre}`}>
-              <b>{etiqueta(u)}</b>
-              <span>{u.unidad ? `${u.rolNombre} · ${u.unidad}` : u.rolNombre}</span>
+          {porUsuario(actual.filas.flatMap((f) => f.usuarios)).map((u) => (
+            <button key={u.username} type="button" className="demo-perfil" disabled={ocupado} onClick={() => entrar(u)} title={`${u.username} · ${u.roles.join(" + ")}`}>
+              <b>{etiqueta(u, true)}</b>
+              {u.roles.map((r) => <span key={r}>{r}</span>)}
             </button>
           ))}
         </div>
@@ -143,9 +171,9 @@ export default function AccesosDemo({
                 <span>{f.titulo.split(" · ").slice(1).join(" · ")}</span>
               </div>
               <div className="demo-roles">
-                {f.usuarios.map((u) => (
-                  <button key={u.username} type="button" className="demo-rol" disabled={ocupado} onClick={() => entrar(u)} title={`${u.username} · ${u.rolNombre}`}>
-                    {etiqueta(u).replace(/^Jefe de (laboratorio|sucursal|delegación|departamento|sección)$/i, "Jefe")}
+                {porUsuario(f.usuarios).map((u) => (
+                  <button key={u.username} type="button" className="demo-rol" disabled={ocupado} onClick={() => entrar(u)} title={`${u.username} · ${u.roles.join(" + ")}`}>
+                    {etiqueta(u)}
                   </button>
                 ))}
               </div>

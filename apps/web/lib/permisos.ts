@@ -35,13 +35,13 @@ export const PERFIL_INFO: Record<Perfil, { etiqueta: string; descripcion: string
   JEFE_LAB: { etiqueta: "Jefatura de laboratorio", descripcion: "Asigna el trabajo, revisa y aprueba los resultados de su laboratorio." },
   REVISOR: { etiqueta: "Revisor/a", descripcion: "Revisa los resultados capturados antes de su aprobación." },
   ANALISTA: { etiqueta: "Analista", descripcion: "Realiza los ensayos y registra los resultados de sus órdenes de trabajo." },
-  COMERCIAL: { etiqueta: "Comercial", descripcion: "Atiende clientes, prepara cotizaciones y da seguimiento a las solicitudes." },
-  PLANIFICACION: { etiqueta: "Planificación", descripcion: "Registra y distribuye las órdenes de trabajo entre laboratorios." },
-  FINANZAS: { etiqueta: "Finanzas", descripcion: "Factura los servicios terminados y controla pagos y cobranza." },
+  COMERCIAL: { etiqueta: "Analista de Ventas", descripcion: "Atiende clientes, prepara cotizaciones y da seguimiento a las solicitudes." },
+  PLANIFICACION: { etiqueta: "Planificación y Control", descripcion: "Registra y distribuye las órdenes de trabajo entre laboratorios." },
+  FINANZAS: { etiqueta: "Facturación", descripcion: "Factura los servicios terminados y registra su cobro (acceso de Ventas)." },
   ABASTECIMIENTO: { etiqueta: "Abastecimiento", descripcion: "Gestiona proveedores, solicitudes de adquisición y stock de consumibles." },
   CALIDAD: { etiqueta: "Calidad", descripcion: "Vigila el control de calidad, equipos, calibraciones y custodia." },
   ADMIN: { etiqueta: "Administración del sistema", descripcion: "Gestiona usuarios, roles, estructura y parámetros del sistema." },
-  LECTOR: { etiqueta: "Consulta", descripcion: "Consulta información y reportes, sin modificar datos." },
+  LECTOR: { etiqueta: "Auditor (solo lectura)", descripcion: "Consulta información y reportes, sin modificar datos." },
 };
 
 /**
