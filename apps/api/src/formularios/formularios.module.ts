@@ -3,7 +3,11 @@
  * preparación del trabajo del DSA (T26) · frente r2a.
  * Contrato: docs/FLUJO_FORMULARIOS_ESPECIALIZADOS.md.
  */
-import { Body, Controller, Delete, ForbiddenException, Get, Module, Param, ParseUUIDPipe, Post, Put, Req, Res, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
+import { AlcanceService } from "../rbac/alcance.service";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_SVM_ACTA, contextoSvmActa } from "../plantillas-fijas/docs/svm-acta";
+import { actaNovedades } from "./bloques-formularios";
+import { Body, Controller, Delete, ForbiddenException, Get, Injectable, Module, OnModuleInit, Param, ParseUUIDPipe, Post, Put, Req, Res, UploadedFile, UseGuards, UseInterceptors } from "@nestjs/common";
 import { AuthGuard } from "@nestjs/passport";
 import { FileInterceptor } from "@nestjs/platform-express";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
@@ -274,9 +278,43 @@ export class FormulariosController {
   }
 }
 
+/** Vista previa de la plantilla SIS-SVM-ACTA con el lote SVM de una OT real. */
+@Injectable()
+export class ActaSvmFuentePrevia implements OnModuleInit {
+  constructor(
+    private readonly svc: FormulariosService,
+    private readonly d: FormulariosDatos,
+    private readonly alcance: AlcanceService,
+    private readonly fijas: PlantillasFijasService,
+  ) {}
+
+  onModuleInit() {
+    this.fijas.registrar({
+      clave: DEF_SVM_ACTA.clave,
+      registros: async (req, tenantId) => {
+        const visibles = await this.alcance.filtroUnidades(req, "resultado.ver");
+        const filas = await this.d.prisma.$queryRawUnsafe<{ id: string; codigo: string; estado: string | null }[]>(
+          `SELECT o.id, o.codigo, r.estado
+             FROM registro_especializado r JOIN orden_trabajo o ON o.id = r.ot_id
+            WHERE o.tenant_id = $1::uuid AND r.variante = 'svm_lote' AND r.clave = 'lote'
+              AND ($2::uuid[] IS NULL OR o.unidad_principal = ANY($2::uuid[]))
+            ORDER BY o.created_at DESC LIMIT 60`,
+          tenantId,
+          visibles,
+        );
+        return filas.map((f) => ({ id: f.id, etiqueta: `OT ${f.codigo} · lote SVM${f.estado === "acta_emitida" ? " · acta emitida" : ""}` }));
+      },
+      contexto: async (req, _tenantId, otId) => {
+        const datos = await this.svc.hcpActaPrevia(otId, req);
+        return { ctx: contextoSvmActa(datos), formatoFijo: () => actaNovedades(datos), titulo: `Acta de novedades · OT ${datos.ot}` };
+      },
+    });
+  }
+}
+
 @Module({
   imports: [FlujoRealModule, PlantillaRenderModule],
   controllers: [FormulariosController],
-  providers: [FormulariosDatos, FormulariosService, PreparacionService, MicroSensorialService],
+  providers: [FormulariosDatos, FormulariosService, PreparacionService, MicroSensorialService, ActaSvmFuentePrevia],
 })
 export class FormulariosModule {}
