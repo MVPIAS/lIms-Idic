@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { enSerie } from "../../common/en-serie";
 import * as QRCode from "qrcode";
 import { z } from "zod";
 import { PrismaService } from "../../common/prisma.service";
@@ -55,7 +56,7 @@ import {
   type ConfigD11,
   type EnsayoArma,
   type EstadoArma,
-  type TipoArma,
+  type TipoArma, usoYaDescontado
 } from "./reglas-d11";
 
 /* ======================================================================== */
@@ -518,6 +519,13 @@ export class D11Service implements OnModuleInit {
       emisiones,
       entregas,
       devoluciones: await this.devoluciones(otId),
+      incumplimientos: await this.prisma.$queryRawUnsafe<any[]>(
+        `SELECT c.id, c.numero, c.estado, c.created_at AS "createdAt"
+           FROM certificado c
+          WHERE c.ot_id = $1::uuid AND c.deleted_at IS NULL AND c.tipo_documento = 'INFORME_INCUMPLIMIENTO_ARMA'
+          ORDER BY c.created_at DESC`,
+        otId,
+      ),
       personal,
       config: { acunacionCip: cfg.acunacionCip, vigenciaAnios: cfg.vigenciaAnios },
       puedo: {
@@ -659,6 +667,10 @@ export class D11Service implements OnModuleInit {
   }
 
   async registrarArmas(req: any, otId: string, body: unknown) {
+    return enSerie(`d11:${otId}`, () => this.registrarArmasEnSerie(req, otId, body));
+  }
+
+  private async registrarArmasEnSerie(req: any, otId: string, body: unknown) {
     const ot = await this.otD11(req, otId);
     this.otAbierta(ot);
     const tenantId = tenantDe(req);
@@ -727,10 +739,15 @@ export class D11Service implements OnModuleInit {
     const creadas = await this.prisma.$transaction(
       async (tx) => {
         await tx.$queryRawUnsafe(`SELECT ot_id FROM d11_expediente WHERE ot_id = $1::uuid FOR UPDATE`, otId);
-        const [{ n: orden0 }] = await tx.$queryRawUnsafe<{ n: number }[]>(
-          `SELECT COALESCE(max(orden), 0)::int AS n FROM d11_arma_ot WHERE ot_id = $1::uuid`,
+        const [{ n: orden0, total }] = await tx.$queryRawUnsafe<{ n: number; total: number }[]>(
+          `SELECT COALESCE(max(orden), 0)::int AS n, count(*)::int AS total FROM d11_arma_ot WHERE ot_id = $1::uuid`,
           otId,
         );
+        // Con el expediente bloqueado se cuenta de nuevo: dos registros a la vez no superan el acta.
+        if (Number(total) + d.armas.length > recibidas)
+          throw new ConflictException(
+            `El acta registra ${recibidas} arma(s) recibidas y contadas; ya hay ${total} registradas y se intenta registrar ${d.armas.length} más. Vuelva a cargar la OT.`,
+          );
         const out: { id: string; muestra: string }[] = [];
         for (let i = 0; i < preparadas.length; i += 50) {
           const tramo = preparadas.slice(i, i + 50);
@@ -1082,9 +1099,15 @@ export class D11Service implements OnModuleInit {
   /* ------------------------------------------- 11.15 · 11.20 (BL-038) ---- */
 
   async registrarEnsayos(req: any, armaOtId: string, body: unknown) {
+    return enSerie(`d11-arma:${armaOtId}`, () => this.registrarEnsayosEnSerie(req, armaOtId, body));
+  }
+
+  private async registrarEnsayosEnSerie(req: any, armaOtId: string, body: unknown) {
     const a = await this.armaOt(req, armaOtId);
     const ot = await this.otD11(req, a.ot_id);
     this.otAbierta(ot);
+    if (a.pendiente_motivo)
+      throw new ConflictException("El arma está pendiente de una nueva resolución (R12): libérela con la nueva resolución antes de registrar ensayos.");
     if (!a.clase) throw new ConflictException("Primero clasifique el arma y elija su camino (paso 5).");
     const d = EnsayosBody.parse(body ?? {});
     const ensayos = await this.ensayosDe(a.muestra_id);
@@ -1099,8 +1122,18 @@ export class D11Service implements OnModuleInit {
     if (fuegoNuevo && !d.municion)
       throw new BadRequestException("Prueba de fuego (IT04): indique el lote de munición de prueba y los cartuchos usados.");
     // Los cartuchos se gastaron al disparar: el movimiento se registra antes de la captura.
-    if (d.municion)
-      await this.prisma.$transaction((tx) => this.municion.usarEnPrueba(tx, req, { otId: a.ot_id, armaOtId, muestra: a.ot_codigo }, d.municion));
+    // Si un intento anterior ya los descontó y la captura de la prueba de fuego falló
+    // (sigue pendiente), el reintento no los vuelve a descontar.
+    if (d.municion) {
+      const [previo] = fuegoNuevo
+        ? await this.prisma.$queryRawUnsafe<{ n: number }[]>(
+            `SELECT count(*)::int AS n FROM d11_municion_movimiento WHERE arma_ot_id = $1::uuid AND tipo = 'uso'`,
+            armaOtId,
+          )
+        : [{ n: 0 }];
+      if (!usoYaDescontado(fuegoNuevo, Number(previo?.n ?? 0)))
+        await this.prisma.$transaction((tx) => this.municion.usarEnPrueba(tx, req, { otId: a.ot_id, armaOtId, muestra: a.ot_codigo }, d.municion));
+    }
     let capturados = 0;
     for (const v of d.valores) {
       const e = ensayos.find((x) => x.resultadoId === v.resultadoId)!;
@@ -1169,6 +1202,52 @@ export class D11Service implements OnModuleInit {
     return p.id;
   }
 
+  /* ----------------------- 11.24 informe de incumplimiento de armas (06-03) */
+
+  private async plantillaIncumplimiento(tenantId: string) {
+    const [p] = await this.prisma.$queryRawUnsafe<{ id: string }[]>(
+      `SELECT id FROM plantilla_informe WHERE tenant_id = $1::uuid AND repid = 'D11-INCARM' AND activo AND deleted_at IS NULL
+        ORDER BY created_at LIMIT 1`,
+      tenantId,
+    );
+    if (!p) throw new ConflictException("No hay plantilla activa del informe de incumplimiento de armas (D11-INCARM): revise Configuración › Plantillas.");
+    return p.id;
+  }
+
+  /** Muestras de las armas que van al informe de incumplimiento: prohibidas o con veredicto «no cumple». */
+  private async coberturaIncumplimiento(otId: string) {
+    const muestraIds = (await this.armas(otId)).filter((a) => a.permisibilidad === "prohibida" || a.veredicto === "no_cumple").map((a) => a.muestra_id);
+    if (!muestraIds.length) throw new ConflictException("La OT no tiene armas prohibidas ni que no cumplan: no corresponde informe de incumplimiento de armas.");
+    return { cobertura: "muestra" as const, muestraIds };
+  }
+
+  /** Qué falta para emitir el informe de incumplimiento de armas (IDIC-PG09 Anexo 06-03) de la OT. */
+  async condicionesIncumplimiento(req: any, otId: string) {
+    await this.otD11(req, otId);
+    const tenantId = tenantDe(req);
+    return this.render.condicionesEmision(otId, await this.plantillaIncumplimiento(tenantId), tenantId, {
+      tipoDocumento: "INFORME_INCUMPLIMIENTO_ARMA",
+      cobertura: await this.coberturaIncumplimiento(otId),
+    });
+  }
+
+  /**
+   * Emite el informe de incumplimiento de armas de la OT (armas prohibidas o que
+   * no cumplen) con la plantilla D11-INCARM; queda en firma según la matriz.
+   */
+  async emitirIncumplimiento(req: any, otId: string) {
+    await this.otD11(req, otId);
+    const tenantId = tenantDe(req);
+    return enSerie(`d11:${otId}`, async () => {
+      const r = await this.render.emitir(otId, await this.plantillaIncumplimiento(tenantId), tenantId, usuarioDe(req) ?? undefined, {
+        tipoDocumento: "INFORME_INCUMPLIMIENTO_ARMA",
+        cobertura: await this.coberturaIncumplimiento(otId),
+        desdeD11: true,
+      });
+      return { certificado: r.certificado, expediente: await this.expediente(req, otId) };
+    });
+  }
+
   /** Condiciones de emisión de cada arma (vista previa del bloque «Emitir certificados»). */
   async condicionesCertificados(req: any, otId: string, body: unknown) {
     await this.otD11(req, otId);
@@ -1181,6 +1260,12 @@ export class D11Service implements OnModuleInit {
   }
 
   async emitirCertificados(req: any, otId: string, body: unknown) {
+    // En serie por OT: un doble clic no emite dos certificados para la misma arma
+    // (la segunda petición vuelve a leer las armas y ya las ve con certificado).
+    return enSerie(`d11:${otId}`, () => this.emitirCertificadosEnSerie(req, otId, body));
+  }
+
+  private async emitirCertificadosEnSerie(req: any, otId: string, body: unknown) {
     const ot = await this.otD11(req, otId);
     this.otAbierta(ot);
     if (await otEnSistemaArmas(this.prisma, otId)) throw new ConflictException(MOTIVO_SIN_CERTIFICADO_D11);
@@ -1199,9 +1284,22 @@ export class D11Service implements OnModuleInit {
         const r = await this.render.emitir(otId, plantillaId, tenantId, usuarioDe(req) ?? undefined, {
           tipoDocumento: "CERTIFICADO_ARMA",
           cobertura: { cobertura: "muestra", muestraIds: [a.muestra_id] },
+          desdeD11: true,
         });
         const desde = hoyChile(new Date(r.certificado.fecha));
-        emitidos.push({ armaOtId: a.id, certificadoId: r.certificado.id, numero: r.numero ?? r.certificado.codigo, desde, hasta: vigenciaHasta(desde, cfg.vigenciaAnios) });
+        const x = { armaOtId: a.id, certificadoId: r.certificado.id, numero: r.numero ?? r.certificado.codigo, desde, hasta: vigenciaHasta(desde, cfg.vigenciaAnios) };
+        // El certificado queda ligado a su arma y con su vigencia en cuanto se emite: si la
+        // tanda se corta a mitad, los ya emitidos no quedan sueltos (el rango se completa abajo).
+        await this.prisma.$executeRawUnsafe(
+          `INSERT INTO d11_certificado_arma (tenant_id, arma_ot_id, certificado_id, emision_id, vigente_desde, vigente_hasta)
+           VALUES ($1::uuid, $2::uuid, $3::uuid, NULL, $4::date, $5::date) ON CONFLICT (certificado_id) DO NOTHING`,
+          tenantId,
+          x.armaOtId,
+          x.certificadoId,
+          x.desde,
+          x.hasta,
+        );
+        emitidos.push(x);
       } catch (e: any) {
         fallos.push(`${a.muestra}: ${e?.message ?? "no se pudo emitir"}`);
       }
@@ -1219,17 +1317,11 @@ export class D11Service implements OnModuleInit {
           rango.cantidad,
           usuarioDe(req),
         );
-        for (const x of emitidos)
-          await tx.$executeRawUnsafe(
-            `INSERT INTO d11_certificado_arma (tenant_id, arma_ot_id, certificado_id, emision_id, vigente_desde, vigente_hasta)
-             VALUES ($1::uuid, $2::uuid, $3::uuid, $4::uuid, $5::date, $6::date) ON CONFLICT (certificado_id) DO NOTHING`,
-            tenantId,
-            x.armaOtId,
-            x.certificadoId,
-            em.id,
-            x.desde,
-            x.hasta,
-          );
+        await tx.$executeRawUnsafe(
+          `UPDATE d11_certificado_arma SET emision_id = $1::uuid WHERE certificado_id = ANY($2::uuid[]) AND emision_id IS NULL`,
+          em.id,
+          emitidos.map((x) => x.certificadoId),
+        );
         return { id: em.id, ...rango };
       });
       await this.historial(otId, tenantId, "d11_certificados", { desde: rango.desde, hasta: rango.hasta, cantidad: rango.cantidad }, usuarioDe(req));
@@ -1268,6 +1360,7 @@ export class D11Service implements OnModuleInit {
       reemplazaId: c.id,
       reemision: { modalidad, motivo: "Se incorpora el registro balístico de IBIS, que llegó después de emitir el certificado." },
       tipoDocumento: "CERTIFICADO_ARMA",
+      desdeD11: true,
     });
     if (c.arma_ot_id && c.desde && c.hasta)
       await this.prisma.$executeRawUnsafe(
@@ -1352,8 +1445,17 @@ export class D11Service implements OnModuleInit {
       otId,
     );
     const cfg = await this.config(tenantId ?? extra?.tenant_id);
-    const desde = hoyChile(doc.fecha);
-    const hasta = vigenciaHasta(desde, cfg.vigenciaAnios);
+    // Reemisión de un certificado oficial (p. ej. al llegar IBIS): el nuevo documento
+    // conserva la vigencia del que reemplaza, la misma que muestra la verificación pública.
+    const [vigente] = await this.prisma.$queryRawUnsafe<{ desde: string; hasta: string }[]>(
+      `SELECT to_char(ca.vigente_desde, 'YYYY-MM-DD') AS desde, to_char(ca.vigente_hasta, 'YYYY-MM-DD') AS hasta
+         FROM d11_certificado_arma ca JOIN certificado c ON c.id = ca.certificado_id
+        WHERE ca.arma_ot_id = $1::uuid AND c.deleted_at IS NULL AND c.estado IN ('oficial', 'emitido')
+        ORDER BY ca.created_at LIMIT 1`,
+      a.id,
+    );
+    const desde = vigente?.desde ?? hoyChile(doc.fecha);
+    const hasta = vigente?.hasta ?? vigenciaHasta(desde, cfg.vigenciaAnios);
     const qr = await QRCode.toDataURL(doc.urlVerificacion, { margin: 1, width: 132, errorCorrectionLevel: "M" });
     const veredicto = a.veredicto === "cumple" ? "Cumple" : a.veredicto === "no_cumple" ? "No cumple" : "Pendiente";
     return {

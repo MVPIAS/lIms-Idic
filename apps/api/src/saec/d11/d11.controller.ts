@@ -156,6 +156,20 @@ export class D11Controller {
     return this.svc.emitirCertificados(req, otId, body);
   }
 
+  @Post("ot/:otId/incumplimiento/condiciones")
+  @RequierePermiso("certificado.emitir")
+  @ApiOperation({ summary: "11.24 · Qué falta para emitir el informe de incumplimiento de armas (Anexo 06-03)" })
+  condicionesIncumplimiento(@Param("otId", ParseUUIDPipe) otId: string, @Req() req: any) {
+    return this.svc.condicionesIncumplimiento(req, otId);
+  }
+
+  @Post("ot/:otId/incumplimiento")
+  @RequierePermiso("certificado.emitir")
+  @ApiOperation({ summary: "11.24 · Emitir el informe de incumplimiento de armas (IDIC-PG09 Anexo 06-03) → firma" })
+  incumplimiento(@Param("otId", ParseUUIDPipe) otId: string, @Req() req: any) {
+    return this.svc.emitirIncumplimiento(req, otId);
+  }
+
   @Post("certificados/:id/reemitir-ibis")
   @RequierePermiso("certificado.emitir")
   @ApiOperation({ summary: "F039 · Reemite el certificado por arma emitido «Pendiente de IBIS» para incorporar el registro de IBIS" })

@@ -303,3 +303,38 @@ describe("no se emite con resultados sin veredicto (D02-03)", () => {
     expect(faltantesParaEmitir([{ estado: "aprobado", veredicto: "informativo" }], "I.ENSAYO")).toEqual([]);
   });
 });
+
+describe("orden de los resultados en el documento (revisión 10-12-2026)", () => {
+  const { ordenResultadoInforme } = require("./reglas-emision");
+  const r = (nombre: string, fecha = "2026-12-10T12:00:00Z", muestra = "M1") => ({ fecha, muestra: { codigo: muestra }, catAnalito: { nombre } });
+  it("a igual fecha, por nombre en orden natural", () => {
+    const filas = [r("Velocidad (08)"), r("Densidad (10)"), r("Velocidad (06)"), r("Densidad (2)")].sort(ordenResultadoInforme);
+    expect(filas.map((x) => x.catAnalito.nombre)).toEqual(["Densidad (2)", "Densidad (10)", "Velocidad (06)", "Velocidad (08)"]);
+  });
+  it("la fecha de captura manda", () => {
+    const filas = [r("A", "2026-12-10T13:00:00Z"), r("B", "2026-12-10T12:00:00Z")].sort(ordenResultadoInforme);
+    expect(filas.map((x) => x.catAnalito.nombre)).toEqual(["B", "A"]);
+  });
+  it("a igual fecha, primero la muestra", () => {
+    const filas = [r("A", undefined, "OT-1-M2"), r("B", undefined, "OT-1-M1")].sort(ordenResultadoInforme);
+    expect(filas.map((x) => x.muestra.codigo)).toEqual(["OT-1-M1", "OT-1-M2"]);
+  });
+});
+
+describe("orden de los resultados en documentos BPCH", () => {
+  const { ordenResultadoBpch } = require("./reglas-emision");
+  const r = (nombre: string, metodo: string, muestra = "M1", fecha = "2026-12-10T12:00:00Z") => ({ fecha, catMetodoId: metodo, muestra: { codigo: muestra }, catAnalito: { nombre } });
+  it("muestra, posición del método en la batería y nombre natural; la fecha no cuenta", () => {
+    const orden = new Map([["vod", 2], ["dens", 1]]);
+    const filas = [
+      r("Velocidad (08)", "vod", "M1", "2026-12-10T12:00:00.000Z"),
+      r("Densidad (2)", "dens", "M1", "2026-12-10T12:00:00.500Z"),
+      r("Velocidad (06)", "vod", "M1", "2026-12-10T12:00:00.200Z"),
+      r("Fuera de batería", "otro", "M1"),
+      r("Densidad (1)", "dens", "M2"),
+    ].sort(ordenResultadoBpch(orden));
+    expect(filas.map((x) => `${x.muestra.codigo} ${x.catAnalito.nombre}`)).toEqual([
+      "M1 Densidad (2)", "M1 Velocidad (06)", "M1 Velocidad (08)", "M1 Fuera de batería", "M2 Densidad (1)",
+    ]);
+  });
+});

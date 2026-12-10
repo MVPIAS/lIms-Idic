@@ -22,7 +22,7 @@ import { PageHeader, EmptyState, SkeletonRows } from "@/components/ui/PageHeader
 import RequierePermiso from "@/components/RequierePermiso";
 import PorcentajesTasa from "@/components/parametros/PorcentajesTasa";
 import { usePermisos } from "@/lib/permisos";
-import { clp, fecha } from "@/lib/format";
+import { clp, fecha, usd } from "@/lib/format";
 import { AVANCE_INTERNACION, DOC_ADM, ESTADO_INTERNACION, pedir } from "../_components/bpch";
 
 const COBRO_PILL: Record<string, { c: string; l: string }> = {
@@ -203,7 +203,7 @@ function Lista() {
                   <td>{f.cliente?.razonSocial ?? "—"}</td>
                   <td>{fecha(f.fechaRecepcion)}</td>
                   <td><span className="pill gray">{f.estado}</span></td>
-                  <td className="num">{f.tasa?.cifUsd != null ? Number(f.tasa.cifUsd).toLocaleString("es-CL") : "—"}</td>
+                  <td className="num">{f.tasa?.cifUsd != null ? usd(f.tasa.cifUsd) : "—"}</td>
                   <td className="num">{f.tasa ? clp(f.tasa.total) : "—"}</td>
                   <td>{f.factura ? `${f.factura.numero} (${f.factura.estado})` : "—"}</td>
                   <td><span className={`pill ${COBRO_PILL[f.cobro]?.c ?? "gray"}`}>{COBRO_PILL[f.cobro]?.l ?? f.cobro}</span></td>

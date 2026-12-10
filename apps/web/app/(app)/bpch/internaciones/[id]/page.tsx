@@ -15,7 +15,7 @@ import RequierePermiso from "@/components/RequierePermiso";
 import { toast, confirmar } from "@/components/ui/feedback";
 import Modal from "@/components/documentos/Modal";
 import { usePermisos } from "@/lib/permisos";
-import { clp, fecha, fechaHora, num as fmtNum } from "@/lib/format";
+import { clp, fecha, fechaHora, num as fmtNum, usd } from "@/lib/format";
 import { montoCl } from "@/lib/monto-cl";
 import { DocumentosYCierre, Fases } from "../../_components/Expediente";
 import CalculoTasa from "../../_components/CalculoTasa";
@@ -79,6 +79,7 @@ function Detalle() {
   if (!d) return <Skeleton h={220} />;
 
   const est = AVANCE_INTERNACION[d.avance ?? d.estado] ?? ESTADO_INTERNACION[d.estado] ?? { l: d.estado, c: "gray" };
+  const conArmas = esDeArmas(d);
   const tab = (k: Pestana, l: string) => (
     <button type="button" role="tab" aria-selected={pestana === k} className={`tab ${pestana === k ? "active" : ""}`} onClick={() => setPestana(k)}>{l}</button>
   );
@@ -98,24 +99,42 @@ function Detalle() {
           <div className="tabs" role="tablist" style={{ marginBottom: 12 }}>
             {tab("registro", "Registro y análisis técnico")}
             {tab("inspeccion", "Inspección y lotes")}
-            {tab("documentos", "Resultados, documentos y cierre")}
+            {tab("documentos", conArmas ? "Certificación de armas (D11)" : "Resultados, documentos y cierre")}
             {tab("tasa", d.sujetaTasa ? "Tasa de internación" : "Tasa (no aplica)")}
-            {tab("codificacion", "Codificación Única")}
+            {!conArmas && tab("codificacion", "Codificación Única")}
           </div>
           {pestana === "registro" && <Registro d={d} config={config} puede={puede} accion={accion} onCambio={cargar} />}
           {pestana === "inspeccion" && <Inspeccion d={d} puede={puede} accion={accion} />}
-          {pestana === "documentos" &&
+          {pestana === "documentos" && conArmas && (
+            // Internación de armas: la D11 certifica arma por arma en su propio expediente (EP-11);
+            // aquí no se emite Informe de Inspección ni Certificado de Conformidad.
+            d.otId ? (
+              <div className="card">
+                <h2>Certificación de armas · Delegación Nº 11</h2>
+                <p>La Delegación Nº 11 recibe, registra, prueba y certifica cada arma de la resolución en el expediente de la OT {d.estadoOt?.ot?.codigo ?? ""}: acta de recepción, clasificación, ensayos, acuñación, certificado por arma (IDIC-PG09 Anexo 03-03), informe de incumplimiento de armas (Anexo 06-03) y entrega con guía.</p>
+                <Link className="btn primary sm" href={`/saec/ot/${d.otId}` as any}>Abrir la OT en Certificación de armas</Link>
+              </div>
+            ) : (
+              <div className="alert info">La OT se genera al completar el análisis técnico.</div>
+            )
+          )}
+          {pestana === "documentos" && !conArmas &&
             (d.estadoOt ? (
               <DocumentosYCierre estadoOt={d.estadoOt} config={config} documentoFinal puedeEmitir={puede("certificado.emitir")} onCambio={cargar} />
             ) : (
               <div className="alert info">La OT se genera al completar el análisis técnico.</div>
             ))}
           {pestana === "tasa" && <Tasa d={d} config={config} puede={puede} accion={accion} />}
-          {pestana === "codificacion" && <Codificacion d={d} puede={puede} accion={accion} />}
+          {pestana === "codificacion" && !conArmas && <Codificacion d={d} puede={puede} accion={accion} />}
         </div>
       </div>
     </div>
   );
+}
+
+/** Internación de armas: la inspecciona la Delegación Nº 11 o trae listado de armas (mismo criterio que la API). */
+function esDeArmas(d: any): boolean {
+  return d?.unidad?.codigo === "D11" || (d?.armas?.length ?? 0) > 0;
 }
 
 type Accion = (metodo: "POST" | "PATCH", ruta: string, cuerpo: unknown, okTexto: string) => Promise<boolean>;
@@ -156,7 +175,7 @@ function Registro({ d, config, puede, accion, onCambio }: { d: any; config: Conf
                 <td>{it.elementoEspecifico}{it.codificacionId && <small style={{ display: "block", color: "var(--muted)" }}>de la Codificación Única</small>}</td>
                 <td>{it.elementoGenerico ?? "—"}</td>
                 <td className="codigo">{it.cnc ?? "—"}</td>
-                <td>{it.claseDivisionUn} · {it.numeroUn}</td>
+                <td>{[it.claseDivisionUn, it.numeroUn].filter(Boolean).join(" · ") || "—"}</td>
                 <td className="num">{it.cantidad != null ? `${it.cantidad.toLocaleString("es-CL")} ${it.unidadMedida ?? ""}` : "—"}</td>
                 <td>{it.catElementoNombre ?? <span className="pill amber">sin elemento</span>}</td>
               </tr>
@@ -325,7 +344,8 @@ function Inspeccion({ d, puede, accion }: { d: any; puede: Puede; accion: Accion
   const set = (k: keyof typeof f) => (e: React.ChangeEvent<HTMLInputElement>) => setF((x) => ({ ...x, [k]: e.target.value }));
   if (!d.otId) return <div className="alert info">La inspección se programa una vez generada la OT (análisis técnico completo).</div>;
   const editable = puede("bpch.internacion.gestionar") && !["cerrada", "anulada"].includes(d.estadoOt?.ot?.estado);
-  const entero = (v: string) => (v.trim() ? Number(v) : null);
+  // «1.500» es mil quinientos (punto de miles), no 1,5.
+  const entero = (v: string) => (v.trim() ? montoCl(v) : null);
 
   return (
     <>
@@ -443,6 +463,8 @@ function Tasa({ d, config, puede, accion }: { d: any; config: ConfigBpch | null;
     : docEstado === "recibida" ? [{ a: "conforme", l: "Conforme" }, { a: "no_conforme", l: "No conforme" }]
     : [];
   const final = d.estadoOt?.condicion === "no_cumple" ? d.estadoOt?.incumplimiento : d.estadoOt?.certificado;
+  const conArmas = esDeArmas(d);
+  const finalOficial = Boolean(final && ["oficial", "emitido"].includes(final.estado));
 
   return (
     <>
@@ -452,8 +474,8 @@ function Tasa({ d, config, puede, accion }: { d: any; config: ConfigBpch | null;
           {d.documentacion.solicitadaAt && <> · solicitada {fecha(d.documentacion.solicitadaAt)}</>}
           {d.documentacion.recibidaAt && <> · recibida {fecha(d.documentacion.recibidaAt)}</>}
           {d.documentacion.facturaComercial && <> · factura comercial {d.documentacion.facturaComercial}</>}
-          {d.documentacion.cifUsd != null && <> · CIF US$ {fmtNum(d.documentacion.cifUsd, 0)}</>}
-          {d.documentacion.tipoCambio != null && <> · tipo de cambio {fmtNum(d.documentacion.tipoCambio, 0)}</>}
+          {d.documentacion.cifUsd != null && <> · CIF {usd(d.documentacion.cifUsd)}</>}
+          {d.documentacion.tipoCambio != null && <> · tipo de cambio {fmtNum(d.documentacion.tipoCambio, 2)}</>}
           {d.documentacion.ivaInternacion != null && <> · IVA de internación {clp(d.documentacion.ivaInternacion)}</>}
         </p>
         {d.documentacion.otrosDocumentos && <p style={{ fontSize: 12.5 }}>Otros documentos: {d.documentacion.otrosDocumentos}</p>}
@@ -512,9 +534,13 @@ function Tasa({ d, config, puede, accion }: { d: any; config: ConfigBpch | null;
           )
         ) : (
           <>
-            <p className="subtitle" style={{ marginTop: 0 }}>Se une la rama de la tasa (documentación conforme y tasa calculada) con la del certificado: hace falta el documento final oficial ({final ? `${final.numero} · ${final.estado}` : "aún no emitido"}). Crea la factura pendiente de la OT con la línea de la tasa.</p>
+            <p className="subtitle" style={{ marginTop: 0 }}>
+              {conArmas
+                ? "Se une la rama de la tasa (documentación conforme y tasa calculada) con la de la Delegación Nº 11: hace falta que cada arma tenga su certificado por arma oficial (o el informe de incumplimiento de armas). Crea la factura pendiente de la OT con la línea de la tasa."
+                : <>Se une la rama de la tasa (documentación conforme y tasa calculada) con la del certificado: hace falta el documento final oficial ({final ? `${final.numero} · ${final.estado}` : "aún no emitido"}). Crea la factura pendiente de la OT con la línea de la tasa.</>}
+            </p>
             {puede("bpch.tasa.gestionar") && (
-              <button type="button" className="btn primary sm" disabled={!d.tasa} onClick={async () => {
+              <button type="button" className="btn primary sm" disabled={!d.tasa || docEstado !== "conforme" || (!conArmas && !finalOficial)} title={!d.tasa ? "Calcule la tasa primero." : docEstado !== "conforme" ? "La documentación administrativa debe estar conforme." : !conArmas && !finalOficial ? "Falta el documento final oficial de la inspección." : undefined} onClick={async () => {
                 if (await confirmar({ titulo: "¿Remitir la tasa a facturación?", mensaje: `Se crea la factura pendiente por ${d.tasa ? clp(d.tasa.total) : ""}.` })) await accion("POST", "/remitir-facturacion", {}, "Tasa remitida a facturación.");
               }}>Remitir a facturación</button>
             )}

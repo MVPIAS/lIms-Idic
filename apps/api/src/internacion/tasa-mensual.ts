@@ -41,6 +41,15 @@ export interface FilaTasa {
   estadoFactura: string | null;
   pagado: number;
   estadoPago: "sin_facturar" | "por_cobrar" | "abonada" | "pagada";
+  /** Unidad que atendió la internación (la «Sucursal» del reparto). */
+  unidad?: string | null;
+  /** Reparto 85/10/5 guardado con el cálculo (COM-03); null en un cálculo anterior a ese cambio. */
+  reparto?: { codigo: string; etiqueta: string; pct: number; monto: number }[] | null;
+}
+
+/** Monto de una parte del reparto de la fila (0 si la fila no tiene reparto). */
+export function montoReparto(f: Pick<FilaTasa, "reparto">, codigo: string): number {
+  return Math.round(Number(f.reparto?.find((p) => p.codigo === codigo)?.monto) || 0);
 }
 
 /** Estado de pago de la tasa a partir de su factura y lo pagado (regla pura). */
@@ -62,7 +71,27 @@ export function resumenTasa(filas: FilaTasa[]) {
     total: r2(filas.reduce((s, f) => s + f.total, 0)),
     pagado: r2(filas.reduce((s, f) => s + f.pagado, 0)),
     porCentro: [...porCentro.entries()].map(([centro, total]) => ({ centro, total })),
+    porReparto: repartoDelMes(filas),
   };
+}
+
+/**
+ * Reparto del mes por centro de costo (Comunicación Breve: «Cargar a Centro de
+ * Costo»): la parte «Sucursal» de cada tasa va a la unidad que la atendió; DTCG
+ * y SDBPCH se suman. Las tasas calculadas antes de guardar el reparto quedan
+ * aparte, sin inventar su distribución.
+ */
+export function repartoDelMes(filas: FilaTasa[]): { centro: string; total: number }[] {
+  const m = new Map<string, number>();
+  const sumar = (c: string, v: number) => m.set(c, (m.get(c) ?? 0) + v);
+  for (const f of filas) {
+    if (!f.reparto?.length) {
+      sumar("Sin reparto (cálculo anterior)", Math.round(f.total));
+      continue;
+    }
+    for (const p of f.reparto) sumar(p.codigo === "sucursal" ? `Sucursal · ${f.unidad ?? "sin unidad"}` : p.etiqueta, Math.round(Number(p.monto) || 0));
+  }
+  return [...m.entries()].map(([centro, total]) => ({ centro, total }));
 }
 
 /** Mes AAAA-MM → [primer día, primer día del mes siguiente). */
@@ -82,6 +111,9 @@ const ETIQUETA_PAGO: Record<FilaTasa["estadoPago"], string> = {
   pagada: "Pagada",
 };
 
+/** Columnas del CSV y del Excel del mes (las tres últimas, el reparto 85/10/5 de la Comunicación Breve). */
+export const CABECERA_TASA = ["Mes", "Internación", "OT", "Resolución DGMN", "Cliente", "Centro de costo", "Tasa (CLP)", "IVA (exento)", "Total a cancelar (CLP)", "Factura", "Estado de pago", "Pagado (CLP)", "Reparto Sucursal (CLP)", "Reparto DTCG (CLP)", "Reparto SDBPCH (CLP)"];
+
 /** CSV para Excel (separador «;» y coma decimal, como lo abre Excel en Chile). */
 export function csvTasa(mes: string, filas: FilaTasa[]): string {
   const num = (n: number) => String(Math.round(n)).replace(".", ",");
@@ -91,19 +123,20 @@ export function csvTasa(mes: string, filas: FilaTasa[]): string {
     const t = /^[=+\-@]/.test(t0) ? `'${t0}` : t0;
     return /[;"\n]/.test(t) ? `"${t.replace(/"/g, '""')}"` : t;
   };
-  const cab = ["Mes", "Internación", "OT", "Resolución DGMN", "Cliente", "Centro de costo", "Tasa (CLP)", "IVA (exento)", "Total a cancelar (CLP)", "Factura", "Estado de pago", "Pagado (CLP)"];
+  const cab = CABECERA_TASA;
   const lineas = filas.map((f) =>
-    [mes, f.internacion, f.ot, f.resolucion, f.cliente, f.centroCosto, num(f.tasa), num(f.iva), num(f.total), f.factura, ETIQUETA_PAGO[f.estadoPago], num(f.pagado)].map(esc).join(";"),
+    [mes, f.internacion, f.ot, f.resolucion, f.cliente, f.centroCosto, num(f.tasa), num(f.iva), num(f.total), f.factura, ETIQUETA_PAGO[f.estadoPago], num(f.pagado),
+      num(montoReparto(f, "sucursal")), num(montoReparto(f, "dtcg")), num(montoReparto(f, "sdbpch"))].map(esc).join(";"),
   );
   return "﻿" + [cab.join(";"), ...lineas].join("\r\n") + "\r\n";
 }
 
 /** Filas del libro Excel (.xlsx) del mes: misma cabecera que el CSV, montos como números (recorrido 30, fallo 46). */
 export function filasXlsxTasa(mes: string, filas: FilaTasa[]): Celda[][] {
-  const cab = ["Mes", "Internación", "OT", "Resolución DGMN", "Cliente", "Centro de costo", "Tasa (CLP)", "IVA (exento)", "Total a cancelar (CLP)", "Factura", "Estado de pago", "Pagado (CLP)"];
   return [
-    cab,
-    ...filas.map((f) => [mes, f.internacion, f.ot, f.resolucion, f.cliente, f.centroCosto, Math.round(f.tasa), Math.round(f.iva), Math.round(f.total), f.factura, ETIQUETA_PAGO[f.estadoPago], Math.round(f.pagado)]),
+    [...CABECERA_TASA],
+    ...filas.map((f) => [mes, f.internacion, f.ot, f.resolucion, f.cliente, f.centroCosto, Math.round(f.tasa), Math.round(f.iva), Math.round(f.total), f.factura, ETIQUETA_PAGO[f.estadoPago], Math.round(f.pagado),
+      montoReparto(f, "sucursal"), montoReparto(f, "dtcg"), montoReparto(f, "sdbpch")]),
   ];
 }
 
@@ -138,12 +171,14 @@ export class TasaMensualService {
               COALESCE(cc.nombre, un.codigo) AS "centroCosto",
               t.calculado_at AS "calculadaAt", t.monto_operacion::float8 AS tasa, t.iva_internacion::float8 AS iva,
               t.total_a_cancelar::float8 AS total, fa.numero AS factura, fa.estado AS "facturaEstado", fa.total::float8 AS "facturaTotal",
-              COALESCE((SELECT sum(p.monto) FROM pago p WHERE p.factura_id = fa.id), 0)::float8 AS pagado
+              COALESCE((SELECT sum(p.monto) FROM pago p WHERE p.factura_id = fa.id), 0)::float8 AS pagado,
+              COALESCE(ui.codigo, un.codigo) AS unidad, t.distribucion_cc AS reparto
          FROM calculo_tasa_internacion t
          LEFT JOIN bpch_internacion i ON i.id = t.internacion_id
          LEFT JOIN orden_trabajo o ON o.id = COALESCE(t.ot_id, i.ot_id)
          LEFT JOIN cliente cl ON cl.id = COALESCE(t.cliente_id, o.cliente_id)
          LEFT JOIN unidad un ON un.id = o.unidad_principal
+         LEFT JOIN unidad ui ON ui.id = i.unidad_inspeccion_id
          LEFT JOIN factura fa ON fa.id = t.factura_id
          LEFT JOIN centro_costo cc ON cc.id = fa.centro_costo_id
         WHERE t.tenant_id = $1::uuid
@@ -173,6 +208,8 @@ export class TasaMensualService {
         estadoFactura: x.facturaEstado,
         pagado: Number(x.pagado) || 0,
         estadoPago: estadoPagoTasa({ facturaEstado: x.facturaEstado, total: Number(x.facturaTotal ?? x.total) || 0, pagado: Number(x.pagado) || 0 }),
+        unidad: x.unidad ?? null,
+        reparto: Array.isArray(x.reparto) ? x.reparto : null,
       }))
       .sort((a, b) => String(a.calculadaAt).localeCompare(String(b.calculadaAt)));
   }

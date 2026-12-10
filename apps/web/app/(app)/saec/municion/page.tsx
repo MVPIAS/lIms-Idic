@@ -25,6 +25,9 @@ const ESTADO: Record<string, { texto: string; pill: string }> = {
 };
 const coma = (n: number | null | undefined) => (n == null ? "—" : String(n).replace(".", ","));
 const num = (v: string) => (v.trim() === "" ? null : Number(v.replace(",", ".")));
+/** Solo se ofrecen lotes del calibre pedido (la API rechaza otro calibre; mismo criterio que municion.ts). */
+const mismoCalibre = (a: string, b: string) => String(a ?? "").replace(/\s+/g, "").toUpperCase() === String(b ?? "").replace(/\s+/g, "").toUpperCase();
+
 const LOTE_VACIO = { lote: "", calibre: "", descripcion: "", norma: "", nivel: "", masaBalaG: "", velocidadMs: "", cantidad: "" };
 
 export default function MunicionD11Page() {
@@ -140,7 +143,7 @@ function Municion() {
                     <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
                       <select aria-label="Lote de origen" value={v(o.id, "lote")} onChange={(e) => poner(o.id, "lote", e.target.value)} style={{ flex: 1, minWidth: 140 }}>
                         <option value="">Lote…</option>
-                        {(lotes ?? []).filter((x) => x.activo && x.saldo > 0).map((x) => <option key={x.id} value={x.id}>{x.lote} · {x.calibre} ({x.saldo})</option>)}
+                        {(lotes ?? []).filter((x) => x.activo && x.saldo > 0 && mismoCalibre(x.calibre, o.calibre)).map((x) => <option key={x.id} value={x.id}>{x.lote} · {x.calibre} ({x.saldo})</option>)}
                       </select>
                       <input aria-label="Cartuchos a entregar" inputMode="numeric" placeholder={String(o.cantidadPedida)} value={v(o.id, "cant")} onChange={(e) => poner(o.id, "cant", e.target.value)} style={{ width: 80 }} />
                       <button type="button" className="btn sm primary" disabled={!v(o.id, "lote")}

@@ -98,19 +98,35 @@ export function Llegada({ d, accion }: P) {
   const l = d.expediente.llegada;
   const [f, setF] = useState({ fecha: "", transportista: "", bultos: "", avisoPrevio: "", observaciones: "" });
   const [ocupado, setOcupado] = useState(false);
-  if (l)
+  const [editar, setEditar] = useState(false);
+  if (l && !editar)
     return (
-      <Hecho
-        titulo="2 · Llegada confirmada"
-        filas={[
-          ["Fecha de llegada", fecha(l.fecha)],
-          ["Transportista", l.transportista],
-          ["Bultos", l.bultos],
-          ["Aviso con 24 h de anticipación", l.avisoPrevio ? "Sí" : "No"],
-          ["Observaciones", l.observaciones],
-          ["Registrada", fechaHora(l.registradaAt)],
-        ]}
-      />
+      <>
+        <Hecho
+          titulo="2 · Llegada confirmada"
+          filas={[
+            ["Fecha de llegada", fecha(l.fecha)],
+            ["Transportista", l.transportista],
+            ["Bultos", l.bultos],
+            ["Aviso con 24 h de anticipación", l.avisoPrevio ? "Sí" : "No"],
+            ["Observaciones", l.observaciones],
+            ["Registrada", fechaHora(l.registradaAt)],
+          ]}
+        />
+        {/* Hasta firmar el acta se puede corregir (la API la rechaza después). */}
+        {d.puedo.registrar && d.ot.abierta && !d.expediente.acta && (
+          <button
+            type="button"
+            className="btn outline sm"
+            onClick={() => {
+              setF({ fecha: String(l.fecha).slice(0, 10), transportista: l.transportista ?? "", bultos: String(l.bultos ?? ""), avisoPrevio: l.avisoPrevio ? "si" : "no", observaciones: l.observaciones ?? "" });
+              setEditar(true);
+            }}
+          >
+            Corregir llegada
+          </button>
+        )}
+      </>
     );
   if (!d.expediente.programacion) return <div className="alert info">Primero programe la recepción (paso 1).</div>;
   const puede = d.puedo.registrar && d.ot.abierta;
@@ -119,13 +135,14 @@ export function Llegada({ d, accion }: P) {
   async function enviar(e: React.FormEvent) {
     e.preventDefault();
     setOcupado(true);
-    await accion(
+    const ok = await accion(
       "PUT",
       `/d11/ot/${d.ot.id}/llegada`,
       { fecha: f.fecha, transportista: f.transportista, bultos, avisoPrevio: f.avisoPrevio === "si", observaciones: f.observaciones || null },
       "Llegada confirmada. Siguiente paso: acta de recepción.",
     );
     setOcupado(false);
+    if (ok) setEditar(false);
   }
   return (
     <form className="card" onSubmit={enviar} noValidate>
@@ -158,6 +175,7 @@ export function Llegada({ d, accion }: P) {
         </div>
         <div className="toolbar">
           <button type="submit" className="btn primary" disabled={!listo}>{ocupado ? "Guardando…" : "Confirmar llegada → recepción"}</button>
+          {editar && <button type="button" className="btn outline" onClick={() => setEditar(false)}>Cancelar</button>}
         </div>
       </fieldset>
     </form>

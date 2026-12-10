@@ -330,6 +330,77 @@ export function Certificados({ d, accion }: { d: ExpedienteD11; accion: Accion }
           )}
         </div>
       )}
+      <IncumplimientoArmas d={d} accion={accion} />
     </>
+  );
+}
+
+/* --------------------------------------------------------------- 11.24 --- */
+/**
+ * Informe de incumplimiento de armas (IDIC-PG09 Anexo 06-03): uno por OT con
+ * las armas prohibidas o que no cumplen; queda en firma según la matriz de la
+ * D11 y es el documento final de esas armas para remitir la tasa.
+ */
+function IncumplimientoArmas({ d, accion }: { d: ExpedienteD11; accion: Accion }) {
+  const afectadas = d.armas.filter((a) => a.permisibilidad === "prohibida" || a.veredicto === "no_cumple");
+  const [faltantes, setFaltantes] = useState<string[] | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const vigente = (d.incumplimientos ?? []).find((c) => c.estado !== "anulado");
+  if (!afectadas.length && !(d.incumplimientos ?? []).length) return null;
+  const puede = d.puedo.emitir && d.ot.abierta && !vigente;
+
+  async function revisar() {
+    setOcupado(true);
+    const r = await accion("POST", `/d11/ot/${d.ot.id}/incumplimiento/condiciones`, {}, "Condiciones revisadas.");
+    setFaltantes(r?.faltantes ?? null);
+    setOcupado(false);
+    return Boolean(r?.puedeEmitir);
+  }
+  async function emitir() {
+    if (!(await revisar())) return;
+    setOcupado(true);
+    if (await accion("POST", `/d11/ot/${d.ot.id}/incumplimiento`, {}, "Informe de incumplimiento emitido: queda en firma según la matriz de la D11.")) setFaltantes(null);
+    setOcupado(false);
+  }
+  const ver = (id: string) => abrirDocumento(`/informes/${id}/html`).catch((e) => toast.error(e.message));
+
+  return (
+    <div className="card">
+      <h2>Informe de incumplimiento de armas <span className="right">IDIC-PG09 Anexo 06-03 · EP-11 11.24</span></h2>
+      <p className="subtitle">
+        {afectadas.length} arma(s) prohibida(s) o que no cumplen: {afectadas.map((a) => a.muestra).join(", ") || "—"}. El informe se firma según la matriz de la D11
+        (Mi bandeja) y se comunica a la DGMN.
+      </p>
+      {(d.incumplimientos ?? []).length > 0 && (
+        <table className="data" style={{ marginBottom: 8 }}>
+          <thead><tr><th>Nº</th><th>Emitido</th><th>Estado</th><th /></tr></thead>
+          <tbody>
+            {d.incumplimientos!.map((c) => {
+              const e = estadoDocumento(c.estado);
+              return (
+                <tr key={c.id}>
+                  <td className="codigo">{c.numero ?? "—"}</td>
+                  <td>{fechaHora(c.createdAt)}</td>
+                  <td><span className={`pill ${e.pill}`}>{e.texto}</span></td>
+                  <td><button type="button" className="btn outline sm" onClick={() => ver(c.id)}>Ver informe</button></td>
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      )}
+      {puede && (
+        <div className="toolbar" style={{ marginBottom: 0 }}>
+          <button type="button" className="btn outline sm" onClick={revisar} disabled={ocupado}>¿Qué falta?</button>
+          <button type="button" className="btn primary sm" onClick={emitir} disabled={ocupado}>{ocupado ? "Procesando…" : "Emitir informe de incumplimiento"}</button>
+        </div>
+      )}
+      {faltantes && faltantes.length > 0 && (
+        <div className="alert warn" role="status" style={{ marginTop: 8 }}>
+          <b>Aún no se puede emitir:</b>
+          <ul style={{ margin: "4px 0 0 16px", padding: 0 }}>{faltantes.map((f, i) => <li key={i}>{f}</li>)}</ul>
+        </div>
+      )}
+    </div>
   );
 }

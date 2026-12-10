@@ -20,10 +20,12 @@ import {
   erroresReparto,
   erroresTasa,
   faltantesRemision,
+  faltantesDocumentoFinalArmas,
   repartirTasa,
   normalizarCnc,
   transicionDocAdm,
   lineaBitacoraDocAdm,
+  expedienteCambio,
 } from "../comun/reglas-bpch";
 import { importesTasaInternacion, numeroBorrador } from "../../facturacion/reglas-factura";
 import { ListadoArmaBody, erroresListadoArmas, guardarListadoArmas, leerListadoArmas } from "../../saec/d11/listado-armas";
@@ -664,6 +666,21 @@ export class InternacionBpchService {
    * espera. Completa → se genera la OT automáticamente (sin cotización ni
    * aprobación), con laboratorio = la unidad que inspecciona.
    */
+  /**
+   * Bloquea el expediente y comprueba que sigue como se leyó (sin OT y con la
+   * misma marca de actualización). Si otro usuario lo corrigió, lo analizó o lo
+   * anuló entretanto, se pide recargar en vez de trabajar con datos viejos.
+   */
+  private async exigirSinCambios(tx: any, i: { id: string; numero: string; updated_at: Date | string | null }) {
+    const [actual] = await tx.$queryRawUnsafe(
+      `SELECT estado, ot_id, updated_at FROM bpch_internacion WHERE id = $1::uuid FOR UPDATE`,
+      i.id,
+    ) as { estado: string; ot_id: string | null; updated_at: Date | null }[];
+    if (actual?.ot_id) throw new ConflictException(`La internación ${i.numero} ya tiene OT.`);
+    if (expedienteCambio(i.updated_at, actual?.updated_at ?? null))
+      throw new ConflictException(`La internación ${i.numero} cambió mientras la analizaba (${actual?.estado ?? "?"}): vuelva a cargarla y revise los datos antes de generar la OT.`);
+  }
+
   async analizar(req: any, id: string, body: unknown) {
     const tenantId = tenantDe(req);
     const i = await this.cargar(req, id);
@@ -677,6 +694,7 @@ export class InternacionBpchService {
     const usuario = usuarioDe(req);
     if (!dto.infoCompleta) {
       await this.prisma.$transaction(async (tx) => {
+        await this.exigirSinCambios(tx, i);
         await tx.$executeRawUnsafe(
           `INSERT INTO bpch_solicitud_antecedentes (tenant_id, internacion_id, destinatario, detalle, fecha_envio, created_by)
            VALUES ($1::uuid, $2::uuid, $3, $4, $5::date, $6::uuid)`,
@@ -705,12 +723,10 @@ export class InternacionBpchService {
     if (errItems.length) throw new BadRequestException(errItems.join(" "));
     const unidad = await this.comun.validarUnidadInspeccion(tenantId, i.unidad_inspeccion_id);
     await this.prisma.$transaction(async (tx) => {
-      // Bloqueo: dos análisis simultáneos no generan dos OT.
-      const [actual] = await tx.$queryRawUnsafe<{ estado: string; ot_id: string | null }[]>(
-        `SELECT estado, ot_id FROM bpch_internacion WHERE id = $1::uuid FOR UPDATE`,
-        id,
-      );
-      if (actual.ot_id) throw new ConflictException(`La internación ${i.numero} ya tiene OT.`);
+      // Bloqueo: dos análisis simultáneos no generan dos OT, y una corrección del
+      // registro que se guardó mientras tanto no deja una OT con los datos de antes
+      // (cliente, unidad, tasa o elementos distintos de los del expediente).
+      await this.exigirSinCambios(tx, i);
       const elementos =
       items.map((x) => x.elementoEspecifico).join(" / ") ||
       `${listadoArmas.reduce((s, a) => s + Number(a.cantidad ?? 1), 0)} arma(s) según la resolución`;
@@ -1051,14 +1067,18 @@ export class InternacionBpchService {
   async remitirFacturacion(req: any, id: string) {
     const tenantId = tenantDe(req);
     const i = await this.cargar(req, id);
-    const [tasa, e] = await Promise.all([this.tasa(id), this.comun.estadoOt(i.ot_id)]);
+    const [tasa, e, armasRes] = await Promise.all([this.tasa(id), this.comun.estadoOt(i.ot_id), leerListadoArmas(this.prisma, id)]);
     const final = e?.condicion === "no_cumple" ? e?.incumplimiento : e?.certificado;
+    // Internación de armas: el documento final son los certificados por arma de la D11 (no hay Certificado de Conformidad).
+    const conArmas = armasRes.length > 0 || i.unidad_codigo === "D11";
+    const armas = conArmas && i.ot_id ? await this.documentosArmas(i.ot_id) : null;
     const faltan = faltantesRemision({
       sujetaTasa: i.sujeta_tasa,
       docAdmEstado: i.doc_adm_estado,
       tasaCalculada: Boolean(tasa),
       documentoFinalOficial: Boolean(final && ["oficial", "emitido"].includes(final.estado)),
       yaRemitida: Boolean(i.remitida_dco_at),
+      faltantesArmas: armas ? faltantesDocumentoFinalArmas(armas.armas) : null,
     });
     if (faltan.length) throw new ConflictException(`No se puede remitir la tasa de ${i.numero}. ${faltan.join(" ")}`);
     const usuario = usuarioDe(req);
@@ -1077,7 +1097,8 @@ export class InternacionBpchService {
     // La factura tiene UN centro de costo (no por línea): el reparto de la tasa (COM-03) se informa en la observación y en la CB.
     const unidad = { codigo: i.unidad_codigo, nombre: i.unidad_nombre };
     const reparto = tasa.reparto ?? repartoConParametros(tasa.tasa, (await this.comun.parametros(tenantId)).reparto);
-    const obs = `Tasa de internación remitida por BPCH (${i.numero}). Documento final: ${final!.numero ?? ""}. ${textoReparto(reparto, unidad)}`;
+    const documentoFinal = armas ? armas.numeros : final?.numero ?? "";
+    const obs = `Tasa de internación remitida por BPCH (${i.numero}). Documento final: ${documentoFinal}. ${textoReparto(reparto, unidad)}`;
     const ot = await this.comun.ot(tenantId, i.ot_id);
     const facturaId = await this.prisma.$transaction(async (tx) => {
       const [bloq] = await tx.$queryRawUnsafe<{ remitida_dco_at: Date | null }[]>(`SELECT remitida_dco_at FROM bpch_internacion WHERE id = $1::uuid FOR UPDATE`, id);
@@ -1134,6 +1155,41 @@ export class InternacionBpchService {
     return { ...detalle, facturaId };
   }
 
+  /**
+   * Armas de la OT de la Delegación Nº 11 y si cada una está cubierta por un
+   * documento final oficial (certificado por arma o informe de incumplimiento
+   * de armas), con el rango de números para la observación de la factura.
+   */
+  private async documentosArmas(otId: string) {
+    const armas = await this.prisma.$queryRawUnsafe<{ muestra: string; pendiente: boolean; cubierta: boolean }[]>(
+      `SELECT m.codigo AS muestra, (a.pendiente_motivo IS NOT NULL) AS pendiente,
+              EXISTS (SELECT 1 FROM certificado c
+                       WHERE c.ot_id = a.ot_id AND c.deleted_at IS NULL AND c.estado IN ('oficial', 'emitido')
+                         AND c.tipo_documento IN ('CERTIFICADO_ARMA', 'INFORME_INCUMPLIMIENTO_ARMA')
+                         AND (COALESCE(c.cobertura, 'ot') = 'ot' OR a.muestra_id = ANY(c.muestra_ids))) AS cubierta
+         FROM d11_arma_ot a JOIN muestra m ON m.id = a.muestra_id AND m.deleted_at IS NULL
+        WHERE a.ot_id = $1::uuid ORDER BY a.orden`,
+      otId,
+    ).catch(() => [] as { muestra: string; pendiente: boolean; cubierta: boolean }[]);
+    const [r] = await this.prisma.$queryRawUnsafe<{ desde: string | null; hasta: string | null; n: number }[]>(
+      `SELECT min(COALESCE(numero, codigo)) AS desde, max(COALESCE(numero, codigo)) AS hasta, count(*)::int AS n
+         FROM certificado WHERE ot_id = $1::uuid AND deleted_at IS NULL AND estado IN ('oficial', 'emitido') AND tipo_documento = 'CERTIFICADO_ARMA'`,
+      otId,
+    );
+    const inc = await this.prisma.$queryRawUnsafe<{ numero: string }[]>(
+      `SELECT COALESCE(numero, codigo) AS numero FROM certificado
+        WHERE ot_id = $1::uuid AND deleted_at IS NULL AND estado IN ('oficial', 'emitido') AND tipo_documento = 'INFORME_INCUMPLIMIENTO_ARMA'
+        ORDER BY created_at`,
+      otId,
+    );
+    const partes = [
+      !r?.n ? null : r.n === 1 ? `certificado por arma ${r.desde}` : `certificados por arma ${r.desde} a ${r.hasta} (${r.n})`,
+      inc.length ? `informe de incumplimiento de armas ${inc.map((x) => x.numero).join(", ")}` : null,
+    ].filter(Boolean);
+    const numeros = partes.join(" y ") || "sin documento final oficial";
+    return { armas, numeros };
+  }
+
   /* ------------------------------ Comunicación Breve y carta al cliente --- */
 
   /**
@@ -1156,7 +1212,8 @@ export class InternacionBpchService {
       this.prisma.$queryRawUnsafe<{ numero: string; tipo: string }[]>(
         `SELECT c.numero, c.tipo_documento AS tipo FROM certificado c
           WHERE c.ot_id = $1::uuid AND c.deleted_at IS NULL AND c.estado IN ('oficial', 'emitido')
-            AND c.tipo_documento IN ('CERTIFICADO_CONFORMIDAD', 'INFORME_INCUMPLIMIENTO') AND c.numero IS NOT NULL
+            -- Internación de armas (D11): sus certificados por arma y su informe de incumplimiento de armas.
+            AND c.tipo_documento IN ('CERTIFICADO_CONFORMIDAD', 'INFORME_INCUMPLIMIENTO', 'CERTIFICADO_ARMA', 'INFORME_INCUMPLIMIENTO_ARMA') AND c.numero IS NOT NULL
           ORDER BY c.numero`,
         i.ot_id,
       ),
@@ -1175,7 +1232,7 @@ export class InternacionBpchService {
       unidad: { codigo: i.unidad_codigo, nombre: i.unidad_nombre },
       calculo: tasa,
       reparto: tasa.reparto ?? repartoConParametros(tasa.tasa, prm.reparto),
-      certificados: certificados.map((c) => ({ numero: c.numero, condicion: c.tipo === "INFORME_INCUMPLIMIENTO" ? "NO CUMPLE" : "CUMPLE" })),
+      certificados: certificados.map((c) => ({ numero: c.numero, condicion: c.tipo.startsWith("INFORME_INCUMPLIMIENTO") ? "NO CUMPLE" : "CUMPLE" })),
       textos: {
         referencia: t("referencia"),
         parrafos: ["parrafo_1", "parrafo_2", "parrafo_3", "parrafo_4"].map(t),

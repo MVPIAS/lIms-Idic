@@ -612,7 +612,7 @@ async function main() {
     const r2 = await ok(U.sstgo, "POST", "/informes/emitir", { otId: C.B.otId, plantillaId: pn.id, tipoDocumento: "INFORME_INCUMPLIMIENTO" });
     C.incumpB = (r2.certificado ?? r2).id;
     const html = await llamar(U.sstgo, "GET", `/informes/${C.incumpB}/html`);
-    afirmar(String(html.json).includes("INFORME DE INCUMPLIMIENTO") && String(html.json).includes("NO CUMPLE"), "el incumplimiento no lleva su cabecera");
+    afirmar(String(html.json).includes("REPORTE DE INCUMPLIMIENTO") && String(html.json).includes("IDIC-PG09-Anexo06-02 Rev01") && String(html.json).includes("NO CUMPLE"), "el incumplimiento no lleva su cabecera");
     return firmarTodo(C.incumpB);
   });
 
@@ -632,7 +632,7 @@ async function main() {
     await exigir(403, U.planif, "POST", `/bpch/notificacion-dgmn/ot/${C.B.otId}`, notif);
     await exigir(400, U.bpch, "POST", `/bpch/notificacion-dgmn/ot/${C.B.otId}`, { ...notif, oficioNumero: "" });
     const n = await ok(U.bpch, "POST", `/bpch/notificacion-dgmn/ot/${C.B.otId}`, notif);
-    afirmar(n.incumplimientos[0].notificacion?.destinatarios?.length === 3, "la notificación no lleva los destinatarios fijos");
+    afirmar(n.incumplimientos[0].notificacion?.destinatarios?.length === 4, "la notificación no lleva los destinatarios fijos");
     await exigir(409, U.bpch, "POST", `/bpch/notificacion-dgmn/ot/${C.B.otId}`, notif);
     const r = await ok(U.planif, "POST", `/ot/${C.B.otId}/cerrar`, {});
     afirmar(!r.facturaCreada, "se creó factura para una internación sin tasa");

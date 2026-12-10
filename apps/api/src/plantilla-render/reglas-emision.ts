@@ -480,3 +480,36 @@ export function acreditacionInforme(ensayos: EnsayoAcreditado[]): { logoInn: boo
   const noAcreditados = [...new Set(ensayos.filter((e) => !e.acreditado).map((e) => e.nombre.trim()).filter(Boolean))];
   return { logoInn: total > 0 && acreditados * 2 > total, acreditados, total, noAcreditados };
 }
+
+type FilaOrden = {
+  fecha: Date | string;
+  catMetodoId?: string | null;
+  muestra?: { codigo?: string | null } | null;
+  catAnalito?: { nombre?: string | null } | null;
+  analito?: { nombre?: string | null } | null;
+};
+const natural = (x?: string | null, y?: string | null) => (x ?? "").localeCompare(y ?? "", "es", { numeric: true, sensitivity: "base" });
+const nombreFila = (r: FilaOrden) => r.catAnalito?.nombre ?? r.analito?.nombre;
+
+/**
+ * Orden de los resultados en el documento: por fecha de captura y, a igual fecha
+ * (capturados en un mismo lote), por muestra y por nombre del ensayo en orden
+ * natural («Densidad (2)» antes que «Densidad (10)»).
+ */
+export function ordenResultadoInforme(a: FilaOrden, b: FilaOrden): number {
+  const fa = new Date(a.fecha).getTime(), fb = new Date(b.fecha).getTime();
+  if (fa !== fb) return fa - fb;
+  return natural(a.muestra?.codigo, b.muestra?.codigo) || natural(nombreFila(a), nombreFila(b));
+}
+
+/**
+ * Documentos BPCH (certificado de control, reporte 06-02, rechazo 06-01): por
+ * muestra (lote), por la posición del método en la batería del elemento
+ * (cat_panel.orden) y por nombre natural; la fecha de creación de cada fila no
+ * dice nada (todas nacen al registrar el lote, en un orden cualquiera).
+ */
+export function ordenResultadoBpch(ordenMetodo: Map<string, number>) {
+  const pos = (r: FilaOrden) => (r.catMetodoId != null ? ordenMetodo.get(r.catMetodoId) : undefined) ?? Number.MAX_SAFE_INTEGER;
+  return (a: FilaOrden, b: FilaOrden): number =>
+    natural(a.muestra?.codigo, b.muestra?.codigo) || pos(a) - pos(b) || natural(nombreFila(a), nombreFila(b));
+}
