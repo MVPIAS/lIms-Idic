@@ -7,6 +7,9 @@ import { PermisoGuard } from "../auth/permiso.guard";
 import { RequierePermiso } from "../auth/permisos.decorator";
 import { RbacModule } from "../rbac/rbac.module";
 import { PlantillaRenderModule } from "../plantilla-render/plantilla-render.module";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_OFICIO, contextoOficio } from "../plantillas-fijas/docs/oficio";
+import { htmlOficio } from "./reglas-oficio";
 import { OficioService } from "./oficio.service";
 import { registrarFuenteBandeja, type ItemBandeja } from "../rbac/bandeja.service";
 
@@ -117,10 +120,28 @@ export class OficioController {
   providers: [OficioService],
 })
 export class OficioModule implements OnModuleInit {
-  constructor(private readonly svc: OficioService) {}
+  constructor(
+    private readonly svc: OficioService,
+    private readonly fijas: PlantillasFijasService,
+  ) {}
 
   /** Mi bandeja: oficios que esperan mi V°B° o firma, por despachar (Oficina de partes) y devueltos a su autor. */
   onModuleInit() {
+    // Vista previa de la plantilla SIS-OFICIO con un oficio real (los que quien la pide puede ver).
+    this.fijas.registrar({
+      clave: DEF_OFICIO.clave,
+      registros: async (req) => {
+        const r = await this.svc.listar(req, {});
+        return (r.data as any[]).slice(0, 60).map((o) => ({
+          id: o.id,
+          etiqueta: `Oficio ${o.numero ?? "(borrador)"} · ${o.materia ?? ""} · ${o.estado}`,
+        }));
+      },
+      contexto: async (req, _tenantId, id) => {
+        const { vista } = await this.svc.vista(id, req);
+        return { ctx: contextoOficio(vista), formatoFijo: () => htmlOficio(vista), titulo: `Oficio ${vista.numero ?? "borrador"}` };
+      },
+    });
     registrarFuenteBandeja(async (req) => {
       if (!req?.user?.tenantId) return [];
       const out: ItemBandeja[] = [];

@@ -27,7 +27,9 @@ import { fuenteSql, yaEnGestor } from "../documentos/fuente-sql";
 import { nombreArchivoEmitido } from "../documentos/registro";
 import { reqSistema } from "../common/req-sistema";
 import { avisarGestor } from "../common/eventos";
-import { clavesAvisoFirmaOficio, editable, errorTransicionOficio, erroresDespachoOficio, erroresOficio, etapasOficio, htmlOficio, type EstadoOficio, type PasoBarra } from "./reglas-oficio";
+import { clavesAvisoFirmaOficio, editable, errorTransicionOficio, erroresDespachoOficio, erroresOficio, etapasOficio, htmlOficio, type EstadoOficio, type PasoBarra, type VistaOficio } from "./reglas-oficio";
+import { cuerpoFijo } from "../plantillas-fijas/version-fija";
+import { DEF_OFICIO, contextoOficio } from "../plantillas-fijas/docs/oficio";
 
 const tienePermiso = (req: any, p: string) => (req?.user?.roles ?? []).includes("SUPERADMIN") || (req?.user?.permisos ?? []).includes(p);
 const usuarioDe = (req: any): string => req?.user?.sub;
@@ -623,14 +625,15 @@ export class OficioService {
 
   /* -------------------------------------------------------------------- PDF --- */
 
-  async pdf(id: string, req: any): Promise<{ buffer: Buffer; nombre: string }> {
+  /** Datos del oficio para su cuerpo (los mismos para el PDF y para la vista previa de la plantilla). */
+  async vista(id: string, req: any): Promise<{ d: any; vista: VistaOficio }> {
     const d = await this.detalle(id, req);
     const referencias = [
       ...(d.cotizacion ? [`Cotización ${d.cotizacion.codigo}`] : []),
       ...(d.ot ? [`OT ${d.ot.codigo}`] : []),
       ...d.documentos.map((x: any) => `${x.plantilla ?? x.tipoDocumento ?? "Documento"} ${x.numero}`),
     ];
-    const cuerpo = htmlOficio({
+    const vista: VistaOficio = {
       numero: d.numero,
       unidad: { codigo: d.unidad.codigo, nombre: d.unidad.nombre },
       fecha: fechaChile(d.fecha),
@@ -640,6 +643,16 @@ export class OficioService {
       referencias,
       distribucion: d.distribucion,
       despacho: d.despacho ? { numero: d.despacho.numero, fecha: fechaChile(d.despacho.fecha) } : null,
+    };
+    return { d, vista };
+  }
+
+  async pdf(id: string, req: any): Promise<{ buffer: Buffer; nombre: string }> {
+    const { d, vista } = await this.vista(id, req);
+    // Cuerpo con la plantilla vigente SIS-OFICIO (o el formato fijo); queda anotada la versión usada.
+    const { cuerpo } = await cuerpoFijo(this.prisma, req?.user?.tenantId, DEF_OFICIO, () => contextoOficio(vista), () => htmlOficio(vista), {
+      entidadId: id,
+      usuarioId: usuarioDe(req),
     });
     const hash = createHash("sha256").update(cuerpo, "utf8").digest("hex");
     const [o] = await this.prisma.$queryRawUnsafe<{ codigo_verificacion: string | null }[]>(`SELECT codigo_verificacion FROM oficio WHERE id = $1::uuid`, id);

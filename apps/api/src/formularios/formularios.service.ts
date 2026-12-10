@@ -5,6 +5,8 @@
  * `registro_especializado` (con bitácora) y lleva el valor y el veredicto al
  * resultado estándar. Reglas puras: lrb.ts, hcp.ts, aql.ts, variantes.ts.
  */
+import { cuerpoFijo } from "../plantillas-fijas/version-fija";
+import { DEF_SVM_ACTA, contextoSvmActa, type DatosActaSvm } from "../plantillas-fijas/docs/svm-acta";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
 import { createHash } from "crypto";
 import { PlantillaRenderService } from "../plantilla-render/plantilla-render.service";
@@ -627,13 +629,40 @@ export class FormulariosService implements OnModuleInit {
     const lote = (await this.d.registro(otId, "svm_lote", "lote"))!;
     const usuario = await this.d.prisma.usuario.findFirst({ where: { id: usuarioDe(req) ?? undefined }, select: { nombreCompleto: true } });
     const fecha = fechaHoraChile(new Date());
-    const html = actaNovedades({ ot: ot.codigo, cliente: ot.cliente, plantilla: v.plantilla.nombre, fecha, lote: ev, novedades: v.novedades, emitidaPor: usuario?.nombreCompleto ?? null });
+    const datosActa: DatosActaSvm = { ot: ot.codigo, cliente: ot.cliente, plantilla: v.plantilla.nombre, fecha, lote: ev, novedades: v.novedades, emitidaPor: usuario?.nombreCompleto ?? null };
+    // Acta con la plantilla vigente SIS-SVM-ACTA (o el formato fijo); se sella y queda anotada la versión usada.
+    const { cuerpo: html } = await cuerpoFijo(this.d.prisma, tenantId, DEF_SVM_ACTA, () => contextoSvmActa(datosActa), () => actaNovedades(datosActa), {
+      entidadId: otId,
+      usuarioId: usuarioDe(req),
+    });
     const hash = createHash("sha256").update(html, "utf8").digest("hex");
     await this.d.guardar(
       { tenantId, otId, variante: "svm_lote", clave: "lote", datos: { ...lote.datos, acta: { fecha, html, hash, por: usuario?.nombreCompleto ?? null } }, estado: "acta_emitida", veredicto: ev.veredicto, resumen: ev.regla },
       { accion: "emitir_acta", usuarioId: usuarioDe(req) },
     );
     return this.hcpVer(otId, req);
+  }
+
+  /**
+   * Datos del acta con lo registrado hoy (vista previa de la plantilla
+   * SIS-SVM-ACTA): no emite ni guarda nada.
+   */
+  async hcpActaPrevia(otId: string, req: any): Promise<DatosActaSvm> {
+    const tenantId = tenantDe(req);
+    const ot = await this.d.ot(otId, tenantId);
+    await this.vistaDe(req, ot, "resultado.ver", "svm_hcp");
+    const v = await this.hcpVer(otId, req);
+    if (!v.plantilla || !v.evaluacionLote) throw new BadRequestException("La OT no tiene completos los datos del lote y la HCP.");
+    const lote = await this.d.registro(otId, "svm_lote", "lote");
+    return {
+      ot: ot.codigo,
+      cliente: ot.cliente,
+      plantilla: v.plantilla.nombre,
+      fecha: lote?.datos?.acta?.fecha ?? fechaHoraChile(new Date()),
+      lote: v.evaluacionLote,
+      novedades: v.novedades,
+      emitidaPor: lote?.datos?.acta?.por ?? null,
+    };
   }
 
   /** Acta emitida, como documento imprimible (HTML con los estilos de los documentos). */

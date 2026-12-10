@@ -10,7 +10,7 @@
  * Departamento Comercial en su alcance (o es global) ve todas; una jefatura
  * técnica, solo las de sus laboratorios o sucursales.
  */
-import { BadRequestException, Controller, ForbiddenException, Get, Injectable, Query, Req, Res, UseGuards } from "@nestjs/common";
+import { BadRequestException, Controller, ForbiddenException, Get, Injectable, OnModuleInit, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
@@ -33,7 +33,9 @@ import {
   type InformeTrimestral,
   type TipoEncuesta,
 } from "./informe-trimestral";
-import { cuerpoInformeHtml, hojasInforme } from "./informe-trimestral.documento";
+import { hojasInforme, seccionHtml } from "./informe-trimestral.documento";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_ENCUESTA_INFORME, contextoEncuestaInforme, cuerpoInformeEncuestas, idInformeEncuestas } from "../plantillas-fijas/docs/encuesta-informe";
 
 /** Formularios de encuesta del inquilino (activos). */
 export async function leerTiposEncuesta(prisma: PrismaService, tenantId: string, soloActivos = true): Promise<(TipoEncuesta & { activo: boolean })[]> {
@@ -147,8 +149,10 @@ export class EncuestaInformeService {
     return `informe_encuestas_${inf.anio}_T${inf.trimestre}${tipo}.${ext}`;
   }
 
-  async pdf(inf: InformeTrimestral): Promise<Buffer> {
-    const cuerpo = cuerpoInformeHtml(inf);
+  async pdf(inf: InformeTrimestral, req?: any): Promise<Buffer> {
+    // Cada anexo con la plantilla vigente SIS-ENC-INF-TRIM (o el formato fijo); queda anotada la versión usada.
+    const tipo = inf.secciones.length === 1 ? inf.secciones[0].tipo.codigo : null;
+    const cuerpo = await cuerpoInformeEncuestas(this.prisma, req?.user?.tenantId, inf, { entidadId: idInformeEncuestas(inf, tipo), usuarioId: req?.user?.sub ?? null });
     const numero = inf.secciones.length === 1 ? `${inf.secciones[0].tipo.instruccion}-Anexo${inf.secciones[0].tipo.anexoNumero ?? ""}` : "DCO-PG01-P04-IT05";
     const sello: Sello = {
       numero: `${numero} · ${inf.etiqueta}`,
@@ -163,6 +167,45 @@ export class EncuestaInformeService {
 
   excel(inf: InformeTrimestral): Buffer {
     return libroXlsx(hojasInforme(inf));
+  }
+}
+
+/**
+ * Vista previa de la plantilla SIS-ENC-INF-TRIM con encuestas reales: un
+ * anexo por formulario y trimestre (los últimos cuatro), con el alcance de quien la pide.
+ */
+@Injectable()
+export class InformeEncuestasFuentePrevia implements OnModuleInit {
+  constructor(
+    private readonly svc: EncuestaInformeService,
+    private readonly prisma: PrismaService,
+    private readonly fijas: PlantillasFijasService,
+  ) {}
+
+  onModuleInit() {
+    this.fijas.registrar({
+      clave: DEF_ENCUESTA_INFORME.clave,
+      registros: async (_req, tenantId) => {
+        const tipos = await leerTiposEncuesta(this.prisma, tenantId);
+        const [a, m] = hoyChile().split("-").map(Number);
+        const t = Math.ceil(m / 3);
+        const out: { id: string; etiqueta: string }[] = [];
+        for (let i = 0; i < 4; i++) {
+          const k = a * 4 + (t - 1) - i;
+          const anio = Math.floor(k / 4);
+          const tri = (k % 4) + 1;
+          for (const tp of tipos) out.push({ id: `${anio}|${tri}|${tp.codigo}`, etiqueta: `${anio} T${tri} · ${tp.codigo} ${tp.nombre}` });
+        }
+        return out;
+      },
+      contexto: async (req, _tenantId, id) => {
+        const [anio, trimestre, tipo] = id.split("|");
+        const inf = await this.svc.informe(req, { anio, trimestre, tipo });
+        const s = inf.secciones[0];
+        if (!s) throw new BadRequestException("El formulario de encuesta no está activo.");
+        return { ctx: contextoEncuestaInforme(inf, s), formatoFijo: () => seccionHtml(inf, s), titulo: `Informe de encuestas ${inf.etiqueta} · ${s.tipo.codigo}` };
+      },
+    });
   }
 }
 
@@ -184,7 +227,7 @@ export class EncuestaInformeController {
   @RequierePermiso("encuesta.ver")
   async pdf(@Query() q: Record<string, string>, @Req() req: any, @Res() res: Response) {
     const inf = await this.svc.informe(req, q ?? {});
-    const b = await this.svc.pdf(inf);
+    const b = await this.svc.pdf(inf, req);
     res.set({ "Content-Type": "application/pdf", "Content-Disposition": `attachment; filename="${this.svc.nombreArchivo(inf, "pdf")}"` });
     res.send(b);
   }

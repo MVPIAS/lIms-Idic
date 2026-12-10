@@ -1,3 +1,6 @@
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_ADQ_SOLICITUD, contextoAdqSolicitud } from "../plantillas-fijas/docs/adq-solicitud";
+import { htmlSolicitud } from "./reglas-adquisicion";
 import { Body, Controller, Get, Module, OnModuleInit, Param, ParseUUIDPipe, Patch, Post, Query, Req, Res, UseGuards } from "@nestjs/common";
 import type { Response } from "express";
 import { AuthGuard } from "@nestjs/passport";
@@ -158,10 +161,29 @@ export class SolicitudAdquisicionController {
   providers: [SolicitudAdquisicionService],
 })
 export class SolicitudAdquisicionModule implements OnModuleInit {
-  constructor(private readonly svc: SolicitudAdquisicionService) {}
+  constructor(
+    private readonly svc: SolicitudAdquisicionService,
+    private readonly fijas: PlantillasFijasService,
+  ) {}
 
   /** Mi bandeja: por dar V°B° (jefatura), por gestionar (SAB) y devueltas a quien las creó. */
   onModuleInit() {
+    // Vista previa de la plantilla SIS-ADQ-SOLICITUD con una solicitud real (las que quien la pide puede ver).
+    this.fijas.registrar({
+      clave: DEF_ADQ_SOLICITUD.clave,
+      registros: async (req) => {
+        const r: any = await this.svc.listar(req, {});
+        const filas: any[] = Array.isArray(r) ? r : r?.data ?? [];
+        return filas.slice(0, 60).map((s) => ({
+          id: s.id,
+          etiqueta: `Solicitud ${s.numero ?? "(borrador)"} · ${s.objetivo ?? s.centroCosto ?? ""} · ${s.estado}`.slice(0, 160),
+        }));
+      },
+      contexto: async (req, _tenantId, id) => {
+        const { vista } = await this.svc.vista(id, req);
+        return { ctx: contextoAdqSolicitud(vista), formatoFijo: () => htmlSolicitud(vista), titulo: `Solicitud de adquisición ${vista.numero ?? "borrador"}` };
+      },
+    });
     registrarFuenteBandeja(async (req) => {
       if (!req?.user?.tenantId) return [];
       const permisos: string[] = req.user.permisos ?? [];
