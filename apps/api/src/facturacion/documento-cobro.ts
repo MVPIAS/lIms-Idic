@@ -12,6 +12,8 @@ import { createHash } from "node:crypto";
 import { generarPdf } from "../plantilla-render/pdf.renderer";
 import type { Sello } from "../plantilla-render/plantilla-defecto";
 import { clp, esc, fechaCorta } from "../cotizacion/cotizacion-documento";
+import { cuerpoFijo } from "../plantillas-fijas/version-fija";
+import { DEF_DOCUMENTO_COBRO, contextoDocumentoCobro } from "../plantillas-fijas/docs/documento-cobro";
 import { esExenta, rutSii, tipoDteDe, separarCodigo, type EmisorEntrada, type FacturaEntrada, type LineaEntrada, type ReceptorEntrada, type ReferenciaEntrada } from "./exportacion-factura";
 
 export const LEYENDA_NO_DTE = "Documento de cobro · no es un documento tributario electrónico";
@@ -28,7 +30,7 @@ export interface DatosDocumentoCobro {
   notasCredito: number;
 }
 
-const ESTADO: Record<string, string> = {
+export const ESTADO_COBRO: Record<string, string> = {
   pendiente: "Pendiente de facturar",
   emitida: "Emitida",
   parcial: "Pago parcial",
@@ -36,7 +38,7 @@ const ESTADO: Record<string, string> = {
   anulada: "Anulada",
 };
 
-const ETQ_REF: Record<string, string> = {
+export const ETQ_REF_COBRO: Record<string, string> = {
   OT: "Orden de trabajo",
   COTIZACION: "Cotización",
   OC: "Orden de compra",
@@ -50,7 +52,7 @@ const dia = (f: string | null | undefined) => (f ? fechaCorta(new Date(`${String
 
 /** «Transferencia · 30 días»; sin repetir los días si la forma de pago ya los dice («Contado 30 días»). */
 /** Tipo de DTE sugerido en el documento de cobro (COM-30: boleta 39/41 además de la factura 33/34). */
-const TIPO_SUGERIDO: Record<number, string> = { 33: "Factura afecta (33)", 34: "Factura exenta (34)", 39: "Boleta afecta (39)", 41: "Boleta exenta (41)" };
+export const TIPO_SUGERIDO_COBRO: Record<number, string> = { 33: "Factura afecta (33)", 34: "Factura exenta (34)", 39: "Boleta afecta (39)", 41: "Boleta exenta (41)" };
 
 export function textoFormaPago(fp: DatosDocumentoCobro["formaPago"], dias: number | null | undefined): string {
   const t = String(fp?.etiqueta ?? fp?.codigo ?? "").trim();
@@ -95,9 +97,9 @@ export function cuerpoDocumentoCobroHtml(d: DatosDocumentoCobro): string {
 <p>Este documento informa el cobro de los servicios. La factura electrónica (DTE) la emite el sistema de facturación del IDIC${pendiente ? "; el número de este documento es provisional hasta que se emita" : ""}.</p>
 
 <table class="meta">
-  <tr><th>N° interno</th><td>${esc(f.numero)}</td><th>Estado</th><td>${esc(ESTADO[f.estado] ?? f.estado)}</td></tr>
+  <tr><th>N° interno</th><td>${esc(f.numero)}</td><th>Estado</th><td>${esc(ESTADO_COBRO[f.estado] ?? f.estado)}</td></tr>
   <tr><th>Fecha</th><td>${pendiente ? "—" : dia(f.fechaEmision)}</td><th>Forma de pago</th><td>${esc(textoFormaPago(d.formaPago, r.diasCredito))}</td></tr>
-  <tr><th>Tipo sugerido</th><td>${esc(TIPO_SUGERIDO[tipoDteDe(exenta, f.tipoDocumento)])}</td><th>Centro de costo</th><td>${esc(d.centroCosto ? `${d.centroCosto.codigo} · ${d.centroCosto.nombre}` : "—")}</td></tr>
+  <tr><th>Tipo sugerido</th><td>${esc(TIPO_SUGERIDO_COBRO[tipoDteDe(exenta, f.tipoDocumento)])}</td><th>Centro de costo</th><td>${esc(d.centroCosto ? `${d.centroCosto.codigo} · ${d.centroCosto.nombre}` : "—")}</td></tr>
 </table>
 
 <h2>Emisor</h2>
@@ -125,14 +127,23 @@ export function cuerpoDocumentoCobroHtml(d: DatosDocumentoCobro): string {
   <tr><th>TOTAL</th><td>${monto(f.total)}</td><th>Saldo por pagar</th><td>${monto(Math.max(0, saldo))}</td></tr>
 </table>
 
-${refs.length ? `<h2>Referencias</h2><table class="meta">${refs.map((x) => `<tr><th>${esc(ETQ_REF[x.tipo] ?? x.tipo)}</th><td>${esc(x.folio)}</td><th>Fecha</th><td>${dia(x.fecha)}</td></tr>`).join("")}</table>` : ""}
+${refs.length ? `<h2>Referencias</h2><table class="meta">${refs.map((x) => `<tr><th>${esc(ETQ_REF_COBRO[x.tipo] ?? x.tipo)}</th><td>${esc(x.folio)}</td><th>Fecha</th><td>${dia(x.fecha)}</td></tr>`).join("")}</table>` : ""}
 
 <p class="nota">${esc(LEYENDA_NO_DTE)}. Generado por el LIMS IDIC. Montos en ${usd ? esc(f.moneda) : "pesos chilenos (CLP)"}.</p>`;
 }
 
+/** Plantilla del repositorio con que se dibuja (SIS-COBRO); sin ella, el formato fijo de arriba. */
+export interface PlantillaDocumentoCobro {
+  db: any;
+  tenantId: string | null | undefined;
+  /** Id de la factura: queda anotada la versión de plantilla usada. */
+  facturaId?: string | null;
+  usuarioId?: string | null;
+}
+
 /** Cuerpo, sello y título: el pie de cada página repite la leyenda. */
-export function documentoCobro(d: DatosDocumentoCobro, hoy: string) {
-  const cuerpo = cuerpoDocumentoCobroHtml(d);
+export function documentoCobro(d: DatosDocumentoCobro, hoy: string, cuerpoElegido?: string) {
+  const cuerpo = cuerpoElegido ?? cuerpoDocumentoCobroHtml(d);
   const hash = createHash("sha256").update(cuerpo, "utf8").digest("hex");
   const sello: Sello = {
     numero: `${d.factura.numero} · ${LEYENDA_NO_DTE}`,
@@ -146,8 +157,17 @@ export function documentoCobro(d: DatosDocumentoCobro, hoy: string) {
   return { cuerpo, sello, titulo: `Documento de cobro ${d.factura.numero}` };
 }
 
-/** PDF/A del documento de cobro. */
-export async function pdfDocumentoCobro(d: DatosDocumentoCobro, hoy: string): Promise<Buffer> {
-  const x = documentoCobro(d, hoy);
+/**
+ * PDF/A del documento de cobro. Con `plantilla`, el cuerpo sale de la versión
+ * vigente de la plantilla SIS-COBRO (o del formato fijo si no hay ninguna).
+ */
+export async function pdfDocumentoCobro(d: DatosDocumentoCobro, hoy: string, plantilla?: PlantillaDocumentoCobro | null): Promise<Buffer> {
+  let cuerpo: string | undefined;
+  if (plantilla) {
+    const r = await cuerpoFijo(plantilla.db, plantilla.tenantId, DEF_DOCUMENTO_COBRO, () => contextoDocumentoCobro(d), () => cuerpoDocumentoCobroHtml(d),
+      plantilla.facturaId ? { entidadId: plantilla.facturaId, usuarioId: plantilla.usuarioId } : null);
+    cuerpo = r.cuerpo;
+  }
+  const x = documentoCobro(d, hoy, cuerpo);
   return generarPdf(x.cuerpo, x.sello, x.titulo);
 }

@@ -1,3 +1,4 @@
+import { PlantillasFijasModule } from "./plantillas-fijas/plantillas-fijas.service";
 import { Module } from "@nestjs/common";
 import { APP_GUARD, APP_INTERCEPTOR } from "@nestjs/core";
 import { ConfigModule } from "@nestjs/config";
@@ -118,6 +119,8 @@ function prettyTransport() {
       skipIf: () => throttleDesactivado(),
     }),
     PrismaModule,
+    // Documentos del sistema con plantilla editable (align_plantillas_fijas_1012.sql) · @Global.
+    PlantillasFijasModule,
     // Alcance por unidad (laboratorio) · @Global: AlcanceService inyectable en cualquier módulo.
     AlcanceModule,
     AlcanceResultadoModule,

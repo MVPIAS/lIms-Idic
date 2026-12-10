@@ -269,7 +269,7 @@ export const fuenteDocumentoCobro = fuenteSql({
              x.ot_id::text AS ot_id, x.cliente_id::text AS cliente_id, o.proyecto_id::text AS proyecto_id`,
   async construir(db, f) {
     const d: any = await new ExportacionFacturaService(db as any).datos(f.id, f.tenant_id);
-    const datos = await pdfDocumentoCobro(d, d.hoy);
+    const datos = await pdfDocumentoCobro(d, d.hoy, { db, tenantId: f.tenant_id, facturaId: f.id });
     return {
       tenantId: f.tenant_id,
       entidad: "factura",

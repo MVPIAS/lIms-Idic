@@ -15,12 +15,14 @@
  * «/facturas/exportacion» no cae en «/facturas/:id».
  */
 import {
-  BadRequestException, Body, ConflictException, Controller, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Put, Query, Req, Res, UseGuards,
+  BadRequestException, Body, ConflictException, Controller, Get, Injectable, NotFoundException, OnModuleInit, Param, ParseUUIDPipe, Put, Query, Req, Res, UseGuards,
 } from "@nestjs/common";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_DOCUMENTO_COBRO, contextoDocumentoCobro } from "../plantillas-fijas/docs/documento-cobro";
 import { PermisoGuard } from "../auth/permiso.guard";
 import { RequierePermiso } from "../auth/permisos.decorator";
 import { DEV_TENANT } from "../common/base-crud.service";
@@ -35,7 +37,7 @@ import {
   type EmisorEntrada,
   type ReferenciaEntrada,
 } from "./exportacion-factura";
-import { pdfDocumentoCobro } from "./documento-cobro";
+import { cuerpoDocumentoCobroHtml, pdfDocumentoCobro } from "./documento-cobro";
 import { ESTADOS_FACTURA, totales } from "./reglas-factura";
 import { AlcanceFacturaService, sqlUnidadFactura } from "./alcance-factura";
 
@@ -287,6 +289,7 @@ export class ExportacionFacturaController {
   constructor(
     private readonly svc: ExportacionFacturaService,
     private readonly alcanceFactura: AlcanceFacturaService,
+    private readonly prisma: PrismaService,
   ) {}
 
   @Get("exportacion")
@@ -316,7 +319,7 @@ export class ExportacionFacturaController {
   async pdf(@Param("id", ParseUUIDPipe) id: string, @Req() req: any, @Res() res: any) {
     await this.alcanceFactura.exigir(req, id);
     const d = await this.svc.datos(id, tenantDe(req));
-    const pdf = await pdfDocumentoCobro(d, d.hoy);
+    const pdf = await pdfDocumentoCobro(d, d.hoy, { db: this.prisma, tenantId: tenantDe(req), facturaId: id, usuarioId: req?.user?.sub ?? null });
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="${nombreArchivoExportacion(d.factura.numero, "pdf", "Documento-cobro")}"`);
     res.end(pdf);
@@ -328,5 +331,46 @@ export class ExportacionFacturaController {
   async exencion(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     await this.alcanceFactura.exigir(req, id);
     return this.svc.exencion(id, ExencionBody.parse(body ?? {}).exenta, tenantDe(req));
+  }
+}
+
+/**
+ * Vista previa de la plantilla SIS-COBRO con una factura real («Versiones de
+ * plantillas»): las facturas del alcance de quien la pide.
+ */
+@Injectable()
+export class DocumentoCobroFuentePrevia implements OnModuleInit {
+  constructor(
+    private readonly fijas: PlantillasFijasService,
+    private readonly svc: ExportacionFacturaService,
+    private readonly alcanceFactura: AlcanceFacturaService,
+    private readonly prisma: PrismaService,
+  ) {}
+
+  onModuleInit() {
+    this.fijas.registrar({
+      clave: DEF_DOCUMENTO_COBRO.clave,
+      registros: async (req, tenantId) => {
+        const ids = await this.alcanceFactura.idsVisibles(req);
+        const filas = await this.prisma.$queryRawUnsafe<{ id: string; numero: string; estado: string; cliente: string | null }[]>(
+          `SELECT f.id::text, COALESCE(f.numero, f.codigo) AS numero, f.estado, c.razon_social AS cliente
+             FROM factura f LEFT JOIN cliente c ON c.id = f.cliente_id
+            WHERE f.tenant_id = $1::uuid AND f.deleted_at IS NULL AND ($2::uuid[] IS NULL OR f.id = ANY($2::uuid[]))
+            ORDER BY f.created_at DESC LIMIT 60`,
+          tenantId,
+          ids,
+        );
+        return filas.map((f) => ({ id: f.id, etiqueta: `${f.numero} · ${f.cliente ?? "sin cliente"} · ${f.estado}` }));
+      },
+      contexto: async (req, tenantId, id) => {
+        await this.alcanceFactura.exigir(req, id);
+        const d = await this.svc.datos(id, tenantId);
+        return {
+          ctx: contextoDocumentoCobro(d),
+          formatoFijo: () => cuerpoDocumentoCobroHtml(d),
+          titulo: `Documento de cobro ${d.factura.numero}`,
+        };
+      },
+    });
   }
 }
