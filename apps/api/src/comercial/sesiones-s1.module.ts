@@ -19,6 +19,7 @@ import {
   Injectable,
   Module,
   NotFoundException,
+  OnModuleInit,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -39,6 +40,10 @@ import { RequierePermiso } from "../auth/permisos.decorator";
 import { RecursoDeLaboratorio } from "../rbac/alcance-catalogo.guard";
 import { AlcanceService } from "../rbac/alcance.service";
 import { LaboratorioOtService } from "../ot/laboratorio-ot.service";
+import { htmlFichaEnsayo } from "./ficha-ensayo.documento";
+import { cuerpoFijo } from "../plantillas-fijas/version-fija";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_FICHA_ENSAYO, contextoFichaEnsayo } from "../plantillas-fijas/docs/ficha-ensayo";
 import { BLOQUES_FICHA, TITULO_BLOQUE, erroresFicha, importeItem, totalesFicha, type ItemFicha } from "./ficha-ensayo";
 import { CAUSAS_ANULACION_OT, MESES_OPI_DEF, SQL_ACEPTADA_SIN_OT, SQL_OT_LISTA_PARA_FACTURAR, estadoPlazoOpi, motivoNoAnularOt } from "./avisos-comercial";
 import { erroresRegla } from "../cotizacion/validez-config";
@@ -147,51 +152,10 @@ export class FichaEnsayoService {
   }
 
   /** PDF de formato estándar de la ficha (cinco bloques, totales y estructura del precio). */
-  async pdf(tenantId: string, id: string): Promise<{ pdf: Buffer; codigo: string }> {
+  async pdf(tenantId: string, id: string, usuarioId: string | null = null): Promise<{ pdf: Buffer; codigo: string }> {
     const f = await this.ver(tenantId, id);
-    const num = (v: unknown, dec = 2) => (v === null || v === undefined ? "—" : Number(v).toLocaleString("es-CL", { maximumFractionDigits: dec }));
-    const bloques = BLOQUES_FICHA.map((b) => {
-      const its = f.items.filter((it: any) => it.bloque === b);
-      const filas = its.length
-        ? its
-            .map(
-              (it: any) => `<tr><td>${esc(it.descripcion)}</td><td>${esc(it.categoria ?? "")}</td><td class="num">${num(it.cantidad, 3)}${it.unidad ? ` ${esc(it.unidad)}` : ""}</td>
-                <td class="num">${num(it.horas)}</td><td class="num">${it.valorUnitario == null ? "—" : clp(it.valorUnitario)}</td><td class="num">${it.importe == null ? "—" : clp(it.importe)}</td></tr>`,
-            )
-            .join("")
-        : `<tr><td class="vacio" colspan="6">Sin recursos registrados.</td></tr>`;
-      const t = f.totales.porBloque[b];
-      return `<h2>${esc(TITULO_BLOQUE[b])}</h2>
-<table class="rep"><thead><tr><th>Recurso</th><th>Categoría / código</th><th class="num">Cantidad</th><th class="num">Horas</th><th class="num">Valor unitario</th><th class="num">Importe</th></tr></thead>
-<tbody>${filas}</tbody>
-<tfoot><tr><td colspan="5" class="num">Subtotal${t.sinValor ? ` (${t.sinValor} sin valor)` : ""}</td><td class="num">${clp(t.importe)}</td></tr></tfoot></table>`;
-    }).join("\n");
-    const est = f.totales.estructura;
-    const estructura = est
-      ? `<table class="meta">
-  <tr><th>Costo directo</th><td>${clp(est.costoDirecto)}</td><th>Costo indirecto (${f.pct.ciPct} %)</th><td>${clp(est.costoIndirecto)}</td></tr>
-  <tr><th>Costo total (Ejército)</th><td>${clp(est.costoTotal)}</td><th>Recargo (${f.pct.recargoPct} %)</th><td>${clp(est.recargo)}</td></tr>
-  <tr><th>Neto particular</th><td>${clp(est.neto)}</td><th>IVA (${f.pct.ivaPct} %)</th><td>${clp(est.iva)}</td></tr>
-</table>`
-      : `<p>${f.totales.vacia ? "La ficha aún no tiene el desglose de recursos." : `Costo directo incompleto (${clp(f.totales.costoDirecto)} con los valores registrados): faltan valores unitarios.`} El precio vigente sale de la lista de precios.</p>`;
-    const cuerpo = `
-<div class="membrete">
-  <div class="escudo">IDIC</div>
-  <div class="org"><b>INSTITUTO DE INVESTIGACIONES Y CONTROL</b><span>Ejército de Chile &middot; Ficha de ensayo</span></div>
-  <div class="doc"><b>${esc(f.ensayo.codigo)}</b><span>Ficha de ensayo</span></div>
-</div>
-<h1>FICHA DE ENSAYO</h1>
-<table class="meta">
-  <tr><th>Ensayo</th><td colspan="3">${esc(f.ensayo.codigo)} · ${esc(f.ensayo.nombre)}</td></tr>
-  <tr><th>Laboratorio</th><td>${esc(f.ensayo.familia?.nombre ?? "—")}</td><th>Versión de la ficha</th><td>${esc(f.ficha.version || "sin registrar")}</td></tr>
-  <tr><th>Precio de la ficha</th><td>${clp(f.ensayo.precio)}</td><th>Lista de precios vigente</th><td>${f.precioLista ? `${clp(f.precioLista.precio)} (${esc(f.precioLista.lista)})` : "—"}</td></tr>
-  ${f.ficha.actualizadaAt ? `<tr><th>Actualizada</th><td colspan="3">${esc(fechaHoraChile(f.ficha.actualizadaAt))}${f.ficha.actualizadaPor ? ` · ${esc(f.ficha.actualizadaPor)}` : ""}</td></tr>` : ""}
-</table>
-${bloques}
-<h2>Costo directo y estructura del precio</h2>
-${estructura}
-${f.ficha.observaciones ? `<h2>Observaciones</h2>${String(f.ficha.observaciones).split(/\r?\n/).filter((x) => x.trim()).map((x) => `<p>${esc(x.trim())}</p>`).join("")}` : ""}
-<p class="nota">Documento interno generado por el sistema LIMS IDIC. Importe = cantidad × horas × valor unitario; valores en pesos chilenos (CLP), netos.</p>`;
+    // Cuerpo con la plantilla vigente SIS-FICHA-ENSAYO (o el formato fijo); queda anotada la versión usada.
+    const { cuerpo } = await cuerpoFijo(this.prisma, tenantId, DEF_FICHA_ENSAYO, () => contextoFichaEnsayo(f), () => htmlFichaEnsayo(f), { entidadId: id, usuarioId });
     const sello: Sello = {
       numero: `FICHA-${f.ensayo.codigo}`,
       codigoVerificacion: `FICHA-${f.ensayo.codigo}-v${f.ficha.version || 0}`,
@@ -229,7 +193,7 @@ export class FichaEnsayoController {
   @Get(":id/ficha/pdf")
   @RequierePermiso("lista_precio.ver")
   async pdf(@Param("id", ParseUUIDPipe) id: string, @Req() req: any, @Res() res: any) {
-    const { pdf, codigo } = await this.svc.pdf(tenantDe(req), id);
+    const { pdf, codigo } = await this.svc.pdf(tenantDe(req), id, req?.user?.sub ?? null);
     res.setHeader("Content-Type", "application/pdf");
     res.setHeader("Content-Disposition", `inline; filename="Ficha-ensayo-${String(codigo).replace(/[^A-Za-z0-9._-]/g, "_")}.pdf"`);
     res.end(pdf);
@@ -475,8 +439,38 @@ export class OtAnulacionController {
   }
 }
 
+/** Vista previa de la plantilla SIS-FICHA-ENSAYO con fichas reales del catálogo. */
+@Injectable()
+export class FichaEnsayoFuentePrevia implements OnModuleInit {
+  constructor(
+    private readonly svc: FichaEnsayoService,
+    private readonly prisma: PrismaService,
+    private readonly fijas: PlantillasFijasService,
+  ) {}
+
+  onModuleInit() {
+    this.fijas.registrar({
+      clave: DEF_FICHA_ENSAYO.clave,
+      registros: async (_req, tenantId) => {
+        const filas = await this.prisma.$queryRawUnsafe<{ id: string; codigo: string; nombre: string; version: number | null }[]>(
+          `SELECT e.id::text AS id, e.codigo, e.nombre, f.version
+             FROM cat_ensayo e LEFT JOIN cat_ensayo_ficha f ON f.cat_ensayo_id = e.id
+            WHERE e.tenant_id = $1::uuid AND e.deleted_at IS NULL
+            ORDER BY (f.version IS NULL), f.actualizada_at DESC NULLS LAST, e.codigo LIMIT 60`,
+          tenantId,
+        );
+        return filas.map((f) => ({ id: f.id, etiqueta: `${f.codigo} · ${f.nombre}${f.version ? ` · ficha v${f.version}` : " · sin ficha"}` }));
+      },
+      contexto: async (_req, tenantId, id) => {
+        const f = await this.svc.ver(tenantId, id);
+        return { ctx: contextoFichaEnsayo(f), formatoFijo: () => htmlFichaEnsayo(f), titulo: `Ficha de ensayo ${f.ensayo.codigo}` };
+      },
+    });
+  }
+}
+
 @Module({
   controllers: [FichaEnsayoController, AvisosComercialController, OtAnulacionController],
-  providers: [FichaEnsayoService, AvisosComercialService],
+  providers: [FichaEnsayoService, AvisosComercialService, FichaEnsayoFuentePrevia],
 })
 export class SesionesS1Module {}
