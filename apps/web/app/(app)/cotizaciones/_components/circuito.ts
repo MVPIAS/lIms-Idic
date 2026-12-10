@@ -50,7 +50,7 @@ export interface Circuito {
     circuito: string | null;
     firmaEstado: "revision" | "pendiente" | "firmada" | "devuelta" | null;
     firmaDevueltaMotivo: string | null;
-    /** Paso que la devolvió: revisión del Jefe de la Sección Ventas o firma del Jefe DCO. */
+    /** Paso que la devolvió: revisión del Jefe de Ventas o firma del Jefe DCO. */
     devueltaEn?: "revision" | "firma" | null;
     revisadaAt?: string | null;
     revisadaPorNombre?: string | null;
@@ -84,7 +84,7 @@ export interface Circuito {
   };
   solicitudes: Solicitud[];
   firmantes: string[];
-  /** Responsables del paso REVISA de la matriz COTIZACION (Jefe de la Sección Ventas). */
+  /** Responsables del paso REVISA de la matriz COTIZACION (Jefe de Ventas). */
   revisores?: string[];
   /** La matriz tiene paso REVISA (aunque no tenga a nadie asignado). */
   revisionConfigurada?: boolean;
@@ -125,7 +125,7 @@ export const TEXTO_EVENTO: Record<string, string> = {
   vb_depto: "V°B° del departamento",
   vb_lab_devuelto: "El Jefe de Laboratorio devolvió la respuesta",
   vb_depto_devuelto: "El Jefe de Departamento devolvió la respuesta",
-  enviada_a_revision: "Envió la cotización a revisión del Jefe de la Sección Ventas",
+  enviada_a_revision: "Envió la cotización a revisión del Jefe de Ventas",
   revision_aprobada: "Aprobó la revisión (pasa a firma del Jefe DCO)",
   revision_devuelta: "Devolvió la cotización con observaciones (revisión)",
   revision_sin_revisor: "Sin revisor asignado: pasó directo a firma",

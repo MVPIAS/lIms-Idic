@@ -27,7 +27,7 @@ import { DelegacionService } from "./delegacion.service";
 import { claveFirmas, compararVersiones, exigirMotivoCircuito, versionVigente, versionarCircuito, versionesCircuito, type PasoFoto } from "../common/circuito-version";
 import { AlcanceService } from "./alcance.service";
 import { ReglaFirma, ResolucionFirmas, resolverFirmas, type JefeUnidad, type TenenciaRol } from "./firmas-resolver";
-import { TEXTO_AVISO_SIN_FIRMANTE, pasosSinFirmante } from "./firmas-sin-firmante";
+import { TEXTO_AVISO_SIN_FIRMANTE, pasosOpcionalesSinFirmante, pasosSinFirmante } from "./firmas-sin-firmante";
 import { ACCIONES_FIRMA, NIVELES_UNIDAD_FIRMA, TIPOS_DOCUMENTO } from "./rbac.constants";
 
 const ReglaBase = z.object({
@@ -177,15 +177,19 @@ export class FirmasMatrizService {
     const rolesAlt = idsAlt.length
       ? await this.prisma.rol.findMany({ where: { id: { in: idsAlt } }, select: { id: true, codigo: true, nombre: true, nivel: true, alcance: true, aliasDe: true } })
       : [];
-    const pasos = pasosSinFirmante({
+    const entrada = {
       arbol,
       reglas: reglas.map((r) => ({ ...r, rol: r.rol, rolAlternativo: rolesAlt.find((x) => x.id === r.rolAlternativoId) ?? null })) as ReglaFirma[],
       jefes,
       tenencias,
       emisoras: emitidas.map((e) => ({ tipoDocumento: e.tipo_documento, unidadId: e.unidad_id })),
-    });
-    const visibles = unidades ? pasos.filter((x) => x.unidad && unidades.has(x.unidad.id)) : pasos;
-    return { aviso: TEXTO_AVISO_SIN_FIRMANTE, data: visibles, meta: { total: visibles.length } };
+    };
+    const filtrar = <T extends { unidad: { id: string } | null }>(l: T[]) => (unidades ? l.filter((x) => x.unidad && unidades.has(x.unidad.id)) : l);
+    const visibles = filtrar(pasosSinFirmante(entrada));
+    // Pasos que el circuito salta (p. ej. la revisión de la cotización sin Jefe de
+    // Ventas): no detienen el documento, van aparte y no cuentan en el total.
+    const opcionales = filtrar(pasosOpcionalesSinFirmante(entrada));
+    return { aviso: TEXTO_AVISO_SIN_FIRMANTE, data: visibles, opcionales, meta: { total: visibles.length } };
   }
 
   /** Versión vigente de la cadena que aplica (tipo de documento y unidad de la regla; null = general). */

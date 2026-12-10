@@ -41,7 +41,11 @@ const ORDEN_TIPO: Record<string, number> = { DIRECCION: 0, DEPARTAMENTO: 1, APOY
 /** Un usuario con todas sus asignaciones vigentes (una tarjeta por persona). */
 export interface PersonaDemo extends AccesoDemo { roles: string[] }
 
-/** Texto de una asignación: «Jefe de Sección · SVT», «Analista de Ventas · SVT». */
+/**
+ * Texto de una asignación (insignia): «Jefe de Ventas · SVT», «Analista de
+ * Ventas · SVT». El nombre es el del rol en la BD (literal del IDIC) y llegan
+ * ordenadas por rol.orden, así que la jefatura va primero.
+ */
 function textoRol(a: AccesoDemo): string {
   return a.unidad ? `${a.rolNombre} · ${a.unidad}` : a.rolNombre;
 }

@@ -27,7 +27,7 @@ type Filtro = "todas" | "abierta" | "porVencer" | "enFirma" | "aceptada" | "anul
 const FILTROS_URL: Filtro[] = ["abierta", "aceptada", "anulada", "expirada", "historico"];
 const FIRMAS = ["revision", "pendiente", "firmada", "devuelta", "sin_firma"];
 const TEXTO_FIRMA: Record<string, string> = {
-  revision: "en revisión del Jefe de la Sección Ventas",
+  revision: "en revisión del Jefe de Ventas",
   pendiente: "en firma del Jefe DCO",
   firmada: "firmadas",
   devuelta: "devueltas (en la revisión o en la firma)",

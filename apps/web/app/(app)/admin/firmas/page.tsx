@@ -179,13 +179,33 @@ function Firmas() {
  * la matriz; no se muestra si no hay ninguno.
  */
 function AvisoSinFirmante({ recarga, onTipo }: { recarga: unknown; onTipo: (t: TipoDocumento) => void }) {
-  const [res, setRes] = useState<{ aviso: string; data: PasoSinFirmante[] } | null>(null);
+  const [res, setRes] = useState<{ aviso: string; data: PasoSinFirmante[]; opcionales?: PasoSinFirmante[] } | null>(null);
   const [abierto, setAbierto] = useState(true);
   useEffect(() => {
     adminApi.firmasSinFirmante().then(setRes).catch(() => setRes(null));
   }, [recarga]);
-  if (!res || !res.data.length) return null;
+  if (!res) return null;
+  const opcionales = res.opcionales ?? [];
+  // Pasos que el circuito salta sin firmante (p. ej. la revisión de la cotización
+  // sin Jefe de Ventas): no detienen nada, se informan aparte y sin alarma.
+  const notaOpcionales = opcionales.length > 0 && (
+    <div className="alert info" role="note" style={{ marginBottom: 12, fontSize: 12.5 }}>
+      {opcionales.map((p) => {
+        const t = TIPO_DOCUMENTO[p.tipoDocumento as TipoDocumento];
+        const accion = ACCION_FIRMA[p.accion as AccionFirma]?.label ?? p.accion;
+        return (
+          <div key={`${p.tipoDocumento}|${p.unidad?.id ?? "-"}|${p.reglaId}`}>
+            <b>{t?.label ?? p.tipoDocumento} · paso {p.orden} ({accion}): {p.rol.nombre}{p.unidadPaso ? ` de ${p.unidadPaso.codigo}` : ""} sin asignar.</b>{" "}
+            {p.nota}
+          </div>
+        );
+      })}
+    </div>
+  );
+  if (!res.data.length) return notaOpcionales || null;
   return (
+    <>
+    {notaOpcionales}
     <div className="alert warn" role="status" style={{ marginBottom: 12 }}>
       <div className="flex items-center gap-2">
         <b className="flex-1">{res.aviso}</b>
@@ -214,6 +234,7 @@ function AvisoSinFirmante({ recarga, onTipo }: { recarga: unknown; onTipo: (t: T
         </ul>
       )}
     </div>
+    </>
   );
 }
 

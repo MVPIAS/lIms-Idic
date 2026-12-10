@@ -89,7 +89,11 @@ INSERT INTO _demo (username, nombre, cargo, rol, unidad, es_jefe)
 SELECT 'demo.' || lower(u.codigo) || '.jefe',
        COALESCE(c.cargo || ' (prueba)', 'Jefe · ' || u.nombre || ' (prueba)'),
        COALESCE(c.cargo, CASE u.tipo WHEN 'DEPARTAMENTO' THEN 'Jefe de departamento' ELSE 'Jefe de sección' END),
-       CASE u.tipo WHEN 'DEPARTAMENTO' THEN 'JEFE_DEPTO' ELSE 'JEFE_SECCION' END,
+       -- La Sección Ventas lleva el rol propio «Jefe de Ventas» (10-12-2026). En una
+       -- instalación nueva el rol aún no existe aquí: lo asigna después
+       -- align_jefe_ventas_demo_1012.sql.
+       CASE WHEN u.codigo = 'SVT' THEN 'JEFE_VENTAS'
+            WHEN u.tipo = 'DEPARTAMENTO' THEN 'JEFE_DEPTO' ELSE 'JEFE_SECCION' END,
        u.codigo, true
   FROM unidad u
   -- Literal del esquema del IDIC para las jefaturas del Depto. Comercial.
@@ -173,7 +177,7 @@ ON CONFLICT DO NOTHING;
 -- · El Jefe del Departamento Comercial controla el avance de TODAS las órdenes
 --   (su departamento no tiene laboratorios): además de la jefatura lleva el rol
 --   de Planificación y Control (se conserva: decisión del usuario 10-12-2026).
--- · El Jefe de Ventas también elabora cotizaciones: JEFE_SECCION + COMERCIAL.
+-- · El Jefe de Ventas también elabora cotizaciones: JEFE_VENTAS + COMERCIAL.
 -- · El Jefe de Planificación y Control: JEFE_SECCION + PLANIFICACION en SPC.
 -- · Analista de Ventas con facturación: FINANZAS + COMERCIAL en SVT.
 CREATE TEMP TABLE _demo_extra (username text, rol text, unidad text) ON COMMIT DROP;

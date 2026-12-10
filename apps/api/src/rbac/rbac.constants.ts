@@ -112,6 +112,8 @@ export const ALCANCE_POR_DEFECTO: Record<string, Alcance> = {
   JEFE_DEPTO: "DESCENDENCIA",
   JEFE_SECCION: "DESCENDENCIA",
   JEFE_LAB: "UNIDAD",
+  // Jefe de Ventas: se asigna en la Sección Ventas (align_jefe_ventas_1012.sql).
+  JEFE_VENTAS: "UNIDAD",
   REVISOR: "UNIDAD",
   ANALISTA: "UNIDAD",
   TECNICO: "UNIDAD",
@@ -156,6 +158,9 @@ export const ROL_A_PERFIL: Record<string, Perfil> = {
   JEFE_DEPTO: "JEFE_DEPTO",
   JEFE_SECCION: "JEFE_SECCION",
   JEFE_LAB: "JEFE_LAB",
+  // Jefe de Ventas: revisa cotizaciones; su bandeja es la comercial (no la de
+  // un laboratorio, que es la que daría su nivel JEFATURA por defecto).
+  JEFE_VENTAS: "COMERCIAL",
   REVISOR: "REVISOR",
   ANALISTA: "ANALISTA",
   TECNICO: "ANALISTA",

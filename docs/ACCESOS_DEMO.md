@@ -40,7 +40,7 @@ Los crea `packages/db/seed_accesos_demo.sql` (etiqueta `demo` en
 | Grupo | Usuarios | Rol |
 |---|---|---|
 | Dirección y sistema | `demo.admin`, `demo.director`, `demo.calidad`, `demo.auditor`, `demo.recepcion` | Administrador, Director técnico, Calidad, Lector, Recepción |
-| Comercial | `demo.dco.jefe`, `demo.svt.jefe`, `demo.ventas`, `demo.finanzas`, `demo.spc.jefe`, `demo.planificacion`, `demo.muestreo`, `demo.abastecimiento` | Jefe de Departamento Comercial (+ Planificación), Jefe de Ventas (+ Analista de Ventas), Analista de Ventas, Analista de Ventas con Facturación, Jefe de Planificación y Control, Analista de Planificación y Control, Muestreo, Abastecimiento |
+| Comercial | `demo.dco.jefe`, `demo.svt.jefe`, `demo.ventas`, `demo.finanzas`, `demo.spc.jefe`, `demo.planificacion`, `demo.muestreo`, `demo.abastecimiento` | Jefe de Departamento Comercial (+ Planificación), Jefe de Ventas (rol `JEFE_VENTAS` en SVT + Analista de Ventas), Analista de Ventas, Analista de Ventas con Facturación, Jefe de Planificación y Control, Analista de Planificación y Control, Muestreo, Abastecimiento |
 | Jefes de departamento | `demo.dqo.jefe`, `demo.dsa.jefe`, `demo.bpch.jefe` | Jefe de departamento |
 | Jefes de sección | `demo.squ.jefe`, `demo.sal.jefe`, `demo.sve.jefe`, `demo.sem.jefe`, `demo.sam.jefe`, `demo.scc.jefe` | Jefe de sección |
 | Cada laboratorio (16) | `demo.<lab>.jefe`, `demo.<lab>.revisor`, `demo.<lab>.analista1`, `demo.<lab>.analista2` | Jefe de laboratorio, Revisor, Analista (Metrólogo en LMT, LMTE y LNF) |
@@ -66,6 +66,37 @@ nuevo usuario con rol Analista y la misma unidad.
 La semilla también reparte entre las unidades las órdenes de trabajo de ejemplo
 que no tenían laboratorio y, si alguna unidad queda sin ninguna, le crea dos
 (`OT-DEMO-<unidad>-1` y `-2`).
+
+### Jefe de Ventas: revisión de la cotización (10-12-2026)
+
+El IDIC tiene el cargo **Jefe de Ventas** y el LIMS lo trae como rol propio
+(`JEFE_VENTAS`, «Jefe de Ventas», jefatura, alcance UNIDAD), creado por
+`packages/db/align_jefe_ventas_1012.sql` en todas las instalaciones, producción
+incluida. En producción el rol queda **sin nadie asignado**: basta abrir la ficha
+del usuario (Administración › Usuarios), añadir el rol «Jefe de Ventas» con unidad
+«Sección Ventas (SVT)» y guardar. No hay que tocar la matriz de firmas.
+
+Permisos del rol: los del revisor de la cotización (`cotizacion.revisar`) y la
+lectura de lo comercial (cotizaciones, clientes, listas de precio y tarifas, OT y
+su seguimiento, encuestas, reclamos, reportes comerciales, documentos, plantillas,
+oficios, agenda y mensajería). Para elaborar cotizaciones necesita además el rol
+Analista de Ventas, como `demo.svt.jefe`.
+
+Circuito de la cotización (matriz COTIZACION): elabora el Analista de Ventas →
+**revisa** quien tenga el rol Jefe de Ventas en SVT, la jefatura titular o
+subrogante de SVT o, como alternativo, un Jefe de Sección asignado en SVT → firma el
+Jefe del Departamento Comercial. Si nadie activo puede revisar, la cotización **no
+se detiene**: pasa directo a firma del Jefe DCO y la bitácora dice «Sin revisor
+asignado». Por eso el aviso «Pasos de firma sin firmante» de Administración ›
+Matriz de firmas no lo cuenta como bloqueo: lo muestra aparte, en azul, como paso
+opcional.
+
+En demostración `demo.svt.jefe` tiene el rol Jefe de Ventas (no el de Jefe de
+Sección, que queda cerrado) y Analista de Ventas en SVT, y sigue siendo titular de
+SVT; su tarjeta muestra «Jefe de Ventas · SVT». Lo deja así
+`align_jefe_ventas_demo_1012.sql` (solo actúa si hay usuarios `demo.*`), sin
+reaplicar la semilla. Recorrido: `demo.ventas` envía la cotización → `demo.svt.jefe`
+la revisa desde Mi bandeja («Revisar la cotización») → `demo.dco.jefe` la firma.
 
 ## Cómo se controla qué ve cada uno
 
