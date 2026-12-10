@@ -2,7 +2,8 @@ import { BadRequestException, ConflictException, ForbiddenException, Injectable,
 import { PrismaService } from "../../common/prisma.service";
 import { AlcanceService } from "../../rbac/alcance.service";
 import { anioChile } from "../../common/fecha-chile";
-import { escapeHtml, fmtFechaHora } from "../../plantilla-render/html.util";
+import { cuerpoFijo } from "../../plantillas-fijas/version-fija";
+import { DEF_D11_ACTA_MUNICION, contextoD11ActaMunicion, htmlActaMunicion } from "../../plantillas-fijas/docs/d11-acta-municion";
 import {
   CierreBody,
   EntregaBody,
@@ -335,39 +336,22 @@ export class MunicionService {
   }
 
   /** Acta de entrega y rendición (entregados / usados / devueltos). */
-  async acta(req: any, id: string, comoD11: boolean) {
+  /** Orden de munición para su acta (con la comprobación de alcance del laboratorio). */
+  async datosActa(req: any, id: string, comoD11: boolean) {
     const tenantId = tenantDe(req);
     const s = await this.solicitud(tenantId, id);
     if (!comoD11) await this.alcance.exigirUnidad(req, s.unidadId, "la orden de munición", "municion.solicitar");
     if (s.estado === "solicitada" || s.estado === "anulada") throw new ConflictException("El acta existe cuando la D11 entregó la munición.");
-    const f = (k: string, v: unknown) => `<tr><th>${k}</th><td>${escapeHtml(v == null || v === "" ? "—" : String(v))}</td></tr>`;
-    const coma = (n: number | null) => (n == null ? "—" : String(n).replace(".", ","));
-    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Acta ${escapeHtml(s.codigo)}</title>
-<style>
-  body{font-family:Arial,Helvetica,sans-serif;margin:18mm;color:#111;font-size:12px}
-  h1{font-size:16px;margin:0 0 4px} .sub{color:#444;margin-bottom:12px}
-  table{border-collapse:collapse;width:100%;margin-top:10px} th,td{border:1px solid #999;padding:5px 7px;text-align:left}
-  th{background:#eef2f6;width:34%} .firmas{display:grid;grid-template-columns:1fr 1fr;gap:30mm;margin-top:28mm;text-align:center}
-  .firmas div{border-top:1px solid #333;padding-top:4px} .barra{margin-bottom:10px;color:#444} @media print{.barra{display:none}}
-</style></head><body>
-<div class="barra">Imprima con Ctrl + P: una copia para el laboratorio y otra para la D11.</div>
-<h1>ACTA DE MUNICIÓN DE PRUEBA · ${escapeHtml(s.codigo)}</h1>
-<div class="sub">Instituto de Investigaciones y Control · Delegación Nº 11 → ${escapeHtml(s.unidadNombre)}</div>
-<table>
-${f("Laboratorio solicitante", `${s.unidadCodigo} · ${s.unidadNombre}`)}
-${f("OT · ítem HCP", `${s.otCodigo ?? "—"} · ${s.itemHcp ?? "—"}`)}
-${f("Norma · nivel", `${s.norma} · ${s.nivel ?? "—"}`)}
-${f("Calibre", s.calibre)}
-${f("Masa de bala (g) · velocidad (m/s)", `${coma(s.masaBalaG)} · ${coma(s.velocidadMs)}${s.velocidadTolMs != null ? ` ± ${coma(s.velocidadTolMs)}` : ""}`)}
-${f("Cartuchos pedidos", s.cantidadPedida)}
-${f("Lote de origen", s.lote)}
-${f("Entregados", s.entregados)}
-${f("Usados", s.usados ?? "pendiente de rendir")}
-${f("Devueltos", s.devueltos ?? "pendiente de rendir")}
-${f("Entregó · fecha", `${s.entregadoPor ?? "—"} · ${s.entregadoAt ? fmtFechaHora(s.entregadoAt) : "—"}`)}
-${f("Cerró · fecha", `${s.cerradoPor ?? "—"} · ${s.cerradoAt ? fmtFechaHora(s.cerradoAt) : "—"}`)}
-</table>
-<div class="firmas"><div>Entrega · Delegación Nº 11</div><div>Recibe · ${escapeHtml(s.unidadCodigo)}</div></div>
-</body></html>`;
+    return s;
+  }
+
+  async acta(req: any, id: string, comoD11: boolean) {
+    const s = await this.datosActa(req, id, comoD11);
+    // Formato de la plantilla SIS-D11-ACTA-MUN vigente (o el fijo si no hay ninguna).
+    const r = await cuerpoFijo(this.prisma, tenantDe(req), DEF_D11_ACTA_MUNICION, () => contextoD11ActaMunicion(s), () => htmlActaMunicion(s), {
+      entidadId: id,
+      usuarioId: req?.user?.sub ?? null,
+    });
+    return r.cuerpo;
   }
 }

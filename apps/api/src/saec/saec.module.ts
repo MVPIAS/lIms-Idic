@@ -1,7 +1,7 @@
 import { CODIGO_UNIDAD_SAEC } from "../ot/laboratorio-ot";
 import { fijarPlazoPorDefecto } from "../ot/plazo-defecto";
 import { generarCodigoOt } from "../common/codigo";
-import { tipoTestigo, normalizarBusqueda, paginaFichas, type FichaEvidencia } from "./ibis-testigos";
+import { tipoTestigo, normalizarBusqueda, fichaEvidencia, paginaFichasHtml, type FichaEvidencia } from "./ibis-testigos";
 import {
   BadRequestException,
   ConflictException,
@@ -46,6 +46,13 @@ import { Public } from "../auth/public.decorator";
 // Aquí solo vive el cuerpo propio del dominio (saec-certificado.plantilla.ts).
 import { documentoCompleto, type Sello } from "../plantilla-render/plantilla-defecto";
 import { cuerpoCertificadoSaec, tituloCertificadoSaec } from "./saec-certificado.plantilla";
+import { elegirCuerpoFijo } from "../plantillas-fijas/motor-fijo";
+import { cuerpoFijo, registrarUsoPlantilla, versionesFijas } from "../plantillas-fijas/version-fija";
+import { DEF_SAEC_ACTA_SALIDA, contextoSaecActaSalida, htmlActaSalida } from "../plantillas-fijas/docs/saec-acta-salida";
+import { DEF_SAEC_CERTIFICADO, contextoSaecCertificado } from "../plantillas-fijas/docs/saec-certificado";
+import { cargarExpedienteCertificadoSaec } from "./saec-certificado.datos";
+import { SaecFuentesPrevia } from "./plantillas-fijas-saec";
+import { DEF_SAEC_FICHA_TESTIGOS, contextoSaecFichaTestigos } from "../plantillas-fijas/docs/saec-ficha-testigos";
 import { documentoSelladoSaec, pdfCertificadoSaec, selloCertificadoSaec } from "./saec-certificado.pdf";
 import { feaPublica, pdfFeaParaCliente } from "../fea/fea.datos";
 import { anioChile, hoyChile, SQL_ZONA, diaChile, fechaChile, instanteDeHoraChile, sumarDiasCalendario, ZONA_CHILE } from "../common/fecha-chile";
@@ -1037,7 +1044,22 @@ export class EvidenciaController extends SaecBase {
       serie: f.serie, marca: f.marca, modelo: f.modelo, calibre: f.calibre, ot: f.ot,
       fechaDisparo: f.fecha_disparo ? fmtFechaHora(f.fecha_disparo) : null, ubicacion: f.ubicacion, hitCount: Number(f.hit_count ?? 0),
     }));
-    return paginaFichas("Fichas de evidencias", fichas, fmtFechaHora(new Date()));
+    // Cada ficha con la plantilla SIS-SAEC-FICHA-TEST vigente (o el formato fijo si no hay ninguna).
+    const versiones = await versionesFijas(this.prisma, tenantId, DEF_SAEC_FICHA_TESTIGOS.clave);
+    let usada: { id: string } | null = null;
+    const html = fichas.map((f) => {
+      const r = elegirCuerpoFijo(DEF_SAEC_FICHA_TESTIGOS, contextoSaecFichaTestigos(f), versiones, () => fichaEvidencia(f));
+      if (r.avisos.length) new Logger("SaecFichas").warn(r.avisos.join(" "));
+      if (r.version) usada = r.version;
+      return r.cuerpo;
+    });
+    const version = usada as { id: string } | null;
+    if (version)
+      await registrarUsoPlantilla(this.prisma, {
+        tenantId, versionId: version.id, entidad: DEF_SAEC_FICHA_TESTIGOS.entidad,
+        entidadId: otId ? `ot:${otId}` : lista.join(","), usuarioId: req?.user?.sub ?? null,
+      });
+    return paginaFichasHtml("Fichas de evidencias", html, fmtFechaHora(new Date()));
   }
 
   /** RF-K04.4 · escaneo de código de barras para identificación rápida. */
@@ -1432,64 +1454,27 @@ export class EvidenciaController extends SaecBase {
   async emitirCertificado(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
     const tenantId = this.tenantId(req);
     const evidencia = await this.cargarPropia(id, tenantId);
-
+    const { peritajes, movimientos, hits, armas, unidadEmisora } = await cargarExpedienteCertificadoSaec(this.prisma, tenantId, id);
     // RF-K07.1 · solo se certifica una vez registrados los resultados.
-    const peritajes = await this.prisma.$queryRawUnsafe<any[]>(
-      `SELECT p.*, u.nombre_completo AS perito_nombre
-         FROM peritaje_balistico p
-         LEFT JOIN usuario u ON u.id = p.perito_id
-        WHERE p.tenant_id = $1::uuid AND p.evidencia_id = $2::uuid AND p.deleted_at IS NULL
-        ORDER BY p.fecha_peritaje DESC`,
-      tenantId, id,
-    );
     if (!peritajes.length) {
       throw new BadRequestException(
         "No se puede emitir el certificado: la evidencia no tiene resultados de peritaje registrados (RF-K07.1).",
       );
     }
 
-    // Resto del expediente que va al documento. En paralelo: son lecturas
-    // independientes y el certificado las necesita todas.
-    const [movimientos, hits, armas] = await Promise.all([
-      this.prisma.$queryRawUnsafe<any[]>(
-        `SELECT m.*, du.nombre_completo AS desde_usuario, hu.nombre_completo AS hacia_usuario
-           FROM evidencia_movimiento m
-           LEFT JOIN usuario du ON du.id = m.desde_usuario_id
-           LEFT JOIN usuario hu ON hu.id = m.hacia_usuario_id
-          WHERE m.tenant_id = $1::uuid AND m.evidencia_id = $2::uuid
-          ORDER BY m.fecha ASC`,
-        tenantId, id),
-      this.prisma.$queryRawUnsafe<any[]>(
-        `SELECT h.*, ea.codigo AS evidencia_a_codigo, eb.codigo AS evidencia_b_codigo
-           FROM ibis_hit h
-           LEFT JOIN evidencia ea ON ea.id = h.evidencia_a_id
-           LEFT JOIN evidencia eb ON eb.id = h.evidencia_b_id
-          WHERE h.tenant_id = $1::uuid AND h.deleted_at IS NULL
-            AND (h.evidencia_a_id = $2::uuid OR h.evidencia_b_id = $2::uuid)
-          ORDER BY h.score DESC NULLS LAST`,
-        tenantId, id),
-      this.prisma.$queryRawUnsafe<any[]>(
-        `SELECT * FROM arma
-          WHERE tenant_id = $1::uuid AND evidencia_id = $2::uuid AND deleted_at IS NULL
-          LIMIT 1`,
-        tenantId, id),
-    ]);
-
     const fecha = new Date();
     const codigoVerificacion = nuevoCodigoVerificacionSaec();
-    const [uEmisora] = await this.prisma.$queryRawUnsafe<{ nombre: string; padre: string | null }[]>(
-      `SELECT u.nombre, p.nombre AS padre FROM unidad u LEFT JOIN unidad p ON p.id = u.padre_id
-        WHERE u.tenant_id = $1::uuid AND u.codigo = 'D11' LIMIT 1`,
-      tenantId,
-    );
-    const unidadEmisora = uEmisora ? [uEmisora.nombre, uEmisora.padre].filter(Boolean).join(" · ") : null;
 
-    return this.prisma.$transaction(async (tx: ClienteSql) => {
+    // Versiones de la plantilla SIS-SAEC-CERT (se leen fuera de la transacción).
+    const versiones = await versionesFijas(this.prisma, tenantId, DEF_SAEC_CERTIFICADO.clave);
+    let versionUsada: { id: string; numero: number } | null = null;
+
+    const cert = await this.prisma.$transaction(async (tx: ClienteSql) => {
       const codigo = await this.siguienteCodigo("saec_certificado", `CERT-SAEC-${anioChile()}-`, tenantId, tx);
 
       // El CUERPO imprime el número de certificado, así que el hash depende de
       // él: no se puede sellar antes de haberlo reservado.
-      const { html: documentoHtml, faltantes } = cuerpoCertificadoSaec({
+      const ctxCert = {
         certificado: { codigo, codigoVerificacion, fecha },
         evidencia,
         caso: evidencia.caso ?? null,
@@ -1502,7 +1487,17 @@ export class EvidenciaController extends SaecBase {
           // Unidad emisora (BL-189): la Delegación Nº 11 del Banco de Pruebas de Chile.
           unidad: unidadEmisora,
         },
+      };
+      // Cuerpo con la versión vigente de la plantilla (o el formato fijo si no hay ninguna).
+      let faltantes: string[] = [];
+      const elegido = elegirCuerpoFijo(DEF_SAEC_CERTIFICADO, contextoSaecCertificado(ctxCert), versiones, () => {
+        const r = cuerpoCertificadoSaec(ctxCert);
+        faltantes = r.faltantes;
+        return r.html;
       });
+      for (const a of elegido.avisos) new Logger("SaecCertificado").warn(a);
+      versionUsada = elegido.version;
+      const documentoHtml = elegido.cuerpo;
       const hash = createHash("sha256").update(documentoHtml, "utf8").digest("hex");
 
       // Snapshot legible por máquina. Se conserva porque es útil para explotación
@@ -1541,6 +1536,12 @@ export class EvidenciaController extends SaecBase {
       avisarGestor("saec_certificado", rows[0].id); // el registro reintenta si llega antes del COMMIT
       return rows[0];
     });
+    const usada = versionUsada as { id: string; numero: number } | null;
+    if (usada)
+      await registrarUsoPlantilla(this.prisma, {
+        tenantId, versionId: usada.id, entidad: DEF_SAEC_CERTIFICADO.entidad, entidadId: cert.id, usuarioId: req?.user?.sub ?? null,
+      });
+    return cert;
   }
 }
 
@@ -2012,37 +2013,13 @@ export class PrestamoEvidenciaController extends SaecBase {
     );
     if (!p) throw new NotFoundException("Solicitud de préstamo no encontrada");
     if (!["entregado", "devuelto"].includes(p.estado)) throw new BadRequestException("El acta de salida existe cuando la evidencia se entregó.");
-    const fila = (k: string, v: unknown) => `<tr><th>${k}</th><td>${escapeHtml(v == null || v === "" ? "—" : String(v))}</td></tr>`;
-    const plazo = p.fecha_devolucion_prevista ? fechaChile(p.fecha_devolucion_prevista) : "—";
     await this.auditar(req, "prestamo", id, "ver", { acta: true });
-    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Acta ${escapeHtml(p.codigo)}</title>
-<style>
-  body{font-family:Arial,Helvetica,sans-serif;margin:18mm;color:#111;font-size:12px}
-  h1{font-size:16px;margin:0 0 4px} .sub{color:#444;margin-bottom:12px}
-  table{border-collapse:collapse;width:100%;margin-top:10px} th,td{border:1px solid #999;padding:5px 7px;text-align:left;vertical-align:top}
-  th{background:#eef2f6;width:32%}
-  .firmas{display:grid;grid-template-columns:1fr 1fr;gap:30mm;margin-top:30mm;text-align:center}
-  .firmas div{border-top:1px solid #333;padding-top:4px}
-  .barra{margin-bottom:10px;color:#444} @media print{.barra{display:none} body{margin:12mm}}
-</style></head><body>
-<div class="barra">Imprima con Ctrl + P: una copia para quien recibe y otra para la cadena de custodia.</div>
-<h1>ACTA DE SALIDA DE EVIDENCIA · ${escapeHtml(p.codigo)}</h1>
-<div class="sub">Instituto de Investigaciones y Control · Delegación Nº 11 · Banco de evidencias (SAEC)</div>
-<table>
-${fila("Evidencia", `${p.evidencia_codigo} · NUE ${p.nue ?? "—"}`)}
-${fila("Tipo y descripción", `${p.evidencia_tipo}${p.evidencia_descripcion ? ` · ${p.evidencia_descripcion}` : ""}`)}
-${fila("Oficio de ingreso · RUC", `${p.oficio_numero ?? "—"} · ${p.ruc_causa ?? "—"}`)}
-${fila("Organismo solicitante", p.organismo_solicitante)}
-${fila("Solicitante · documento", `${p.solicitante_nombre}${p.solicitante_documento ? ` · ${p.solicitante_documento}` : ""}`)}
-${fila("Motivo", p.motivo)}
-${fila("Plazo de devolución", plazo)}
-${fila("Fecha y hora de salida", p.entregado_at ? fmtFechaHora(p.entregado_at) : "—")}
-${fila("Entrega (custodio)", p.entregado_por)}
-${fila("Recibe", p.receptor_nombre)}
-${p.estado === "devuelto" ? fila("Reingreso", `${p.devuelto_at ? fmtFechaHora(p.devuelto_at) : ""} · ${p.estado_reingreso ?? ""} · ${p.ubicacion_retorno ?? ""}`) : ""}
-</table>
-<div class="firmas"><div>Entrega · ${escapeHtml(p.entregado_por ?? "Custodio D11")}</div><div>Recibe · ${escapeHtml(p.receptor_nombre ?? "")}</div></div>
-</body></html>`;
+    // Formato de la plantilla SIS-SAEC-ACTA-SAL vigente (o el fijo si no hay ninguna).
+    const r = await cuerpoFijo(this.prisma, tenantId, DEF_SAEC_ACTA_SALIDA, () => contextoSaecActaSalida(p), () => htmlActaSalida(p), {
+      entidadId: String(p.id),
+      usuarioId: req?.user?.sub ?? null,
+    });
+    return r.cuerpo;
   }
 }
 
@@ -3466,5 +3443,7 @@ export class IbisEtlController extends SaecBase implements OnModuleInit, OnModul
     SaecCertificadoController,
     SaecIntegracionController,
   ],
+  // Vista previa de las plantillas SIS-SAEC-* con un registro real.
+  providers: [SaecFuentesPrevia],
 })
 export class SaecModule {}

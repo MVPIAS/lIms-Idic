@@ -229,7 +229,7 @@ const TIPOS_LEGIBLES: Record<string, string> = {
  * mismo camino que los informes: un solo motor, un solo escapado, una sola
  * forma de fallar.
  */
-const CUERPO = `
+export const CUERPO_CERTIFICADO_SAEC = `
 <div class="membrete">
   <div class="escudo">IDIC</div>
   <div class="org">
@@ -266,10 +266,10 @@ const CUERPO = `
   <tr><th>Calibre</th><td>{{arma.calibre}}</td><th>Estado registral</th><td>{{arma.estadoRegistral}}</td></tr>
   <tr><th>Inscripción DGMN</th><td>{{arma.inscripcionDgmn}}</td><th>Propietario registrado</th><td>{{arma.propietario}}</td></tr>
 </table>
+{{/si}}
 {{#si arma.serieBorrada}}
 <p class="nota">La serie de esta arma figura como BORRADA o adulterada. El número consignado, si lo hay,
 procede de la restauración pericial del troquelado.</p>
-{{/si}}
 {{/si}}
 
 <h2>Resultado del peritaje balístico</h2>
@@ -299,7 +299,7 @@ código de verificación y el sello SHA-256.</p>
  * traducen aquí a rutas legibles: la plantilla no tiene por qué conocer el
  * esquema, y así un `ALTER TABLE ... RENAME` rompe en un solo sitio.
  */
-function datosPlantilla(ctx: ContextoCertificadoSaec) {
+export function datosPlantilla(ctx: ContextoCertificadoSaec) {
   const { evidencia: e, caso, arma, certificado } = ctx;
   return {
     certificado: {
@@ -331,6 +331,7 @@ function datosPlantilla(ctx: ContextoCertificadoSaec) {
       // en vez de imprimir una ficha registral llena de guiones.
       presente: arma ? true : false,
       serie: arma?.serie ?? "",
+      // Solo con arma: así la nota va fuera del {{#si arma.presente}} (el motor no anida condiciones).
       serieBorrada: arma?.serie_borrada === true,
       tipo: arma?.tipo ?? "",
       marca: arma?.marca ?? "",
@@ -359,12 +360,16 @@ export function cuerpoCertificadoSaec(ctx: ContextoCertificadoSaec): {
   html: string;
   faltantes: string[];
 } {
-  const bloques = {
+  return renderizar(CUERPO_CERTIFICADO_SAEC, datosPlantilla(ctx), bloquesCertificadoSaec(ctx));
+}
+
+/** Tablas generadas del certificado (peritajes, hits IBIS y cadena de custodia). */
+export function bloquesCertificadoSaec(ctx: ContextoCertificadoSaec): Record<string, string> {
+  return {
     tabla_peritajes: tablaPeritajes(ctx.peritajes),
     tabla_hits: tablaHitsIbis(ctx.hits, String(ctx.evidencia.codigo ?? "")),
     tabla_custodia: tablaCadenaCustodia(ctx.movimientos),
   };
-  return renderizar(CUERPO, datosPlantilla(ctx), bloques);
 }
 
 /** Título legible del documento (metadatos del PDF y <title>). */
