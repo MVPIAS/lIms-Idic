@@ -153,19 +153,63 @@ function columna(ref: string): number {
 export function leerXlsx(b: Buffer, opciones: { formulas?: boolean } = {}): string[][] {
   const entradas = entradasZip(b);
   const porNombre = new Map(entradas.map((e) => [e.nombre, e]));
-  const compartidas: string[] = [];
-  const ss = porNombre.get("xl/sharedStrings.xml");
-  if (ss) for (const m of contenidoEntrada(b, ss).matchAll(/<si>([\s\S]*?)<\/si>/g)) compartidas.push(textoDe(m[1]));
+  const compartidas = cadenasCompartidas(b, porNombre);
   const hojas = entradas
     .filter((e) => /^xl\/worksheets\/sheet\d+\.xml$/.test(e.nombre))
     .sort((a, b2) => Number(/(\d+)\.xml$/.exec(a.nombre)![1]) - Number(/(\d+)\.xml$/.exec(b2.nombre)![1]));
   if (!hojas.length) throw new TablaError("El Excel no tiene hojas.");
-  const xml = contenidoEntrada(b, hojas[0]);
+  return filasDeHoja(contenidoEntrada(b, hojas[0]), compartidas, opciones);
+}
+
+function cadenasCompartidas(b: Buffer, porNombre: Map<string, EntradaZip>): string[] {
+  const compartidas: string[] = [];
+  const ss = porNombre.get("xl/sharedStrings.xml");
+  if (ss) for (const m of contenidoEntrada(b, ss).matchAll(/<si>([\s\S]*?)<\/si>/g)) compartidas.push(textoDe(m[1]));
+  return compartidas;
+}
+
+/**
+ * Todas las hojas del libro, por su NOMBRE (incluidas las ocultas), en el orden
+ * del libro: workbook.xml da nombre → r:id y workbook.xml.rels da r:id → archivo.
+ * Lo usa la planilla de captura (planilla-captura/) para leer su hoja de control.
+ */
+export function leerLibroXlsx(b: Buffer, opciones: { formulas?: boolean } = {}): { nombre: string; oculta: boolean; filas: string[][] }[] {
+  if (b.length > MAX_BYTES_ARCHIVO) throw new TablaError("El archivo supera los 5 MB.");
+  if (!(b.length > 4 && b.readUInt32LE(0) === 0x04034b50)) throw new TablaError("El archivo no es un Excel (.xlsx) válido.");
+  const entradas = entradasZip(b);
+  const porNombre = new Map(entradas.map((e) => [e.nombre, e]));
+  const libro = porNombre.get("xl/workbook.xml");
+  const rels = porNombre.get("xl/_rels/workbook.xml.rels");
+  if (!libro || !rels) throw new TablaError("El archivo .xlsx está dañado (sin libro).");
+  const destinos = new Map<string, string>();
+  for (const m of contenidoEntrada(b, rels).matchAll(/<Relationship\b([^>]*)\/?>/g)) {
+    const id = /\bId="([^"]+)"/.exec(m[1])?.[1];
+    const destino = /\bTarget="([^"]+)"/.exec(m[1])?.[1];
+    if (id && destino) destinos.set(id, destino.replace(/^\/?xl\//, "").replace(/^\//, ""));
+  }
+  const compartidas = cadenasCompartidas(b, porNombre);
+  const out: { nombre: string; oculta: boolean; filas: string[][] }[] = [];
+  for (const m of contenidoEntrada(b, libro).matchAll(/<sheet\b([^>]*)\/?>/g)) {
+    const nombre = decodificar(/\bname="([^"]*)"/.exec(m[1])?.[1] ?? "");
+    const rid = /\br:id="([^"]+)"/.exec(m[1])?.[1] ?? /\bid="([^"]+)"/.exec(m[1])?.[1];
+    const destino = rid ? destinos.get(rid) : undefined;
+    const entrada = destino ? porNombre.get(`xl/${destino}`) : undefined;
+    if (!entrada) continue;
+    out.push({ nombre, oculta: /\bstate="(hidden|veryHidden)"/.test(m[1]), filas: filasDeHoja(contenidoEntrada(b, entrada), compartidas, opciones, true) });
+  }
+  if (!out.length) throw new TablaError("El Excel no tiene hojas.");
+  return out;
+}
+
+function filasDeHoja(xml: string, compartidas: string[], opciones: { formulas?: boolean }, porNumero = false): string[][] {
   const filas: string[][] = [];
-  for (const fm of xml.matchAll(/<row\b[^>]*?(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+  for (const fm of xml.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)) {
+    // En leerLibroXlsx las filas que Excel omite se respetan por su número (r="7" queda en el índice 6).
+    const r = Number(/\br="(\d+)"/.exec(fm[1])?.[1] ?? NaN);
+    if (porNumero && Number.isFinite(r)) while (filas.length < r - 1) filas.push([]);
     const fila: string[] = [];
     let siguiente = 0;
-    for (const cm of (fm[1] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    for (const cm of (fm[2] ?? "").matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
       const attrs = cm[1];
       const ref = /\br="([A-Z]+\d+)"/.exec(attrs)?.[1];
       const col = ref ? columna(ref) : siguiente;

@@ -524,7 +524,7 @@ const GenerarAnalisisBody = z.object({
  * Cumple / No cumple con observación.
  */
 const celda = z.union([z.number().finite(), z.string().max(40), z.null()]);
-const CapturarValorBody = z
+export const CapturarValorBody = z
   .object({
     valor: z.union([z.number().finite(), z.string().max(120)]).optional(),
     replicas: z.array(z.number().finite()).max(100).optional(),

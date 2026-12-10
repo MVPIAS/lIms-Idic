@@ -29,7 +29,8 @@
  *
  * API: GET /flujo/ot/:id/resultados · POST /flujo/resultado/:id/valor ·
  *      GET /resultados/bandeja · POST /resultados/:id/{revisar,aprobar,devolver,veredicto,recapturar} ·
- *      POST /resultados/ot/:otId/{revisar,aprobar}
+ *      POST /resultados/ot/:otId/{revisar,aprobar} ·
+ *      /planillas-captura/resultados-ot/:otId/{descargar,vista-previa,aplicar} (planilla Excel)
  */
 import Link from "next/link";
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
@@ -42,6 +43,7 @@ import BuscadorOt, { type OtCorta } from "@/components/BuscadorOt";
 import { ESTADO_RESULTADO, llamar, qs, veredictoInfo, type Paginado } from "@/lib/laboratorio";
 import EditorEnsayo, { avisarCalidad, equiposDelEnsayo, textoFactor, type EnsayoEditable, type EquipoCaptura } from "./_components/EditorEnsayo";
 import EditorReplicas from "./_components/EditorReplicas";
+import PlanillaExcel from "@/components/planilla/PlanillaExcel";
 
 /** Resultado en una forma común (viene de dos endpoints con forma distinta). */
 interface Fila extends EnsayoEditable {
@@ -763,6 +765,17 @@ export default function CapturaOtPage() {
               <Link href={`/ot/${ot.id}/calculos` as any} className="btn outline sm" title="Lecturas, fórmula aplicada, factor e historial de cambios de cada ensayo (solo lectura, exportable)">
                 Planilla de cálculos
               </Link>
+              {/* Captura masiva: planilla Excel con la identificación protegida, vista previa y grabado con las mismas reglas. */}
+              {tiene("resultado.crear") && (
+                <PlanillaExcel
+                  que="resultados"
+                  rutaDescarga={`/planillas-captura/resultados-ot/${ot.id}/descargar`}
+                  rutaVistaPrevia={`/planillas-captura/resultados-ot/${ot.id}/vista-previa`}
+                  rutaAplicar={`/planillas-captura/resultados-ot/${ot.id}/aplicar`}
+                  conAvisos
+                  onAplicado={() => cargar()}
+                />
+              )}
               {/* Emitir lo hace quien tiene certificado.emitir (no el analista). */}
               {tiene("certificado.emitir") && (
                 <Link href={`/informes?otId=${ot.id}` as any} className={`btn sm ${todoAprobado ? "primary" : "outline"}`}
