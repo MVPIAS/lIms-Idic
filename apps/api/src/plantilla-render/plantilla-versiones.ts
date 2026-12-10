@@ -52,6 +52,7 @@ export const BLOQUES_MOTOR: Record<string, string> = {
   producto_terminado: "Verificación del producto terminado (IVC)",
   portada: "Portada del IVC",
   tabla_inspeccion: "Tabla de inspección (mínimo, máximo, resultado, condición)",
+  tabla_control: "Tabla de pruebas del certificado de control BPCH (parámetro mínimo y máximo, nº de fallas, condición)",
   tabla_metodos: "Métodos usados",
   termograma: "Termogramas de la OT",
   termograma_anexo: "Termogramas de la OT con título (el motor lo agrega si falta {{termograma}})",

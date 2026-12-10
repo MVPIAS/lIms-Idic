@@ -2,8 +2,9 @@ import { DESTINATARIOS_DGMN, erroresNotificacion, faltantesNotificacion } from "
 
 describe("EP-10 10.15 · notificación a DGMN", () => {
   it("destinatarios fijos de la distribución", () => {
-    expect(DESTINATARIOS_DGMN).toHaveLength(3);
+    expect(DESTINATARIOS_DGMN).toHaveLength(4);
     expect(DESTINATARIOS_DGMN[0]).toMatch(/DCAE/);
+    expect(DESTINATARIOS_DGMN[2]).toMatch(/SDBPCH/);
   });
 
   it("bloquea el cierre mientras un incumplimiento oficial no esté notificado", () => {

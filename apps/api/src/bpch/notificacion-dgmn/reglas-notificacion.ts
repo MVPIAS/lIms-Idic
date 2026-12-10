@@ -12,11 +12,17 @@
  *     internador (sí/no, obligatorio).
  */
 
-/** Distribución del Informe de Incumplimiento (EP-10 10.15): 1. DGMN DCAE · 2. AF (C/I) · 3. BPCH SCC ESCINT (Arch). */
+/**
+ * Distribución del Reporte de Incumplimiento (IDIC-PG09-Anexo06-02 Rev01, séptimo
+ * envío 09-12-2026): AL Depto. Control de Armas y Explosivos de la DGMN; C/I la
+ * Autoridad Fiscalizadora, la Subdirección BPCH y su Sección Control de Calidad,
+ * y la sucursal o delegación que lo emite (archivo).
+ */
 export const DESTINATARIOS_DGMN: readonly string[] = [
   "DGMN · Departamento Control de Armas y Explosivos (DCAE)",
   "Autoridad Fiscalizadora (C/I)",
-  "BPCH · SCC · Escalón Internaciones (archivo)",
+  "Subdirección BPCH (SDBPCH) · Sección Control de Calidad (C/I)",
+  "Sucursal o delegación emisora (archivo)",
 ];
 
 export const MEDIOS_NOTIFICACION = ["oficina_partes", "correo", "integracion"] as const;

@@ -44,6 +44,9 @@ const PLANTILLAS_TIPO_PROPIO = new Set(["IVC", "I.TECNICO"]);
 export const TIPO_POR_REPID: Record<string, string> = {
   "LRB-CRB": "CERTIFICADO_RESISTENCIA_BALISTICA",
   "LRB-RECH": "INFORME_RECHAZO",
+  // Séptimo envío IDIC (09-12-2026): Anexo 06-01 y Anexo 06-03 del IDIC-PG09.
+  "BPCH-RECH": "INFORME_RECHAZO",
+  "D11-INCARM": "INFORME_INCUMPLIMIENTO_ARMA",
 };
 
 /** Nombre legible de cada tipo de documento de la matriz. */
@@ -424,8 +427,56 @@ export function puedeTransitarDocumento(actual: string, nuevo: string): boolean 
   return (TRANSICIONES_DOC[actual] ?? []).includes(nuevo);
 }
 
-/** Número de una nueva versión: CERT-2026-0007 → CERT-2026-0007-V2 → …-V3. */
-export function numeroVersion(numeroBase: string, version: number): string {
-  const base = numeroBase.replace(/-V\d+$/i, "");
-  return version <= 1 ? base : `${base}-V${version}`;
+/**
+ * Número de una nueva versión (reemisión) según IDIC-PG09 Rev07: el informe
+ * reemitido conserva el número del original con un sufijo correlativo
+ * «-1», «-2»… (CERT-2026-0007 → CERT-2026-0007-1 → CERT-2026-0007-2).
+ *
+ * `version` es la versión NUEVA (2 = primera reemisión). Con
+ * `versionAnterior` se quita el sufijo exacto del número anterior (un número
+ * base puede terminar en cifras: 81592, OT-2026-0012); los documentos
+ * reemitidos antes de esta regla llevan «-V2», «-V3» y también se reconocen.
+ */
+export function numeroVersion(numeroAnterior: string, version: number, versionAnterior?: number): string {
+  let base = numeroAnterior.replace(/-V\d+$/i, "");
+  if (base === numeroAnterior && versionAnterior && versionAnterior > 1) {
+    const sufijo = `-${versionAnterior - 1}`;
+    if (base.endsWith(sufijo)) base = base.slice(0, -sufijo.length);
+  }
+  return version <= 1 ? base : `${base}-${version - 1}`;
+}
+
+/* ========================================================================== */
+/* IDIC-PG09 Rev07 · firma «por orden del Director» y logo de acreditación    */
+/* ========================================================================== */
+
+/** Documentos que salen con la firma «Por orden del Director del IDIC» a clientes externos. */
+const TIPOS_POR_ORDEN_DIRECTOR = new Set(["INFORME_ENSAYO", "INFORME_INSPECCION", "INFORME_RECHAZO", "IVC", "INFORME_TECNICO"]);
+
+/**
+ * IDIC-PG09-Anexo02-03 Rev04 §7: la frase «Por orden del Director» acompaña la
+ * firma del Jefe de Departamento; si el informe es para uso interno o para un
+ * cliente interno del IDIC no lleva ese pie de firma.
+ */
+export function firmaPorOrdenDelDirector(tipoDocumento: string | null | undefined, otInterna: boolean): boolean {
+  if (otInterna) return false;
+  return TIPOS_POR_ORDEN_DIRECTOR.has(String(tipoDocumento ?? "INFORME_ENSAYO"));
+}
+
+export interface EnsayoAcreditado {
+  nombre: string;
+  /** El método del ensayo está en el alcance de una acreditación INN vigente del laboratorio. */
+  acreditado: boolean;
+}
+
+/**
+ * IDIC-PG09 Rev07 y Anexo 02-02 Rev05: el informe lleva el logo del INN solo
+ * si más de la mitad de sus ensayos están acreditados; los no acreditados se
+ * marcan con (*) y se nombran en las notas aclaratorias. Sin ensayos, sin logo.
+ */
+export function acreditacionInforme(ensayos: EnsayoAcreditado[]): { logoInn: boolean; acreditados: number; total: number; noAcreditados: string[] } {
+  const total = ensayos.length;
+  const acreditados = ensayos.filter((e) => e.acreditado).length;
+  const noAcreditados = [...new Set(ensayos.filter((e) => !e.acreditado).map((e) => e.nombre.trim()).filter(Boolean))];
+  return { logoInn: total > 0 && acreditados * 2 > total, acreditados, total, noAcreditados };
 }

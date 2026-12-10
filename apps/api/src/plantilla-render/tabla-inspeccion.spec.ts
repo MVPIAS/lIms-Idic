@@ -1,4 +1,4 @@
-import { renderizar, tablaInspeccion } from "./template.engine";
+import { renderizar, tablaInspeccion, tablaControl } from "./template.engine";
 import { filaInspeccion, valorInformado } from "./filas-informe";
 
 describe("{{tabla_inspeccion}} · documentos BPCH", () => {
@@ -54,5 +54,25 @@ describe("{{tabla_inspeccion}} · valor informado (hallazgo 1 de la revisión r3
     expect(valorInformado({ resultadoFinal: 5, valorNumerico: 5, promedio: 10 })).toBe(5);
     expect(valorInformado({ valorNumerico: 0, promedio: 10 })).toBe(0);
     expect(valorInformado({})).toBeNull();
+  });
+});
+
+describe("{{tabla_control}} · certificado de control BPCH (formato de los certificados emitidos, séptimo envío)", () => {
+  const fila = { inspeccion: "Inspección visual", muestra: "OT-1-M1", minimo: "0", maximo: "2", resultado: "1", unidad: "Obs.", condicion: "Cumple" };
+
+  it("pinta Pruebas físicas · Parámetro de control Mínimo/Máximo · Nº de fallas · Condición, sin unidad", () => {
+    const html = tablaControl([fila, { ...fila, inspeccion: "Prueba de presión", resultado: "3", condicion: "No cumple" }]);
+    expect(html).toContain("Pruebas físicas, ensayos o inspecciones");
+    expect(html).toContain("Parámetro de control · Mínimo");
+    expect(html).toContain("Nº de fallas");
+    expect(html).toContain('<td class="ok">Cumple</td>');
+    expect(html).toContain('<td class="no">No cumple</td>');
+    expect(html).not.toContain("Obs.");
+    expect(html).not.toContain("<th>Lote</th>");
+  });
+
+  it("con varios lotes añade la columna del lote; vacía, lo dice", () => {
+    expect(tablaControl([fila, { ...fila, muestra: "OT-1-M2" }])).toContain("<th>Lote</th>");
+    expect(tablaControl([])).toContain("Sin pruebas registradas");
   });
 });

@@ -7,6 +7,8 @@ import {
   esVigente,
   faltantesParaEmitir,
   numeroVersion,
+  firmaPorOrdenDelDirector,
+  acreditacionInforme,
   pasoFirmablePor,
   pasosActuales,
   pasosDesdeMatriz,
@@ -213,10 +215,35 @@ describe("reglas-emision · estados del documento", () => {
     expect(puedeTransitarDocumento("anulado", "oficial")).toBe(false);
   });
 
-  it("la reemisión conserva el número con sufijo de versión", () => {
-    expect(numeroVersion("CERT-2026-0007", 2)).toBe("CERT-2026-0007-V2");
-    expect(numeroVersion("CERT-2026-0007-V2", 3)).toBe("CERT-2026-0007-V3");
+  it("la reemisión conserva el número con sufijo -1, -2 (IDIC-PG09 Rev07)", () => {
+    expect(numeroVersion("CERT-2026-0007", 2, 1)).toBe("CERT-2026-0007-1");
+    expect(numeroVersion("CERT-2026-0007-1", 3, 2)).toBe("CERT-2026-0007-2");
     expect(numeroVersion("CERT-2026-0007", 1)).toBe("CERT-2026-0007");
+    // Un número base que termina en cifras no se recorta.
+    expect(numeroVersion("81592", 2, 1)).toBe("81592-1");
+    expect(numeroVersion("81592-1", 3, 2)).toBe("81592-2");
+    // Documentos reemitidos antes de la regla (sufijo -V).
+    expect(numeroVersion("CERT-2026-0007-V2", 3, 2)).toBe("CERT-2026-0007-2");
+  });
+});
+
+describe("IDIC-PG09 Rev07 · firma por orden del Director y logo INN", () => {
+  it("el informe a un cliente externo lleva «Por orden del Director»; el interno no (Anexo 02-03 §7)", () => {
+    expect(firmaPorOrdenDelDirector("INFORME_ENSAYO", false)).toBe(true);
+    expect(firmaPorOrdenDelDirector("INFORME_ENSAYO", true)).toBe(false);
+    expect(firmaPorOrdenDelDirector("IVC", true)).toBe(false);
+    expect(firmaPorOrdenDelDirector("CERTIFICADO_CALIBRACION", false)).toBe(false);
+    expect(firmaPorOrdenDelDirector(null, false)).toBe(true);
+  });
+
+  it("logo INN solo con más de la mitad de los ensayos acreditados; los demás se nombran", () => {
+    const a = (nombre: string, acreditado: boolean) => ({ nombre, acreditado });
+    expect(acreditacionInforme([a("Tracción", true), a("Dureza", true), a("Torque", false)])).toEqual({
+      logoInn: true, acreditados: 2, total: 3, noAcreditados: ["Torque"],
+    });
+    expect(acreditacionInforme([a("Tracción", true), a("Dureza", false)]).logoInn).toBe(false);
+    expect(acreditacionInforme([]).logoInn).toBe(false);
+    expect(acreditacionInforme([a("Dureza", false), a("Dureza", false)]).noAcreditados).toEqual(["Dureza"]);
   });
 });
 

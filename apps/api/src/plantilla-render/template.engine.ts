@@ -253,6 +253,43 @@ export function tablaInspeccion(filas: FilaInspeccion[]): string {
   );
 }
 
+/**
+ * `{{tabla_control}}`: la tabla de pruebas del Certificado de Control del
+ * Banco de Pruebas de Chile tal como lo emite hoy el sistema del IDIC
+ * (certificados de las sucursales, séptimo envío 09-12-2026): Pruebas físicas,
+ * ensayos o inspecciones · Parámetro de control (Mínimo / Máximo) · Nº de
+ * fallas · Condición. El «Nº de fallas» es el resultado informado del ensayo.
+ */
+export function tablaControl(filas: FilaInspeccion[]): string {
+  if (filas.length === 0) {
+    return `<table class="rep"><tbody><tr><td class="vacio">Sin pruebas registradas para esta orden de trabajo.</td></tr></tbody></table>`;
+  }
+  const variasMuestras = new Set(filas.map((f) => f.muestra)).size > 1;
+  const cuerpo = filas
+    .map((f) => {
+      const v = (f.condicion ?? "").toLowerCase();
+      const clase = v.startsWith("cumple") ? "ok" : v && v !== "no ejecutado" ? "no" : "";
+      return (
+        "<tr>" +
+        celda(f.inspeccion) +
+        (variasMuestras ? celda(f.muestra) : "") +
+        celda(f.minimo, "num") +
+        celda(f.maximo, "num") +
+        celda(f.resultado, "num") +
+        `<td class="${clase}">${f.condicion ? escapeHtml(f.condicion) : GUION}</td>` +
+        "</tr>"
+      );
+    })
+    .join("");
+  return (
+    `<table class="rep"><thead><tr>` +
+    `<th>Pruebas físicas, ensayos o inspecciones</th>${variasMuestras ? "<th>Lote</th>" : ""}` +
+    `<th class="num">Parámetro de control · Mínimo</th><th class="num">Parámetro de control · Máximo</th>` +
+    `<th class="num">Nº de fallas</th><th>Condición</th>` +
+    `</tr></thead><tbody>${cuerpo}</tbody></table>`
+  );
+}
+
 export type FilaMuestra = {
   codigo: string;
   nombre: string;

@@ -9,7 +9,7 @@ import { createHash } from "crypto";
 import { PrismaService } from "../common/prisma.service";
 import { nuevoCodigoVerificacion } from "../common/codigo-verificacion";
 import { esPlantillaPropia } from "../plantillas-fijas/motor-fijo";
-import { renderizar, tablaMuestras, tablaInspeccion, type FilaMuestra, type FilaInspeccion } from "./template.engine";
+import { renderizar, tablaMuestras, tablaInspeccion, tablaControl, type FilaMuestra, type FilaInspeccion } from "./template.engine";
 import { condicionFinal, faltantesDocumentoFinal, TEXTO_CONDICION } from "../bpch/comun/reglas-bpch";
 import { fmtFecha, fmtFechaHora } from "./html.util";
 import { atencionInforme } from "./atencion";
@@ -28,6 +28,9 @@ import {
   numeroVersion,
   pasosDesdeMatriz,
   tipoDocumentoPorDefecto,
+  tipoDocumentoDePlantilla,
+  firmaPorOrdenDelDirector,
+  acreditacionInforme,
   type PasoNuevo,
 } from "./reglas-emision";
 import { configEfectiva, configPorTipo, type ConfigInforme } from "./config-informe";
@@ -729,6 +732,39 @@ export class PlantillaRenderService {
     };
   }
 
+  /**
+   * Acreditación de los ensayos del documento (PG09 Rev07): un ensayo está
+   * acreditado si su método está en el alcance de una acreditación INN vigente
+   * (Administración › Acreditaciones). Sin alcance cargado, ninguno lo está.
+   */
+  private async acreditacionDe(resultados: { catMetodoId?: string | null; catAnalito?: { nombre?: string | null } | null; analito?: { nombre?: string | null } | null }[], unidadId: string | null) {
+    const ids = [...new Set(resultados.map((r) => r.catMetodoId).filter((x): x is string => !!x))];
+    let acreditados = new Set<string>();
+    let numero = "";
+    if (ids.length) {
+      try {
+        const f = await this.prisma.$queryRawUnsafe<{ metodo: string; numero: string; propia: boolean }[]>(
+          `SELECT aa.cat_metodo_id::text AS metodo, a.numero, (a.unidad_id IS NOT DISTINCT FROM $2::uuid) AS propia
+             FROM acreditacion_alcance aa JOIN acreditacion a ON a.id = aa.acreditacion_id
+            WHERE aa.cat_metodo_id = ANY($1::uuid[]) AND a.deleted_at IS NULL AND upper(a.organismo) = 'INN'
+              AND (a.vigente_hasta IS NULL OR a.vigente_hasta >= current_date)
+              AND (a.vigente_desde IS NULL OR a.vigente_desde <= current_date)
+            ORDER BY propia DESC`,
+          ids,
+          unidadId,
+        );
+        acreditados = new Set(f.map((x) => x.metodo));
+        numero = f[0]?.numero ?? "";
+      } catch {
+        // BD sin tablas de acreditación: ningún ensayo acreditado.
+      }
+    }
+    const r = acreditacionInforme(
+      resultados.map((x) => ({ nombre: x.catAnalito?.nombre ?? x.analito?.nombre ?? "", acreditado: !!x.catMetodoId && acreditados.has(x.catMetodoId) })),
+    );
+    return { ...r, numero };
+  }
+
   /** Filas de {{tabla_inspeccion}}: inspección, mínimo, máximo, resultado, unidad y condición. */
   private filasInspeccion(ctx: Awaited<ReturnType<PlantillaRenderService["contexto"]>>): FilaInspeccion[] {
     return ctx.resultados.map((r) => filaInspeccion(r, r.analitoId ? ctx.limitePorAnalito.get(r.analitoId) : undefined));
@@ -855,6 +891,22 @@ export class PlantillaRenderService {
       cert,
       est,
     );
+    // IDIC-PG09 Rev07 (séptimo envío): «Por orden del Director» solo a clientes
+    // externos, logo del INN con más de la mitad de los ensayos acreditados y
+    // los no acreditados nombrados en las notas ({{informe.*}}).
+    {
+      const otInterna = esOtInterna((ctx.ot as any).origenTrabajo);
+      const tipoDoc = (plantilla as any).tipoDocumento || tipoDocumentoDePlantilla(plantilla.tipo);
+      const acr = await this.acreditacionDe(ctx.resultados as any[], ctx.ot.unidadPrincipal ?? null);
+      Object.assign(datos.informe as Record<string, unknown>, {
+        cliente_interno: otInterna,
+        por_orden_director: firmaPorOrdenDelDirector(tipoDoc, otInterna),
+        logo_inn: acr.logoInn,
+        acreditacion_numero: acr.numero,
+        hay_no_acreditados: acr.noAcreditados.length > 0,
+        no_acreditados: acr.noAcreditados.join(", "),
+      });
+    }
     const fotos = cfg.anexoFotografico ? await this.fotosDelInforme(otId, est, ctx.muestras) : [];
     const termogramas = await this.termogramasDelInforme(otId, ctx.muestras);
     const bloques: Record<string, string> = {
@@ -876,6 +928,7 @@ export class PlantillaRenderService {
             })
           : "",
       tabla_inspeccion: tablaInspeccion(this.filasInspeccion(ctx)),
+      tabla_control: tablaControl(this.filasInspeccion(ctx)),
       tabla_metodos: bloqueMetodos(filasMetodos(ctx.paraInforme)),
       termograma: bloqueTermograma(termogramas),
       termograma_anexo: bloqueTermograma(termogramas, "Registros del instrumento"),
@@ -1804,7 +1857,7 @@ export class PlantillaRenderService {
             otCodigo: cond.ot.codigo,
             muestraCodigo: cond.muestraCodigo,
           });
-      const numero = anterior && !reemplazo ? numeroVersion(anterior.numero ?? anterior.codigo, version) : oficial!.numero;
+      const numero = anterior && !reemplazo ? numeroVersion(anterior.numero ?? anterior.codigo, version, anterior.version) : oficial!.numero;
 
       const { plantilla, ctx, cuerpoRenderizado, hash, avisos, usaDefecto, modalidad, version: versionUsada } = await this.render(
         otId,

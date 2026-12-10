@@ -208,6 +208,45 @@ describe("firmas · resolverFirmas", () => {
     expect(r.pasos[1].responsables.map((x) => x.usuarioId)).toEqual(["u-dir"]);
   });
 
+  it("séptimo envío IDIC: LMT, LMTE y LCAD firman metrólogo → Jefe Lab. Metrología (SAM) → Jefe DSA; el LNF, dos firmas", () => {
+    const arbol7 = construirArbol([
+      N("DIR", null, "DIRECCION"),
+      N("DSA", "DIR", "DEPARTAMENTO"),
+      N("SEM", "DSA", "SECCION"),
+      N("SAM", "SEM", "SECCION"),
+      N("LMT", "SAM", "LABORATORIO"),
+      N("LCAD", "SAM", "LABORATORIO"),
+      N("LNF", "SEM", "LABORATORIO"),
+    ]);
+    const reglas7: ReglaFirma[] = [
+      regla("CERTIFICADO_CALIBRACION", "SAM", 1, "ELABORA", "METROLOGO", "MISMA"),
+      regla("CERTIFICADO_CALIBRACION", "SAM", 2, "FIRMA", "JEFE_LAB", "FIJA", { unidadDestinoId: "SAM" }),
+      regla("CERTIFICADO_CALIBRACION", "SAM", 3, "FIRMA", "JEFE_DEPTO", "DEPARTAMENTO"),
+      regla("CERTIFICADO_CALIBRACION", "LNF", 1, "ELABORA", "METROLOGO", "MISMA"),
+      regla("CERTIFICADO_CALIBRACION", "LNF", 2, "FIRMA", "JEFE_LAB", "MISMA"),
+      regla("CERTIFICADO_CALIBRACION", "LNF", 3, "FIRMA", "JEFE_DEPTO", "DEPARTAMENTO", { activo: false }),
+    ];
+    const jefes7: JefeUnidad[] = [
+      { unidadId: "SAM", usuarioId: "u-jsam", nombre: "Jefe Lab. Metrología", rol: "titular" },
+      { unidadId: "SAM", usuarioId: "u-ssam", nombre: "Subrogante Metrología", rol: "subrogante" },
+      { unidadId: "DSA", usuarioId: "u-jdsa", nombre: "Jefe DSA", rol: "titular" },
+      { unidadId: "LNF", usuarioId: "u-jlnf", nombre: "Jefe LNF", rol: "titular" },
+      { unidadId: "LNF", usuarioId: "u-sjlnf", nombre: "Subjefe LNF", rol: "subrogante" },
+    ];
+    const tenencias7: TenenciaRol[] = [
+      { usuarioId: "u-met", nombre: "Metrólogo LCAD", rolCodigo: "METROLOGO", unidadId: "LCAD" },
+      { usuarioId: "u-enc", nombre: "Encargado LNF", rolCodigo: "METROLOGO", unidadId: "LNF" },
+    ];
+    const r7 = (unidadId: string) => resolverFirmas({ tipoDocumento: "CERTIFICADO_CALIBRACION", unidadId, reglas: reglas7, arbol: arbol7, jefes: jefes7, tenencias: tenencias7, ahora: AHORA });
+    // LCAD no tiene jefatura propia: el paso 2 es de la jefatura de SAM y no queda sin responsable.
+    const lcad = r7("LCAD");
+    expect(lcad.pasos.map((p) => p.responsables.map((x) => x.usuarioId))).toEqual([["u-met"], ["u-jsam", "u-ssam"], ["u-jdsa"]]);
+    expect(lcad.pasos.every((p) => !p.advertencia)).toBe(true);
+    const lnf = r7("LNF");
+    expect(lnf.unidadRegla?.codigo).toBe("LNF");
+    expect(lnf.pasos.map((p) => p.responsables.map((x) => x.usuarioId))).toEqual([["u-enc"], ["u-jlnf", "u-sjlnf"]]);
+  });
+
   it("sin reglas → pasos vacíos y origen SIN_REGLAS", () => {
     const r = resolver("CERTIFICADO_CALIBRACION", "LQC");
     expect(r).toMatchObject({ origen: "SIN_REGLAS", pasos: [] });

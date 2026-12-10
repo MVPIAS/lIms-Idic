@@ -53,6 +53,15 @@ export class FormulariosService implements OnModuleInit {
       const reg = await this.d.registro(otId, "lrb_disparos", "lote");
       const ot = await this.d.prisma.ordenTrabajo.findFirst({ where: { id: otId }, select: { tenantId: true } });
       if (!ot) return [];
+      // El Informe de Rechazo del proceso de certificación (BPCH, IDIC-PG09-Anexo06-01)
+      // comparte el tipo de documento: la regla del registro de disparos es solo del LRB.
+      if (!reg && tipoDocumento === "INFORME_RECHAZO") {
+        const [u] = await this.d.prisma.$queryRawUnsafe<{ codigo: string | null }[]>(
+          `SELECT u.codigo FROM orden_trabajo o LEFT JOIN unidad u ON u.id = o.unidad_principal WHERE o.id = $1::uuid`,
+          otId,
+        );
+        if (u?.codigo !== "LRB") return [];
+      }
       const { amenazas } = await this.configLrb(ot.tenantId);
       const datos = this.datosLrb(reg);
       return faltantesDocumentoLrb(tipoDocumento, evaluarLote(datos, amenazas), datos, reg?.estado === CERRADO);
