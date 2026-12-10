@@ -77,9 +77,17 @@ export function erroresCorreo(etapa: string, asunto: string, cuerpo: string): st
       `Marcadores que la etapa «${e.nombre}» no conoce: ${malas.map((m) => `{{${m}}}`).join(", ")}. Disponibles: ${e.variables.map((v) => `{{${v}}}`).join(", ")}.`,
     );
   if (/<script|javascript:|\son\w+\s*=/i.test(cuerpo)) errores.push("El cuerpo no puede llevar scripts ni atributos de eventos.");
+  // Marcas: cada «{{» con su «}}» y dentro solo un nombre (los correos no tienen condiciones ni bloques).
+  const texto = `${asunto} ${cuerpo}`;
+  const marcas = [...texto.matchAll(/\{\{([^{}]*)\}\}/g)];
+  if ((texto.match(/\{\{/g) ?? []).length !== marcas.length || (texto.match(/\}\}/g) ?? []).length !== marcas.length)
+    errores.push("Hay una marca «{{» sin su cierre «}}» (o con llaves de más).");
+  for (const m of marcas)
+    if (!/^\s*[a-zA-Z0-9_]+\s*$/.test(m[1]))
+      errores.push(/^\s*[#/]/.test(m[1]) ? `Los correos no admiten condiciones: quite «{{${m[1]}}}».` : `La marca «{{${m[1]}}}» está mal escrita.`);
   if (!asunto.trim() || asunto.trim().length < 3) errores.push("El asunto es muy corto.");
   if (!cuerpo.trim() || cuerpo.trim().length < 10) errores.push("El cuerpo es muy corto.");
-  return errores;
+  return [...new Set(errores)];
 }
 
 const SELECT_VERSION = `
@@ -242,6 +250,12 @@ export class CorreoVersionesService {
       if (!motivo || !String(motivo).trim()) throw new BadRequestException("Indique el motivo del cambio antes de aprobar.");
       const errores = erroresCorreo(v.etapa, v.asunto, v.cuerpo);
       if (errores.length) throw new BadRequestException(`El correo tiene errores y no se puede aprobar: ${errores.join(" ")}`);
+      // Render de prueba con los valores PRUEBA de la vista previa.
+      try {
+        componerCorreo({ asunto: v.asunto, cuerpo: v.cuerpo, destino: etapaCorreo(v.etapa)?.destino ?? "cliente" }, EJEMPLO_VARIABLES_CORREO);
+      } catch (e: any) {
+        throw new BadRequestException(`El correo no se pudo componer con datos de prueba y no se puede aprobar: ${String(e?.message ?? e)}`);
+      }
       await tx.$executeRawUnsafe(
         `UPDATE correo_plantilla_version SET estado = 'RETIRADA', retirado_en = now() WHERE correo_plantilla_id = $1::uuid AND estado = 'VIGENTE'`,
         v.plantillaId,

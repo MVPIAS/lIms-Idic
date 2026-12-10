@@ -10,6 +10,11 @@ describe("versiones de las plantillas de correo", () => {
     expect(erroresCorreo("inventada", "Asunto", "<p>Cuerpo largo</p>").join(" ")).toMatch(/Etapa desconocida/);
   });
 
+  it("rechaza marcas sin cerrar y condiciones (los correos no las tienen)", () => {
+    expect(erroresCorreo("ot_creada", "OT {{codigo", "<p>Hola {{cliente}}, su OT.</p>").join(" ")).toMatch(/sin su cierre/);
+    expect(erroresCorreo("ot_creada", "OT {{codigo}}", "<p>{{#si cliente}}Hola{{/si}}</p>").join(" ")).toMatch(/no admiten condiciones/);
+  });
+
   it("todas las etapas tienen valores PRUEBA para la vista previa", () => {
     for (const e of ETAPAS_CORREO) for (const v of e.variables) expect(EJEMPLO_VARIABLES_CORREO[v]).toBeTruthy();
   });

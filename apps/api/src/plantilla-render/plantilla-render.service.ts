@@ -943,7 +943,17 @@ export class PlantillaRenderService {
       version: version ? { id: version.id, numero: version.numero } : null,
       // Lo que el cuerpo puede usar con ESTA OT (lista de variables del editor).
       claves: { datos: aplanarVariables(datos), bloques: Object.keys(bloques) },
+      datosCtx: datos,
     };
+  }
+
+  /**
+   * Render de prueba de una versión con una OT (validación antes de aprobar,
+   * validar-plantilla.ts): los datos y bloques con que se dibujó. No escribe nada.
+   */
+  async pruebaVersion(otId: string, plantillaId: string, tenantId: string, version: VersionPlantilla) {
+    const r = await this.render(otId, plantillaId, tenantId, { numero: "PRUEBA", codigoVerificacion: "PRUEBA", fecha: new Date() }, { version });
+    return { datos: r.datosCtx, bloques: r.claves.bloques, ot: r.ctx.ot.codigo as string };
   }
 
   /**
@@ -1320,9 +1330,12 @@ export class PlantillaRenderService {
     if (!ot) throw new NotFoundException(`OT ${otId} no encontrada`);
     const plantilla = await this.prisma.plantillaInforme.findFirst({
       where: { id: plantillaId, ...(tenantId ? { tenantId } : {}) },
-      select: { id: true, repid: true, nombre: true, tipo: true, tipoDocumento: true },
+      select: { id: true, repid: true, nombre: true, tipo: true, tipoDocumento: true, activo: true, deletedAt: true },
     });
-    if (!plantilla) throw new NotFoundException(`Plantilla ${plantillaId} no encontrada`);
+    if (!plantilla || plantilla.deletedAt) throw new NotFoundException(`Plantilla ${plantillaId} no encontrada`);
+    // Desactivada en «Plantillas de informe» (plantilla-informe.crud.ts): ya no se emite con ella.
+    if (plantilla.activo === false)
+      throw new ConflictException(`La plantilla ${plantilla.repid} está desactivada: elija otra o pida que la reactiven en «Plantillas de informe».`);
 
     if (opts.tipoDocumento && !(TIPOS_DOCUMENTO as readonly string[]).includes(opts.tipoDocumento))
       throw new BadRequestException(`tipoDocumento inválido. Valores: ${TIPOS_DOCUMENTO.join(", ")}`);

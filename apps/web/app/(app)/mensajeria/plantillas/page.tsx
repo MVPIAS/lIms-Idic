@@ -388,6 +388,12 @@ function VersionesCorreo({ id, redacta, aprueba, cerrar, recargarLista }: { id: 
           </button>
         )}
       </div>
+      <small style={{ color: "var(--muted)", display: "block" }}>
+        Al guardar y antes de aprobar, el sistema comprueba el borrador: que cada «{"{{"}» tenga su «{"}}"}» y dentro solo haya un
+        marcador (los correos no admiten {"{{#si}}"}); que todos los marcadores sean de esta etapa; que no lleve scripts ni atributos
+        de eventos; que asunto y cuerpo no estén vacíos; y que el correo se componga sin errores con los datos PRUEBA. Si algo falla,
+        no se aprueba y el mensaje dice qué corregir.
+      </small>
       <small style={{ color: "var(--muted)" }}>Quien redacta o modifica un borrador no puede aprobarlo. La vista previa usa el borrador guardado (o la vigente) con datos PRUEBA.</small>
 
       {previa && (

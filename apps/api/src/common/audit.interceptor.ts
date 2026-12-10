@@ -101,6 +101,8 @@ export class AuditInterceptor implements NestInterceptor {
    */
   private accion(req: any): string {
     if (req.method === "GET") return "consulta_api";
+    // El handler puede nombrar la acción real (p. ej. un DELETE que solo desactiva).
+    if (typeof req.auditAccion === "string" && req.auditAccion) return req.auditAccion.slice(0, 60);
     const patron: string = req.route?.path ?? "";
     const ultimo = patron.split("/").filter(Boolean).pop();
     if (req.method === "POST" && ultimo && !ultimo.startsWith(":")) return ultimo.slice(0, 60);

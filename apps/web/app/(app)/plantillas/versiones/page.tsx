@@ -325,8 +325,7 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
                 ))}
                 <p style={{ color: "var(--muted)" }}>
                   Condicionales: {"{{#si ruta}}…{{/si}}"} (se muestra si hay dato) y {"{{#no ruta}}…{{/no}}"} (si no lo hay); no se
-                  puede poner un {"{{#si}}"} dentro de otro {"{{#si}}"}. Los datos se escapan siempre. Una versión con variables
-                  inexistentes o marcas mal escritas no se puede aprobar.
+                  puede poner un {"{{#si}}"} dentro de otro {"{{#si}}"}. Los datos se escapan siempre.
                 </p>
               </div>
             ) : (
@@ -348,6 +347,20 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
           {editable && <button className="btn primary sm" disabled={ocupado} onClick={guardar}>Guardar borrador</button>}
           <button className="btn outline sm" disabled={ocupado} onClick={() => verPrevia("html")}>Vista previa</button>
           <button className="btn outline sm" disabled={ocupado} onClick={() => verPrevia("pdf")}>Vista previa PDF</button>
+          {hist.borrador && (
+            <button className="btn outline sm" disabled={ocupado}
+              onClick={async () => {
+                try {
+                  const r = await api.getRaw<{ ok: boolean; mensaje: string }>(`informes/plantillas/versiones/${hist.borrador!.id}/comprobar`);
+                  if (r.ok) toast.ok(r.mensaje);
+                  else toast.error(r.mensaje);
+                } catch (e: any) {
+                  toast.error(e.message);
+                }
+              }}>
+              Comprobar
+            </button>
+          )}
           {hist.borrador && aprueba && (
             <button className="btn primary sm" disabled={ocupado}
               onClick={() => accion(() => enviarInforme(`/informes/plantillas/versiones/${hist.borrador!.id}/aprobar`, "POST", motivo ? { motivo } : {}), `Versión ${hist.borrador!.numero} aprobada: ya es la vigente.`)}>
@@ -361,6 +374,14 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
             </button>
           )}
         </div>
+        <small style={{ color: "var(--muted)", display: "block" }}>
+          Antes de aprobar, el sistema comprueba la versión (lo mismo hace «Comprobar»): que cada «{"{{"}» tenga su «{"}}"}» y dentro
+          solo haya una variable, un {"{{#si …}}"} / {"{{#no …}}"} o su cierre; que cada condición esté cerrada con la suya y no haya un
+          {" {{#si}}"} dentro de otro; que todas las variables existan
+          {esCot ? " en la cotización" : esSis ? " en este documento" : " en los datos de una OT de prueba (una que ya usó la plantilla, una marcada PRUEBA o la más reciente de cada laboratorio)"};
+          que no lleve scripts ni atributos de eventos; y que se dibuje sin errores con
+          {esCot ? " la cotización de ejemplo" : esSis ? " el ejemplo PRUEBA" : " esa OT"}. Si algo falla, no se aprueba y el mensaje dice qué corregir.
+        </small>
         <small style={{ color: "var(--muted)" }}>Quien redacta o modifica un borrador no puede aprobarlo. La vista previa usa el borrador si existe (guárdelo antes) o la vigente{esCot ? ", con la cotización elegida" : esSis ? ", con el registro elegido" : ""}.</small>
       </div>
 

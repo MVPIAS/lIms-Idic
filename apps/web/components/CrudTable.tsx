@@ -95,9 +95,11 @@ export interface CrudTableProps {
   /** filas por página (máx. 100 en el backend). */
   limite?: number;
   /** textos del borrado (p. ej. «Desactivar» cuando el backend solo desactiva). */
-  textoEliminar?: { accion?: string; titulo?: string; mensaje?: ReactNode; boton?: string };
+  textoEliminar?: { accion?: string; titulo?: string; mensaje?: ReactNode; boton?: string; hecho?: string };
   /** nombre legible de la fila para el diálogo de confirmación. */
   etiquetaFila?: (row: any) => string;
+  /** parámetros extra del listado (p. ej. { estado: "inactivas" }). */
+  consulta?: Record<string, string>;
 }
 
 /**
@@ -211,8 +213,9 @@ function cfgEditable(c: Columna): EditableCfg | null {
 export default function CrudTable({
   recurso, titulo, subtitulo, migas, accionesCabecera, columnas, campos, camposEditar,
   prepararCrear, prepararEditar, prepararActualizar, permisos, permitirCrear, permitirEditar,
-  permitirEliminar, accionesFila, vacio, limite = 20, textoEliminar, etiquetaFila,
+  permitirEliminar, accionesFila, vacio, limite = 20, textoEliminar, etiquetaFila, consulta,
 }: CrudTableProps) {
+  const consultaTxt = consulta ? new URLSearchParams(consulta).toString() : "";
   const { puede, listo } = usePermisos();
   const [res, setRes] = useState<Paginado<any> | null>(null);
   const [cargando, setCargando] = useState(true);
@@ -252,7 +255,9 @@ export default function CrudTable({
   const cargar = useCallback(async () => {
     setCargando(true);
     try {
-      const r: any = await api.list(recurso, { page, limit: limite, search });
+      const r: any = consultaTxt
+        ? await api.getRaw(`${recurso}?${new URLSearchParams({ page: String(page), limit: String(limite), ...(search ? { search } : {}) }).toString()}&${consultaTxt}`)
+        : await api.list(recurso, { page, limit: limite, search });
       // Tolera endpoints que devuelven array plano (sin {data, meta}).
       setRes(Array.isArray(r) ? { data: r, meta: { page: 1, limit: r.length, total: r.length, totalPages: 1 } } : r);
       setError("");
@@ -261,7 +266,7 @@ export default function CrudTable({
     } finally {
       setCargando(false);
     }
-  }, [recurso, page, search, limite]);
+  }, [recurso, page, search, limite, consultaTxt]);
 
   useEffect(() => {
     // Búsqueda con pequeño retardo para no pedir en cada tecla.
@@ -380,10 +385,10 @@ export default function CrudTable({
       await api.remove(recurso, String(row.id));
       // si borramos la fila que se estaba editando, cerramos el form
       if (editId != null && editId === String(row.id)) cerrarForm();
-      toast.ok("Registro eliminado.");
+      toast.ok(textoEliminar?.hecho ?? "Registro eliminado.");
       cargar();
     } catch (e: any) {
-      toast.error(`No se pudo eliminar: ${e.message}`);
+      toast.error(`No se pudo ${(textoEliminar?.accion ?? "eliminar").toLowerCase()}: ${e.message}`);
     } finally {
       setBorrandoId(null);
     }
@@ -623,7 +628,7 @@ export default function CrudTable({
                       )}
                       {puedeEliminar && (
                         <button type="button" className="btn ghost-danger sm" disabled={borrandoId === String(row.id)} onClick={() => eliminar(row)}>
-                          {borrandoId === String(row.id) ? "Eliminando…" : textoEliminar?.accion ?? "Eliminar"}
+                          {borrandoId === String(row.id) ? (textoEliminar?.accion ? "Procesando…" : "Eliminando…") : textoEliminar?.accion ?? "Eliminar"}
                         </button>
                       )}
                     </div>

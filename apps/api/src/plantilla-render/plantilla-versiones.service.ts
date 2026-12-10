@@ -1,5 +1,7 @@
+import { erroresEstructura, erroresInforme, erroresScripts } from "./validar-plantilla";
 import {
   BadRequestException,
+  HttpException,
   Body,
   ConflictException,
   Controller,
@@ -305,7 +307,7 @@ export class PlantillaVersionesService {
     const d = AprobarSchema.parse(cuerpo ?? {});
     await this.prisma.$transaction(async (tx) => {
       const f = (await tx.$queryRawUnsafe(
-        `SELECT id, plantilla_id AS "plantillaId", estado, creado_por AS "creadoPor", editores, motivo,
+        `SELECT id, numero, plantilla_id AS "plantillaId", estado, creado_por AS "creadoPor", editores, motivo,
                 cuerpo_html AS "cuerpoHtml", config_informe AS "configInforme"
            FROM plantilla_informe_version WHERE id = $1::uuid AND tenant_id = $2::uuid FOR UPDATE`,
         vid,
@@ -317,7 +319,7 @@ export class PlantillaVersionesService {
       if (no) throw no.codigo === 403 ? new ForbiddenException(no.mensaje) : new ConflictException(no.mensaje);
       const motivo = d.motivo || v.motivo;
       if (!motivo || !String(motivo).trim()) throw new BadRequestException("Indique el motivo del cambio antes de aprobar.");
-      await this.exigirCotizacionValida(v.plantillaId, v.cuerpoHtml, tx);
+      await this.exigirCotizacionValida(v.plantillaId, v.cuerpoHtml, tx, { id: v.id, numero: v.numero, configInforme: v.configInforme });
       await tx.$executeRawUnsafe(
         `UPDATE plantilla_informe_version SET estado = 'RETIRADA', retirado_en = now()
           WHERE plantilla_id = $1::uuid AND estado = 'VIGENTE'`,
@@ -341,20 +343,29 @@ export class PlantillaVersionesService {
   }
 
   /**
-   * Plantilla de cotización: no se aprueba una versión que no rinde (se prueba
-   * con una cotización de ejemplo). Las de informe no pasan por aquí.
+   * Validación antes de aprobar, para TODOS los tipos (validar-plantilla.ts):
+   * marcas bien escritas, condiciones cerradas, variables conocidas, sin
+   * scripts y render de prueba. Cotización: con la cotización de ejemplo.
+   * Documentos del sistema: con su ejemplo PRUEBA. Informes y certificados de
+   * OT: con una OT de prueba (ver otsDePrueba). Un cuerpo vacío usa el cuerpo
+   * por defecto del tipo, que es del sistema: no se valida.
    */
-  private async exigirCotizacionValida(plantillaId: string, cuerpo: string | null, db: any) {
-    const f = (await db.$queryRawUnsafe(`SELECT tipo FROM plantilla_informe WHERE id = $1::uuid`, plantillaId)) as { tipo: string }[];
+  private async exigirCotizacionValida(plantillaId: string, cuerpo: string | null, db: any, version?: { id: string; numero: number; configInforme: unknown }) {
+    const f = (await db.$queryRawUnsafe(`SELECT tipo, repid, nombre, tenant_id AS "tenantId" FROM plantilla_informe WHERE id = $1::uuid`, plantillaId)) as {
+      tipo: string;
+      repid: string;
+      nombre: string;
+      tenantId: string;
+    }[];
     if (esSistema(f[0]?.tipo)) {
-      const [p] = (await db.$queryRawUnsafe(`SELECT repid FROM plantilla_informe WHERE id = $1::uuid`, plantillaId)) as { repid: string }[];
-      const def = this.fijas.definicion(p.repid);
-      const errores = erroresAntesDeAprobar(def, cuerpo);
+      const def = this.fijas.definicion(f[0].repid);
+      const errores = [...erroresAntesDeAprobar(def, cuerpo), ...erroresScripts(cuerpo)];
       if (errores.length) throw new BadRequestException(`La plantilla de «${def.nombre}» tiene errores y no se puede aprobar: ${errores.join(" ")}`);
       return;
     }
-    if (!esCotizacion(f[0]?.tipo) || !cuerpo?.trim()) return;
-    const errores = validarCuerpoCotizacion(cuerpo);
+    if (!cuerpo?.trim()) return;
+    if (!esCotizacion(f[0]?.tipo)) return this.exigirInformeValido(f[0], plantillaId, cuerpo, version);
+    const errores = [...validarCuerpoCotizacion(cuerpo), ...erroresScripts(cuerpo)];
     if (!errores.length) {
       try {
         renderCuerpoCotizacion(cuerpo, COTIZACION_EJEMPLO, null);
@@ -363,6 +374,72 @@ export class PlantillaVersionesService {
       }
     }
     if (errores.length) throw new BadRequestException(`La plantilla de cotización tiene errores y no se puede aprobar: ${errores.join(" ")}`);
+  }
+
+  /**
+   * OT con que se prueba un informe o certificado: primero las que ya
+   * emitieron con esta plantilla, luego las marcadas PRUEBA y luego la más
+   * reciente de cada laboratorio (hay plantillas que solo se usan en las OT de
+   * su laboratorio o desde su módulo).
+   */
+  private async otsDePrueba(tenantId: string, plantillaId: string): Promise<{ id: string; codigo: string }[]> {
+    return this.prisma
+      .$queryRawUnsafe<{ id: string; codigo: string }[]>(
+        `WITH c AS (
+           SELECT o.id, o.codigo, o.unidad_principal, o.created_at,
+                  EXISTS (SELECT 1 FROM certificado c WHERE c.ot_id = o.id AND c.plantilla_id = $2::uuid) AS usada,
+                  (o.codigo ILIKE '%PRUEBA%') AS prueba,
+                  row_number() OVER (PARTITION BY o.unidad_principal ORDER BY o.created_at DESC) AS n
+             FROM orden_trabajo o WHERE o.tenant_id = $1::uuid)
+         SELECT id, codigo FROM c WHERE usada OR prueba OR n = 1
+          ORDER BY usada DESC, prueba DESC, created_at DESC
+          LIMIT 15`,
+        tenantId,
+        plantillaId,
+      )
+      .catch(() => []);
+  }
+
+  private async exigirInformeValido(
+    p: { tipo: string; repid: string; nombre: string; tenantId: string },
+    plantillaId: string,
+    cuerpo: string,
+    version?: { id: string; numero: number; configInforme: unknown },
+  ) {
+    const titulo = `La plantilla ${p.repid} («${p.nombre}») tiene errores y no se puede aprobar:`;
+    const estructura = erroresEstructura(cuerpo);
+    if (estructura.length) throw new BadRequestException(`${titulo} ${estructura.join(" ")}`);
+    const ots = await this.otsDePrueba(p.tenantId, plantillaId);
+    const v: VersionPlantilla = { id: version?.id ?? "prueba", numero: version?.numero ?? 0, cuerpoHtml: cuerpo, configInforme: (version?.configInforme as any) ?? null };
+    let fallo = "";
+    for (const ot of ots) {
+      let prueba: { datos: Record<string, unknown>; bloques: string[]; ot: string };
+      try {
+        prueba = await this.render.pruebaVersion(ot.id, plantillaId, p.tenantId, v);
+      } catch (e: any) {
+        // La plantilla no se usa en esa OT (otro laboratorio, se emite desde su módulo…): se prueba con otra.
+        if (e instanceof HttpException && e.getStatus() < 500) continue;
+        fallo ||= `con la OT ${ot.codigo}: ${String(e?.message ?? e)}`;
+        continue;
+      }
+      const errores = erroresInforme(cuerpo, prueba, Object.keys(BLOQUES_MOTOR));
+      if (errores.length) throw new BadRequestException(`${titulo} ${errores.join(" ")} (Comprobado con los datos de la OT ${prueba.ot}.)`);
+      return;
+    }
+    if (fallo) throw new BadRequestException(`${titulo} el render de prueba falló ${fallo}.`);
+    // Ninguna OT de la base admite esta plantilla (o no hay OT): queda comprobada la estructura.
+  }
+
+  /** Lo mismo que se comprueba al aprobar, sin aprobar (botón «Comprobar» y pruebas). */
+  async comprobar(vid: string, tenantId: string): Promise<{ ok: boolean; mensaje: string }> {
+    const v = await this.version(vid, tenantId);
+    try {
+      await this.exigirCotizacionValida(v.plantillaId, v.cuerpoHtml, this.prisma, { id: v.id, numero: v.numero, configInforme: v.configInforme });
+      return { ok: true, mensaje: "Sin errores: la versión se puede aprobar." };
+    } catch (e: any) {
+      if (e instanceof BadRequestException) return { ok: false, mensaje: String((e.getResponse() as any)?.message ?? e.message) };
+      throw e;
+    }
   }
 
   /** Volver a una versión anterior: nuevo BORRADOR copia de aquella (la vigente no cambia hasta aprobar). */
@@ -543,7 +620,12 @@ export class PlantillaVersionesService {
 
   /** Registros reales de un documento del sistema para la vista previa (los del alcance de quien la pide). */
   async registrosSistema(req: any, tenantId: string, repid: string, visibles: string[] | null) {
-    const filas = await this.fijas.registros(req, tenantId, repid);
+    // Sin acceso a los datos de ese documento (p. ej. SAEC fuera de la Delegación Nº 11) la
+    // plantilla se sigue editando y previsualizando con el ejemplo PRUEBA: lista vacía, no error.
+    const filas = await this.fijas.registros(req, tenantId, repid).catch((e) => {
+      if (e instanceof ForbiddenException) return [] as Awaited<ReturnType<PlantillasFijasService["registros"]>>;
+      throw e;
+    });
     return visibles === null ? filas : filas.filter((f) => !f.unidadId || visibles.includes(f.unidadId));
   }
 
@@ -663,6 +745,12 @@ export class PlantillaVersionesController {
    * Vista previa de una versión (borrador incluido) con una OT real: HTML o PDF
    * con marca de borrador. Para quien redacta o aprueba plantillas, con la OT en su alcance.
    */
+  @Get("versiones/:vid/comprobar")
+  @RequierePermiso("plantilla.ver")
+  comprobar(@Param("vid", ParseUUIDPipe) vid: string, @Req() req: any) {
+    return this.svc.comprobar(vid, tenantDe(req));
+  }
+
   @Post("versiones/:vid/previsualizar")
   @RequierePermiso("plantilla.ver")
   async previsualizar(@Param("vid", ParseUUIDPipe) vid: string, @Body() body: unknown, @Req() req: any, @Res() res: Response) {
