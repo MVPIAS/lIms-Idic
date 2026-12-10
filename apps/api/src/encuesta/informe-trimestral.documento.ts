@@ -20,7 +20,8 @@ export function codigoAnexo(s: SeccionInforme["tipo"]): string {
   return s.anexoNumero ? `${s.instruccion}-Anexo${s.anexoNumero}` : s.instruccion;
 }
 
-function seccionHtml(inf: InformeTrimestral, s: SeccionInforme): string {
+/** Cuerpo de un anexo (una sección del informe). */
+export function seccionHtml(inf: InformeTrimestral, s: SeccionInforme): string {
   const t = s.tipo;
   const g = t.agruparPor === "sucursal" ? "SUCURSAL" : "LABORATORIO";
   const items = s.items.length

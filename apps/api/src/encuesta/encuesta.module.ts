@@ -25,7 +25,7 @@ import { RequierePermiso } from "../auth/permisos.decorator";
 import { PrismaService } from "../common/prisma.service";
 import { AlcanceService } from "../rbac/alcance.service";
 import { paginacion } from "../ot/lista-ot";
-import { EncuestaInformeController, EncuestaInformeService, leerTiposEncuesta } from "./encuesta-informe.controller";
+import { EncuestaInformeController, EncuestaInformeService, InformeEncuestasFuentePrevia, leerTiposEncuesta } from "./encuesta-informe.controller";
 import { CartaEncuestaFuentePrevia, CartasRemisionController, CartasRemisionService } from "./cartas-remision.controller";
 import {
   ETIQUETA_ESTADO,
@@ -528,6 +528,6 @@ export class EncuestaController {
 @Module({
   // El informe y las cartas van primero: «informe-trimestral» y «cartas-remision» no deben caer en la ruta «:id».
   controllers: [EncuestaInformeController, CartasRemisionController, EncuestaController],
-  providers: [EncuestaService, EncuestaInformeService, CartasRemisionService, CartaEncuestaFuentePrevia],
+  providers: [EncuestaService, EncuestaInformeService, CartasRemisionService, CartaEncuestaFuentePrevia, InformeEncuestasFuentePrevia],
 })
 export class EncuestaModule {}
