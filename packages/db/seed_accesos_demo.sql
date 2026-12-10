@@ -8,11 +8,15 @@
 -- para comprobar que cada uno ve solo lo suyo:
 --
 --   · Dirección y sistema ... administrador, director, calidad, auditor, recepción
---   · Comercial ............. jefe de departamento, ventas, planificación y
---                             control, muestreo, finanzas, abastecimiento
+--   · Comercial ............. Jefe de Departamento Comercial, Jefe de Ventas,
+--                             Analista de Ventas, Analista de Ventas con
+--                             facturación, Jefe y Analista de Planificación y
+--                             Control, Muestreo, Abastecimiento (literales del
+--                             esquema del IDIC, 02-12-2026; sin Finanzas/DFZ)
 --   · Por departamento ...... jefe de departamento (Químico, Armamento y
 --                             Munición, BPCH)
---   · Por sección ........... jefe de sección
+--   · Por sección ........... jefe de sección (el Depto. Químico ya no tiene
+--                             secciones: sus laboratorios cuelgan del departamento)
 --   · Por laboratorio ....... jefe, revisor y DOS analistas (un laboratorio
 --                             admite N: basta crear más con el mismo rol y
 --                             unidad desde Administración → Usuarios). En los
@@ -65,30 +69,39 @@ CREATE TEMP TABLE _demo (
 -- --- Dirección, sistema y Comercial (roles de alcance global) -----------------
 INSERT INTO _demo (username, nombre, cargo, rol, unidad) VALUES
   ('demo.admin',          'Administrador del sistema (prueba)',     'Administrador del sistema', 'ADMIN',          NULL),
-  ('demo.director',       'Director técnico (prueba)',              'Director técnico',          'DIRECTOR',       'DIR'),
+  ('demo.director',       'Director (prueba)',                      'Director',                  'DIRECTOR',       'DIR'),
   -- COM-08: el oficio conductor de la cotización lleva el V°B° obligatorio del Subdirector.
   ('demo.subdirector',    'Subdirector (prueba)',                   'Subdirector',               'SUBDIRECTOR',    'DIR'),
-  ('demo.calidad',        'Gestión de calidad (prueba)',            'Gestión de calidad',        'CALIDAD',        'DGC'),
-  ('demo.auditor',        'Auditor · solo lectura (prueba)',        'Auditor externo',           'LECTOR',         NULL),
+  ('demo.calidad',        'Encargado de Calidad (prueba)',          'Encargado de Calidad',      'CALIDAD',        'DGC'),
+  -- Auditor único: se asigna en la Dirección y ve todo el IDIC (align_roles_0212).
+  ('demo.auditor',        'Auditor · solo lectura (prueba)',        'Auditor (solo lectura)',    'LECTOR',         'DIR'),
   ('demo.recepcion',      'Recepción de muestras (prueba)',         'Recepción central',         'RECEPCION',      NULL),
-  ('demo.ventas',         'Ejecutivo de ventas (prueba)',           'Ventas',                    'COMERCIAL',      'SVT'),
-  ('demo.planificacion',  'Planificación y control (prueba)',       'Planificación y control',   'PLANIFICACION',  'SPC'),
+  ('demo.ventas',         'Analista de Ventas (prueba)',            'Analista de Ventas',        'COMERCIAL',      'SVT'),
+  ('demo.planificacion',  'Analista de Planificación y Control (prueba)', 'Analista de Planificación y Control', 'PLANIFICACION', 'SPC'),
   ('demo.muestreo',       'Muestreador (prueba)',                   'Muestreo',                  'MUESTREO',       'MUE'),
-  ('demo.finanzas',       'Finanzas y facturación (prueba)',        'Finanzas',                  'FINANZAS',       'DFZ'),
-  ('demo.abastecimiento', 'Abastecimiento (prueba)',                'Abastecimiento',            'ABASTECIMIENTO', 'SAB');
+  -- La facturación es comercial: Analista de Ventas con el acceso de Facturación
+  -- en la Sección Ventas (FINANZAS aquí; COMERCIAL en _demo_extra). DFZ no existe.
+  ('demo.finanzas',       'Analista de Ventas con facturación (prueba)', 'Facturación',          'FINANZAS',       'SVT'),
+  ('demo.abastecimiento', 'Analista de Abastecimiento (prueba)',    'Analista de Abastecimiento (bodega)', 'ABASTECIMIENTO', 'SAB');
 
 -- --- Jefes de departamento y de sección ---------------------------------------
 INSERT INTO _demo (username, nombre, cargo, rol, unidad, es_jefe)
 SELECT 'demo.' || lower(u.codigo) || '.jefe',
-       'Jefe · ' || u.nombre || ' (prueba)',
-       CASE u.tipo WHEN 'DEPARTAMENTO' THEN 'Jefe de departamento' ELSE 'Jefe de sección' END,
+       COALESCE(c.cargo || ' (prueba)', 'Jefe · ' || u.nombre || ' (prueba)'),
+       COALESCE(c.cargo, CASE u.tipo WHEN 'DEPARTAMENTO' THEN 'Jefe de departamento' ELSE 'Jefe de sección' END),
        CASE u.tipo WHEN 'DEPARTAMENTO' THEN 'JEFE_DEPTO' ELSE 'JEFE_SECCION' END,
        u.codigo, true
   FROM unidad u
+  -- Literal del esquema del IDIC para las jefaturas del Depto. Comercial.
+  LEFT JOIN (VALUES ('DCO', 'Jefe de Departamento Comercial'),
+                    ('SVT', 'Jefe de Ventas'),
+                    ('SPC', 'Jefe de Planificación y Control')) AS c(codigo, cargo)
+         ON c.codigo = u.codigo
  WHERE u.activa
    AND u.codigo IN ('DCO','DQO','DSA','BPCH',          -- departamentos
-                    'SQU','SAL','SVE','SEM','SAM','SCC',  -- secciones
-                    'SVT')  -- Sección Ventas: revisa la cotización (esquema IDIC 02-12-2026)
+                    'SEM','SAM','SCC',                 -- secciones (SAL, SQU y SVE ya no existen)
+                    'SVT',  -- Jefe de Ventas: revisa la cotización (esquema IDIC 02-12-2026)
+                    'SPC')  -- Jefe de Planificación y Control
 ON CONFLICT DO NOTHING;
 
 -- --- Laboratorios: jefe + revisor + 2 analistas (metrólogos en Metrología) ----
@@ -117,11 +130,8 @@ SELECT 'demo.' || lower(l.codigo) || '.' || x.sufijo,
  ) AS x(sufijo, titulo, rol)
 ON CONFLICT DO NOTHING;
 
--- Perfil de prueba con ot.crear y alcance de UN laboratorio (LQC).
-INSERT INTO _demo (username, nombre, cargo, rol, unidad)
-SELECT 'demo.lqc.planificador', 'Planificador LQC (prueba)', 'Planificador de laboratorio', 'PLANIFICADOR_LAB', 'LQC'
- WHERE EXISTS (SELECT 1 FROM unidad WHERE codigo = 'LQC' AND activa)
-ON CONFLICT DO NOTHING;
+-- demo.lqc.planificador (PLANIFICADOR_LAB) ya no se declara: el rol quedó fuera
+-- del esquema (align_roles_0212.sql) y el usuario se inactiva más abajo.
 
 -- --- BPCH: Certificación, sucursales y Delegación Nº 11 -----------------------
 INSERT INTO _demo (username, nombre, cargo, rol, unidad)
@@ -160,11 +170,18 @@ SELECT 'demo.d11.jefe', 'Jefe · Delegación Nº 11 (prueba)', 'Jefe de delegaci
 ON CONFLICT DO NOTHING;
 
 -- --- Roles adicionales ---------------------------------------------------------
--- El jefe del Departamento Comercial controla el avance de TODAS las órdenes
--- (su departamento no tiene laboratorios): además de la jefatura lleva el rol
--- transversal de Planificación y Control.
+-- · El Jefe del Departamento Comercial controla el avance de TODAS las órdenes
+--   (su departamento no tiene laboratorios): además de la jefatura lleva el rol
+--   de Planificación y Control (se conserva: decisión del usuario 10-12-2026).
+-- · El Jefe de Ventas también elabora cotizaciones: JEFE_SECCION + COMERCIAL.
+-- · El Jefe de Planificación y Control: JEFE_SECCION + PLANIFICACION en SPC.
+-- · Analista de Ventas con facturación: FINANZAS + COMERCIAL en SVT.
 CREATE TEMP TABLE _demo_extra (username text, rol text, unidad text) ON COMMIT DROP;
-INSERT INTO _demo_extra VALUES ('demo.dco.jefe', 'PLANIFICACION', 'SPC');
+INSERT INTO _demo_extra VALUES
+  ('demo.dco.jefe',  'PLANIFICACION', 'SPC'),
+  ('demo.svt.jefe',  'COMERCIAL',     'SVT'),
+  ('demo.spc.jefe',  'PLANIFICACION', 'SPC'),
+  ('demo.finanzas',  'COMERCIAL',     'SVT');
 
 -- --- Alta de usuarios (sin contraseña) ----------------------------------------
 INSERT INTO usuario (id, tenant_id, username, nombre_completo, cargo, estado, es_demo)

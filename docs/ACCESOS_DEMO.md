@@ -40,7 +40,7 @@ Los crea `packages/db/seed_accesos_demo.sql` (etiqueta `demo` en
 | Grupo | Usuarios | Rol |
 |---|---|---|
 | Dirección y sistema | `demo.admin`, `demo.director`, `demo.calidad`, `demo.auditor`, `demo.recepcion` | Administrador, Director técnico, Calidad, Lector, Recepción |
-| Comercial | `demo.dco.jefe`, `demo.ventas`, `demo.planificacion`, `demo.muestreo`, `demo.finanzas`, `demo.abastecimiento` | Jefe de departamento (+ Planificación), Comercial, Planificación y Control, Muestreo, Finanzas, Abastecimiento |
+| Comercial | `demo.dco.jefe`, `demo.svt.jefe`, `demo.ventas`, `demo.finanzas`, `demo.spc.jefe`, `demo.planificacion`, `demo.muestreo`, `demo.abastecimiento` | Jefe de Departamento Comercial (+ Planificación), Jefe de Ventas (+ Analista de Ventas), Analista de Ventas, Analista de Ventas con Facturación, Jefe de Planificación y Control, Analista de Planificación y Control, Muestreo, Abastecimiento |
 | Jefes de departamento | `demo.dqo.jefe`, `demo.dsa.jefe`, `demo.bpch.jefe` | Jefe de departamento |
 | Jefes de sección | `demo.squ.jefe`, `demo.sal.jefe`, `demo.sve.jefe`, `demo.sem.jefe`, `demo.sam.jefe`, `demo.scc.jefe` | Jefe de sección |
 | Cada laboratorio (16) | `demo.<lab>.jefe`, `demo.<lab>.revisor`, `demo.<lab>.analista1`, `demo.<lab>.analista2` | Jefe de laboratorio, Revisor, Analista (Metrólogo en LMT, LMTE y LNF) |

@@ -188,6 +188,8 @@ align_admin_delegada_0212.sql
 align_seguridad_0912.sql
 align_revision_cotizacion_0912.sql
 align_plantillas_genericas_0912.sql
+align_roles_comerciales_1012.sql
+align_roles_demo_1012.sql            demo
 align_cierre_permisos.sql
 align_ad_0212.sql
 align_gestor_sistema_0212.sql
