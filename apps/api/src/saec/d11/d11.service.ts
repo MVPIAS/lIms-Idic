@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { BadRequestException, ConflictException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleInit } from "@nestjs/common";
 import * as QRCode from "qrcode";
 import { z } from "zod";
 import { PrismaService } from "../../common/prisma.service";
@@ -10,7 +10,10 @@ import { escapeHtml, fmtFecha, fmtFechaHora } from "../../plantilla-render/html.
 import { MARCA_PENDIENTE_IBIS, bloqueIbisArma, debeReemitirPorIbis, type IbisDeArma } from "../ibis-testigos";
 import { registrarFuenteBandeja } from "../../rbac/bandeja.service";
 import { anioChile, hoyChile } from "../../common/fecha-chile";
-import { svgCode128 } from "../../common/code128";
+import { elegirCuerpoFijo } from "../../plantillas-fijas/motor-fijo";
+import { cuerpoFijo, registrarUsoPlantilla, versionesFijas } from "../../plantillas-fijas/version-fija";
+import { DEF_D11_ETIQUETAS, contextoD11Etiqueta, htmlEtiquetaArma, paginaEtiquetasHtml } from "../../plantillas-fijas/docs/d11-etiquetas";
+import { DEF_D11_GUIA_ENTREGA, contextoD11GuiaEntrega, htmlGuiaEntrega, type VistaGuiaEntrega } from "../../plantillas-fijas/docs/d11-guia-entrega";
 import { leerTabla, TablaError } from "../../common/tabla-archivo";
 import { SELECT_ARMAS, estadoDe, type FilaArma } from "./datos-d11";
 import { MunicionService } from "./municion.service";
@@ -182,6 +185,8 @@ type Db = Pick<PrismaService, "$queryRawUnsafe" | "$executeRawUnsafe">;
  */
 @Injectable()
 export class D11Service implements OnModuleInit {
+  private readonly logPlantillas = new Logger("D11Plantillas");
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly alcance: AlcanceService,
@@ -1434,35 +1439,29 @@ export class D11Service implements OnModuleInit {
 
   /* ---------------------------------------------- etiquetas (11.7) -------- */
 
-  async etiquetas(req: any, otId: string, ids?: string[]) {
+  /** OT y armas a etiquetar (con las comprobaciones de la OT D11 y su alcance). */
+  async datosEtiquetas(req: any, otId: string, ids?: string[]) {
     const ot = await this.otD11(req, otId);
     const armas = await this.armas(otId, this.prisma, ids?.length ? ids : undefined);
     if (!armas.length) throw new NotFoundException("No hay armas registradas para etiquetar.");
-    const fichas = armas
-      .map(
-        (a) => `<div class="etiqueta">
-  <div class="cab"><b>${escapeHtml(ot.codigo)}</b><span>BPCH · Delegación Nº 11</span></div>
-  ${svgCode128(a.codigo_barras ?? a.muestra)}
-  <div class="txt">${escapeHtml(NOMBRE_TIPO_ARMA[a.tipo] ?? a.tipo)} ${escapeHtml(a.marca ?? "")} ${escapeHtml(a.modelo ?? "")}</div>
-  <div class="txt">Serie ${escapeHtml(a.serie ?? "sin serie")} · ${escapeHtml(a.calibre ?? "")}</div>
-</div>`,
-      )
-      .join("\n");
-    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Etiquetas ${escapeHtml(ot.codigo)}</title>
-<style>
-  body{font-family:Arial,Helvetica,sans-serif;margin:12px;color:#111}
-  .barra{margin-bottom:10px;font-size:12px;color:#444}
-  .hoja{display:grid;grid-template-columns:repeat(auto-fill,minmax(70mm,1fr));gap:6mm}
-  .etiqueta{border:1px dashed #888;padding:3mm;break-inside:avoid;page-break-inside:avoid}
-  .etiqueta svg{display:block;max-width:100%;height:auto}
-  .cab{display:flex;justify-content:space-between;font-size:11px;margin-bottom:2mm}
-  .txt{font-size:10.5px;margin-top:1mm}
-  @media print{.barra{display:none} body{margin:0}}
-</style></head><body>
-<div class="barra">${armas.length} etiqueta(s) · ${escapeHtml(fmtFechaHora(new Date()))} · imprima con Ctrl + P</div>
-<div class="hoja">
-${fichas}
-</div></body></html>`;
+    return { ot, armas };
+  }
+
+  async etiquetas(req: any, otId: string, ids?: string[]) {
+    const { ot, armas } = await this.datosEtiquetas(req, otId, ids);
+    // Cada etiqueta con la plantilla SIS-D11-ETIQ vigente (o el formato fijo si no hay ninguna).
+    const versiones = await versionesFijas(this.prisma, tenantDe(req), DEF_D11_ETIQUETAS.clave);
+    let usada: { id: string } | null = null;
+    const etiquetas = armas.map((a) => {
+      const r = elegirCuerpoFijo(DEF_D11_ETIQUETAS, contextoD11Etiqueta(ot.codigo, a), versiones, () => htmlEtiquetaArma(ot.codigo, a));
+      if (r.avisos.length) this.logPlantillas.warn(r.avisos.join(" "));
+      if (r.version) usada = r.version;
+      return r.cuerpo;
+    });
+    const version = usada as { id: string } | null;
+    if (version)
+      await registrarUsoPlantilla(this.prisma, { tenantId: tenantDe(req), versionId: version.id, entidad: DEF_D11_ETIQUETAS.entidad, entidadId: otId, usuarioId: usuarioDe(req) });
+    return paginaEtiquetasHtml(ot.codigo, etiquetas);
   }
 
   /* ---------------------------------------------- 11.27 · entrega -------- */
@@ -1550,7 +1549,8 @@ ${fichas}
     return { entrega, certificadosEntregados, avisos, expediente: await this.expediente(req, otId) };
   }
 
-  async guiaEntrega(req: any, entregaId: string) {
+  /** Entrega, OT y armas entregadas de una guía (con las comprobaciones de la OT D11 y su alcance). */
+  async datosGuia(req: any, entregaId: string): Promise<VistaGuiaEntrega> {
     const [en] = await this.prisma.$queryRawUnsafe<any[]>(
       `SELECT en.*, u.nombre_completo AS registrada_por FROM d11_entrega en LEFT JOIN usuario u ON u.id = en.created_by
         WHERE en.id = $1::uuid AND en.tenant_id = $2::uuid`,
@@ -1560,38 +1560,17 @@ ${fichas}
     if (!en) throw new NotFoundException("Guía de entrega no encontrada.");
     const ot = await this.otD11(req, en.ot_id);
     const armas = (await this.armas(en.ot_id)).filter((a) => a.entrega_id === en.id);
-    const filas = armas
-      .map(
-        (a, i) =>
-          `<tr><td>${i + 1}</td><td>${escapeHtml(a.muestra)}</td><td>${escapeHtml(NOMBRE_TIPO_ARMA[a.tipo] ?? a.tipo)}</td><td>${escapeHtml(a.marca ?? "")}</td>` +
-          `<td>${escapeHtml(a.modelo ?? "")}</td><td>${escapeHtml(a.calibre ?? "")}</td><td>${escapeHtml(a.serie ?? "sin serie")}</td>` +
-          `<td>${escapeHtml(a.certificado?.numero ?? "—")}</td></tr>`,
-      )
-      .join("");
-    return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>Guía ${escapeHtml(en.numero)}</title>
-<style>
-  body{font-family:Arial,Helvetica,sans-serif;margin:18mm;color:#111;font-size:12px}
-  h1{font-size:16px;margin:0 0 4px} .sub{color:#444;margin-bottom:12px}
-  table{border-collapse:collapse;width:100%;margin-top:10px} th,td{border:1px solid #999;padding:4px 6px;text-align:left}
-  th{background:#eef2f6} .meta td{border:none;padding:2px 8px 2px 0}
-  .firmas{display:grid;grid-template-columns:1fr 1fr;gap:30mm;margin-top:28mm;text-align:center}
-  .firmas div{border-top:1px solid #333;padding-top:4px}
-  .barra{margin-bottom:10px;font-size:12px;color:#444} @media print{.barra{display:none} body{margin:12mm}}
-</style></head><body>
-<div class="barra">Imprima con Ctrl + P (dos copias: una para el importador y otra para el expediente).</div>
-<h1>GUÍA DE ENTREGA DE ARMAS Nº ${escapeHtml(en.numero)}</h1>
-<div class="sub">Instituto de Investigaciones y Control · Banco de Pruebas de Chile · Delegación Nº 11</div>
-<table class="meta">
-  <tr><td><b>OT</b></td><td>${escapeHtml(ot.codigo)}</td><td><b>Resolución DGMN</b></td><td>${escapeHtml(ot.numero_ley ?? "—")}</td></tr>
-  <tr><td><b>Importador</b></td><td>${escapeHtml(ot.cliente ?? "—")}</td><td><b>Fecha de entrega</b></td><td>${escapeHtml(fmtFecha(en.fecha))}</td></tr>
-  <tr><td><b>Recibe</b></td><td>${escapeHtml(en.receptor_nombre)}${en.receptor_documento ? ` · ${escapeHtml(en.receptor_documento)}` : ""}</td>
-      <td><b>Registró</b></td><td>${escapeHtml(en.registrada_por ?? "—")} · ${escapeHtml(fmtFechaHora(en.created_at))}</td></tr>
-</table>
-<table><thead><tr><th>#</th><th>Código</th><th>Tipo</th><th>Marca</th><th>Modelo</th><th>Calibre</th><th>Nº de serie</th><th>Certificado</th></tr></thead>
-<tbody>${filas}</tbody></table>
-<p>Total de armas entregadas: <b>${armas.length}</b>.${en.observaciones ? ` Observaciones: ${escapeHtml(en.observaciones)}` : ""}</p>
-<div class="firmas"><div>Entrega · Delegación Nº 11</div><div>Recibe · ${escapeHtml(en.receptor_nombre)}</div></div>
-</body></html>`;
+    return { en, ot, armas };
+  }
+
+  async guiaEntrega(req: any, entregaId: string) {
+    const v = await this.datosGuia(req, entregaId);
+    // Formato de la plantilla SIS-D11-GUIA vigente (o el fijo si no hay ninguna).
+    const r = await cuerpoFijo(this.prisma, tenantDe(req), DEF_D11_GUIA_ENTREGA, () => contextoD11GuiaEntrega(v), () => htmlGuiaEntrega(v), {
+      entidadId: entregaId,
+      usuarioId: usuarioDe(req),
+    });
+    return r.cuerpo;
   }
 
   /* ------------------------------------------------------- catálogos ----- */

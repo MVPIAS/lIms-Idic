@@ -112,6 +112,11 @@ export function fichaEvidencia(f: FichaEvidencia): string {
 
 /** Página imprimible con varias fichas. */
 export function paginaFichas(titulo: string, fichas: FichaEvidencia[], generada: string): string {
+  return paginaFichasHtml(titulo, fichas.map(fichaEvidencia), generada);
+}
+
+/** Página imprimible con las fichas ya dibujadas (con la plantilla SIS-SAEC-FICHA-TEST o el formato fijo). */
+export function paginaFichasHtml(titulo: string, fichas: string[], generada: string): string {
   return `<!doctype html><html lang="es"><head><meta charset="utf-8"><title>${escapeHtml(titulo)}</title>
 <style>
   body{font-family:Arial,Helvetica,sans-serif;margin:12px;color:#111}
@@ -128,7 +133,7 @@ export function paginaFichas(titulo: string, fichas: FichaEvidencia[], generada:
 </style></head><body>
 <div class="barra">${fichas.length} ficha(s) · ${escapeHtml(generada)} · imprima con Ctrl + P</div>
 <div class="hoja">
-${fichas.map(fichaEvidencia).join("\n")}
+${fichas.join("\n")}
 </div></body></html>`;
 }
 
