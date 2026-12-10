@@ -125,6 +125,8 @@ export interface ExpedienteD11 {
   verificacion: { segunResolucion: number; registradas: number; concuerda: boolean; diferencias: { tipo: string; detalle: string }[] } | null;
   avance: { pasos: PasoD11[]; actual: number; completo: boolean };
   emisiones: { id: string; desde: string; hasta: string; cantidad: number; createdAt: string; emitidaPor: string | null; enFirma: number; oficiales: number; entregados: number; anulados: number }[];
+  /** 11.24 · Informes de incumplimiento de armas (Anexo 06-03) de la OT. */
+  incumplimientos?: { id: string; numero: string | null; estado: string; createdAt: string }[];
   entregas: { id: string; numero: string; receptorNombre: string; receptorDocumento: string | null; fecha: string; armas: number; registradaPor: string | null; createdAt: string }[];
   /** R12: devoluciones técnicas de armas (certificado anulado y resultados devueltos). */
   devoluciones?: { id: string; armaOtId: string; muestra: string; etapa: string; motivo: string; certificado: string | null; resultados: number; createdAt: string; devueltaPor: string | null }[];

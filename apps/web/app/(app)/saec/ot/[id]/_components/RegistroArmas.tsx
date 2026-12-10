@@ -126,9 +126,12 @@ export default function RegistroArmas({ d, accion, onEtiquetas, onFichas }: { d:
     setOcupado(true);
     try {
       const r = await subirPlanilla<any>("/d11/planilla", archivo);
-      const leidas: Fila[] = r.filas.map((x: any) => {
+      // Una fila de la planilla con «cantidad» N (armas sin serie) son N armas por registrar,
+      // igual que al tomar del listado de la resolución.
+      const leidas: Fila[] = r.filas.flatMap((x: any) => {
         const marca = marcas.find((m) => m.id === x.marcaId);
-        return {
+        const n = Math.max(1, Math.floor(Number(x.cantidad) || 1));
+        return Array.from({ length: n }, () => ({
           ...vacia(),
           tipo: x.tipo ?? "",
           marcaTexto: marca ? etiquetaMarca(marca) : x.marca,
@@ -136,13 +139,13 @@ export default function RegistroArmas({ d, accion, onEtiquetas, onFichas }: { d:
           modeloId: x.modeloId ?? "",
           calibreId: x.calibreId ?? "",
           paisOrigen: x.pais ?? "",
-          serie: x.serie ?? "",
+          serie: n === 1 ? x.serie ?? "" : "",
           accesorios: x.accesorios ?? "",
           lote: x.lote ?? "",
           modeloTexto: x.modelo ?? "",
           calibreTexto: x.calibre ?? "",
           dePlanilla: true,
-        };
+        }));
       });
       const nuevas = cat ? reemparejar(leidas, cat) : leidas;
       // B-094: volver a cargar la planilla reemplaza sus filas (antes se sumaban: 6 filas tras recargar 3).

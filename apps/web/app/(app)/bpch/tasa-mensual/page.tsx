@@ -34,7 +34,7 @@ interface Fila {
 interface Informe {
   mes: string;
   filas: Fila[];
-  resumen: { nOt: number; tasa: number; total: number; pagado: number; porCentro: { centro: string; total: number }[] };
+  resumen: { nOt: number; tasa: number; total: number; pagado: number; porCentro: { centro: string; total: number }[]; porReparto?: { centro: string; total: number }[] };
   emitido: { emitidoAt: string; emitidoPor: string | null; difusion: string; observaciones: string | null } | null;
   difusion: string[];
   puedeEmitir: boolean;
@@ -121,7 +121,7 @@ export default function TasaMensualPage() {
         {cargando ? (
           <table className="data"><tbody><SkeletonRows cols={9} rows={4} /></tbody></table>
         ) : !inf || inf.filas.length === 0 ? (
-          <EmptyState titulo={`Sin tasas calculadas en ${nombreMes(mes)}`} texto="La tasa se calcula en el expediente de la internación (Internaciones › «Calcular y emitir C/B»)." />
+          <EmptyState titulo={`Sin tasas calculadas en ${nombreMes(mes)}`} texto="La tasa se calcula en el expediente de la internación (Internaciones › pestaña «Tasa de internación» › «Calcular y guardar»)." />
         ) : (
           <table className="data">
             <thead>
@@ -154,9 +154,19 @@ export default function TasaMensualPage() {
         )}
       </div>
 
+      {inf && (inf.resumen.porReparto?.length ?? 0) > 0 && (
+        <div className="card">
+          <h2>Reparto por centro de costo <span className="right">Comunicación Breve · Sucursal / DTCG / SDBPCH</span></h2>
+          <table className="data" style={{ maxWidth: 520 }}>
+            <thead><tr><th>Centro de costo</th><th className="num">Monto</th></tr></thead>
+            <tbody>{inf.resumen.porReparto!.map((c) => <tr key={c.centro}><td>{c.centro}</td><td className="num">{clp(c.total)}</td></tr>)}</tbody>
+          </table>
+        </div>
+      )}
+
       {inf && inf.resumen.porCentro.length > 0 && (
         <div className="card">
-          <h2>Por centro de costo</h2>
+          <h2>Por centro de costo de la factura</h2>
           <table className="data" style={{ maxWidth: 520 }}>
             <thead><tr><th>Centro de costo</th><th className="num">Total a cancelar</th></tr></thead>
             <tbody>{inf.resumen.porCentro.map((c) => <tr key={c.centro}><td>{c.centro}</td><td className="num">{clp(c.total)}</td></tr>)}</tbody>
