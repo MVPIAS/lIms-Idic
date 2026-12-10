@@ -75,7 +75,7 @@ table.data tr.row-action{cursor:pointer}table.data tr.row-action:hover td{backgr
 .codigo{font-family:'JetBrains Mono',Consolas,monospace;font-size:11.5px;color:var(--primary);font-weight:600}
 .pill{display:inline-block;padding:2px 8px;border-radius:999px;font-size:10.5px;font-weight:600}
 .pill.green{background:#dcf5e6;color:#155e3d}.pill.amber{background:#fff0d4;color:#7a4b00}.pill.red{background:#fdecec;color:#7d1f1f}
-.pill.blue{background:#e3edff;color:#1c4ba6}.pill.gray{background:#eef3f7;color:#516071}.pill.teal{background:#dcf0f3;color:#006879}
+.pill.blue{background:#e3edff;color:#1c4ba6}.pill.gray{background:#eef3f7;color:#516071}.pill.teal{background:#dcf0f3;color:#006879}.pill.purple{background:#efe7fd;color:#5b2ea6}
 .pill.migrada{background:var(--migrada-bg-hover);color:var(--migrada-ink);border:1px dashed var(--violet)}
 table.data tr.fila-migrada td{background:var(--migrada-bg)}table.data tr.fila-migrada td:first-child{box-shadow:inset 3px 0 0 var(--violet)}
 table.data tr.fila-migrada.row-action:hover td{background:var(--migrada-bg-hover)}

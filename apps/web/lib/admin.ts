@@ -80,6 +80,8 @@ export interface Usuario {
   departamento?: string | null;
   /** Sin roles vigentes: falta asignarle su perfil. */
   sinPerfil?: boolean;
+  /** Usuario plantilla: perfil de ejemplo para «Copiar accesos de…». No es una persona ni inicia sesión. */
+  esPlantilla?: boolean;
 }
 export interface Rol {
   id: string;
@@ -324,7 +326,43 @@ export const adminApi = {
   crearPuntual: (id: string, d: { permisoId: string; unidadId: string | null; efecto: "CONCEDER" | "NEGAR"; motivo: string; vigenteDesde?: string | null; vigenteHasta?: string | null }) =>
     post<{ id: string }>(`/usuarios/${id}/permisos-puntuales`, d),
   cerrarPuntual: (id: string, puntualId: string, motivo?: string) => post<{ ok: boolean }>(`/usuarios/${id}/permisos-puntuales/${puntualId}/cerrar`, { motivo }),
+
+  // «Copiar accesos de…» (plantillas por perfil o persona real)
+  origenesCopia: (q = "") => get<{ data: { plantillas: OrigenCopia[]; personas: OrigenCopia[] } }>(`/usuarios/copiar-accesos/origenes${qs({ q })}`).then((x) => x.data),
+  vistaPreviaCopia: (id: string, d: PedidoCopia) => post<{ data: PlanCopia }>(`/usuarios/${id}/copiar-accesos/vista-previa`, d).then((x) => x.data),
+  copiarAccesos: (id: string, d: PedidoCopia & { motivo: string }) =>
+    post<{ data: { roles: number; permisos: number; cerrados: number; texto: string } }>(`/usuarios/${id}/copiar-accesos`, d).then((x) => x.data),
 };
+
+/** Origen posible de «Copiar accesos de…». */
+export interface OrigenCopia { id: string; username: string; nombre: string; cargo: string | null; esPlantilla: boolean; activo: boolean; roles: string[] }
+export interface PedidoCopia {
+  origenId: string;
+  unidadDestinoId?: string | null;
+  mapeo?: Record<string, string | null>;
+  omitir?: string[];
+  reemplazar?: boolean;
+}
+export type AccionCopia = "crear" | "reabrir" | "ya_tiene" | "duplicada" | "no_permitido" | "omitida";
+export interface FilaCopia {
+  clave: string;
+  unidadOrigen: UnidadRef | null;
+  unidadDestino: UnidadRef | null;
+  remapeada: boolean;
+  vigenteHasta: string | null;
+  accion: AccionCopia;
+  motivo: string | null;
+}
+export interface PlanCopia {
+  origen: { id: string; username: string; nombre: string; esPlantilla: boolean };
+  destino: { id: string; username: string; nombre: string };
+  roles: (FilaCopia & { rol: { id: string; codigo: string; nombre: string; alcance: string }; nota: string | null })[];
+  permisos: (FilaCopia & { permisoId: string; permiso: string; efecto: "CONCEDER" | "NEGAR" })[];
+  cierres: { tipo: "rol" | "permiso"; id: string; texto: string; conserva: string | null }[];
+  noSeCopia: string[];
+  bloqueos: string[];
+  cambios: number;
+}
 
 /** Qué administra quien consulta (GET /usuarios/delegacion). unidades null = todo el IDIC. */
 export interface Delegacion {

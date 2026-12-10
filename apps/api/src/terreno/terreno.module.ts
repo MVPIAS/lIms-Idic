@@ -205,7 +205,7 @@ export class TerrenoService {
     }
     const personal = await this.prisma.$queryRawUnsafe<{ id: string; nombre: string }[]>(
       `SELECT DISTINCT u.id, u.nombre_completo AS nombre FROM usuario u JOIN usuario_rol ur ON ur.usuario_id = u.id
-        WHERE u.deleted_at IS NULL AND ur.unidad_id = $1::uuid ORDER BY u.nombre_completo`,
+        WHERE u.deleted_at IS NULL AND NOT u.es_plantilla AND ur.unidad_id = $1::uuid ORDER BY u.nombre_completo`,
       ot.unidadPrincipal,
     );
     const puede = {
@@ -331,7 +331,7 @@ export class TerrenoService {
     if (!ids.length) throw new BadRequestException("Asigne al menos un analista.");
     const validos = await this.prisma.$queryRawUnsafe<{ id: string }[]>(
       `SELECT DISTINCT u.id FROM usuario u JOIN usuario_rol ur ON ur.usuario_id = u.id
-        WHERE u.id = ANY($1::uuid[]) AND u.deleted_at IS NULL AND ur.unidad_id = $2::uuid`,
+        WHERE u.id = ANY($1::uuid[]) AND u.deleted_at IS NULL AND NOT u.es_plantilla AND ur.unidad_id = $2::uuid`,
       ids,
       ot.unidadPrincipal,
     );

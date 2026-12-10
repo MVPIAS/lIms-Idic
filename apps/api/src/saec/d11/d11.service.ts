@@ -322,7 +322,7 @@ export class D11Service implements OnModuleInit {
     const rama = await this.unidadesD11(tenantId);
     const [u] = await this.prisma.$queryRawUnsafe<{ id: string }[]>(
       `SELECT u.id FROM usuario u JOIN usuario_rol ur ON ur.usuario_id = u.id
-        WHERE u.id = $1::uuid AND u.deleted_at IS NULL AND ur.unidad_id = ANY($2::uuid[]) LIMIT 1`,
+        WHERE u.id = $1::uuid AND u.deleted_at IS NULL AND NOT u.es_plantilla AND ur.unidad_id = ANY($2::uuid[]) LIMIT 1`,
       usuarioId,
       rama,
     );
@@ -395,7 +395,7 @@ export class D11Service implements OnModuleInit {
       this.prisma.$queryRawUnsafe<{ id: string; nombre: string }[]>(
         `SELECT DISTINCT u.id, u.nombre_completo AS nombre
            FROM usuario u JOIN usuario_rol ur ON ur.usuario_id = u.id
-          WHERE u.deleted_at IS NULL AND ur.unidad_id = ANY($1::uuid[])
+          WHERE u.deleted_at IS NULL AND NOT u.es_plantilla AND ur.unidad_id = ANY($1::uuid[])
           ORDER BY u.nombre_completo`,
         await this.unidadesD11(tenantId),
       ),

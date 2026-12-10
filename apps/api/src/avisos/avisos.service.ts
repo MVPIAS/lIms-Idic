@@ -142,7 +142,7 @@ export class AvisosService implements OnModuleInit, OnModuleDestroy {
     }
     if (!ids.size) return [];
     const activos = await this.prisma.$queryRawUnsafe<{ id: string }[]>(
-      `SELECT id FROM usuario WHERE id = ANY($1::uuid[]) AND tenant_id = $2::uuid AND deleted_at IS NULL AND estado = 'activo'`,
+      `SELECT id FROM usuario WHERE id = ANY($1::uuid[]) AND tenant_id = $2::uuid AND deleted_at IS NULL AND estado = 'activo' AND NOT es_plantilla`,
       [...ids],
       tenantId,
     );

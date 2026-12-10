@@ -626,7 +626,7 @@ export class AgendaService {
     });
     if (d.participantes.length) {
       const ok = await this.prisma.$queryRawUnsafe<any[]>(
-        `SELECT count(*)::int AS n FROM usuario WHERE tenant_id = $1::uuid AND deleted_at IS NULL AND id = ANY($2::uuid[])`,
+        `SELECT count(*)::int AS n FROM usuario WHERE tenant_id = $1::uuid AND deleted_at IS NULL AND NOT es_plantilla AND id = ANY($2::uuid[])`,
         k.tenantId, d.participantes,
       );
       if (ok[0].n !== d.participantes.length) throw new BadRequestException("Uno de los participantes no existe.");

@@ -13,6 +13,7 @@ import { RequiereAlgunPermiso, RequierePermiso } from "../auth/permisos.decorato
 import { FirmasGestionService, PERMISOS_GESTION_FIRMAS } from "./firmas-gestion";
 import { UnidadesController } from "./unidades.controller";
 import { UsuariosController } from "./usuarios.controller";
+import { CopiarAccesosController } from "./copiar-accesos.controller";
 import { PersonasController } from "./usuarios-personas.controller";
 import { RolesController } from "./roles.controller";
 import { FirmasMatrizController, FirmasMatrizService } from "./firmas-matriz.controller";
@@ -156,6 +157,8 @@ export class FirmaController {
   controllers: [
     PermisoController,
     FirmaController,
+    // «Copiar accesos de…» (rutas /usuarios/copiar-accesos/… y /usuarios/:id/copiar-accesos…).
+    CopiarAccesosController,
     UsuariosController,
     PersonasController,
     RolesController,

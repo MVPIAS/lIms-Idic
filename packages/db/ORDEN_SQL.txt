@@ -196,6 +196,7 @@ align_firmas_calibracion_1012.sql
 align_ajustes_plantillas_1012.sql
 align_jefe_ventas_1012.sql
 align_jefe_ventas_demo_1012.sql      demo
+align_usuarios_plantilla_1012.sql
 align_cierre_permisos.sql
 align_ad_0212.sql
 align_gestor_sistema_0212.sql

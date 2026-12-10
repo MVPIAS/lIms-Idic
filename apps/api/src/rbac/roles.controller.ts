@@ -48,6 +48,9 @@ function tenantDe(req: any): string | undefined {
   return req?.user?.tenantId;
 }
 
+/** Conteos del rol: los usuarios plantilla (perfiles de ejemplo) no cuentan como personas. */
+const CONTEO_ROL = { rolPermisos: true, usuarioRoles: { where: { usuario: { esPlantilla: false } } } } as const;
+
 function aDto(r: any) {
   const { _count, ...rest } = r;
   return {
@@ -74,7 +77,7 @@ export class RolesController {
     const tenantId = tenantDe(req);
     const data = await this.prisma.rol.findMany({
       where: tenantId ? { tenantId } : {},
-      include: { _count: { select: { rolPermisos: true, usuarioRoles: true } } },
+      include: { _count: { select: CONTEO_ROL } },
       orderBy: [{ orden: "asc" }, { codigo: "asc" }],
     });
     return { data: data.map(aDto), meta: { page: 1, limit: data.length, total: data.length, totalPages: 1 } };
@@ -97,7 +100,7 @@ export class RolesController {
         alcance: dto.alcance ?? "UNIDAD",
         orden: dto.orden ?? 100,
       },
-      include: { _count: { select: { rolPermisos: true, usuarioRoles: true } } },
+      include: { _count: { select: CONTEO_ROL } },
     });
     return aDto(r);
   }
@@ -140,7 +143,7 @@ export class RolesController {
       return tx.rol.update({
         where: { id },
         data: dto,
-        include: { _count: { select: { rolPermisos: true, usuarioRoles: true } } },
+        include: { _count: { select: CONTEO_ROL } },
       });
     });
     return aDto(r);
