@@ -17,7 +17,8 @@ const ETIQUETA: Record<ResultadoPrueba, string> = {
   no_aplica: "No aplica",
 };
 
-const CUERPO = `
+/** Cuerpo del documento (también es la versión 1 de la plantilla SIS-SAC-CLASIF). */
+export const CUERPO_CLASIFICACION = `
 <div class="membrete">
   <div class="escudo">IDIC</div>
   <div class="org">
@@ -92,7 +93,7 @@ export interface DatosDocumentoClasificacion {
   pruebas: Pruebas;
 }
 
-function tablaPruebas(pruebas: Pruebas): string {
+export function tablaPruebas(pruebas: Pruebas): string {
   const ev = evaluarPruebas(pruebas);
   const masas = lecturasMasa(pruebas);
   const filas: [string, string, string][] = [
@@ -113,8 +114,8 @@ function tablaPruebas(pruebas: Pruebas): string {
 <p class="nota">${escapeHtml(indicador)}.</p>`;
 }
 
-/** Cuerpo HTML (lo que se sella) del documento de clasificación. */
-export function cuerpoDocumentoClasificacion(d: DatosDocumentoClasificacion): string {
+/** Contexto del motor: datos del documento y la tabla de pruebas (calculada aquí). */
+export function contextoClasificacion(d: DatosDocumentoClasificacion) {
   const ctx = {
     doc: { numero: d.numero, fecha: d.fecha },
     c: {
@@ -130,5 +131,11 @@ export function cuerpoDocumentoClasificacion(d: DatosDocumentoClasificacion): st
       muestra: d.muestra || "—",
     },
   };
-  return renderizar(CUERPO, ctx, { tabla_pruebas: tablaPruebas(d.pruebas) }).html;
+  return { datos: ctx as Record<string, unknown>, bloques: { tabla_pruebas: tablaPruebas(d.pruebas) } };
+}
+
+/** Cuerpo HTML (lo que se sella) del documento de clasificación con el formato fijo. */
+export function cuerpoDocumentoClasificacion(d: DatosDocumentoClasificacion): string {
+  const c = contextoClasificacion(d);
+  return renderizar(CUERPO_CLASIFICACION, c.datos, c.bloques).html;
 }

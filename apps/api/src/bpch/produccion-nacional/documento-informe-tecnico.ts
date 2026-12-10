@@ -8,7 +8,8 @@ import { renderizar } from "../../plantilla-render/template.engine";
 import { escapeHtml, fmtNum } from "../../plantilla-render/html.util";
 import type { FilaCorrelacion } from "./reglas-pn";
 
-const CUERPO = `
+/** Cuerpo del informe (también es la versión 1 de la plantilla SIS-PN-INF-TEC). */
+export const CUERPO_INFORME_TECNICO_PN = `
 <div class="membrete">
   <div class="escudo">IDIC</div>
   <div class="org">
@@ -87,7 +88,7 @@ export interface DatosInformeTecnico {
   filas: FilaCorrelacion[];
 }
 
-function tabla(filas: FilaCorrelacion[]): string {
+export function tablaCorrelacionPn(filas: FilaCorrelacion[]): string {
   const n = (v: number | null) => (v === null ? "—" : fmtNum(v, 3));
   const cuerpo = filas
     .map((f) => {
@@ -99,7 +100,8 @@ function tabla(filas: FilaCorrelacion[]): string {
 <p class="nota">Desviación = declarado en ventas − inspeccionado. Un valor positivo es producto vendido sin inspección registrada en el período.</p>`;
 }
 
-export function cuerpoInformeTecnico(d: DatosInformeTecnico): string {
+/** Contexto del motor: datos del informe y la tabla de correlación (calculada aquí). */
+export function contextoInformeTecnico(d: DatosInformeTecnico) {
   const ctx = {
     doc: { numero: d.numero, fecha: d.fecha },
     i: {
@@ -110,5 +112,11 @@ export function cuerpoInformeTecnico(d: DatosInformeTecnico): string {
       responde: d.responde === true ? "Sí" : d.responde === false ? "No" : "",
     },
   };
-  return renderizar(CUERPO, ctx, { tabla_correlacion: tabla(d.filas) }).html;
+  return { datos: ctx as Record<string, unknown>, bloques: { tabla_correlacion: tablaCorrelacionPn(d.filas) } };
+}
+
+/** Cuerpo sellado con el formato fijo. */
+export function cuerpoInformeTecnico(d: DatosInformeTecnico): string {
+  const c = contextoInformeTecnico(d);
+  return renderizar(CUERPO_INFORME_TECNICO_PN, c.datos, c.bloques).html;
 }
