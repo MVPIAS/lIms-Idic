@@ -91,6 +91,8 @@ function InformesContenido() {
   // Contenido del documento (lo elige quien emite).
   const [propuesta, setPropuesta] = useState<Propuesta | null>(null);
   const [modalidad, setModalidad] = useState<Modalidad>("cumplimiento");
+  // Columna de incertidumbre en este documento (propuesta por la plantilla; quien emite la cambia).
+  const [incertidumbre, setIncertidumbre] = useState(false);
   const [conclusion, setConclusion] = useState("");
   const [portada, setPortada] = useState<Portada>({});
   // IVC (EP-03 3.4): ítems defectuosos del producto terminado.
@@ -179,7 +181,8 @@ function InformesContenido() {
       : {}),
   });
   const conCobertura = () => (cobertura.cobertura === "ot" ? {} : { cobertura });
-  const cuerpo = () => ({ otId, plantillaId, modalidad, datosInforme: datosInforme(), ...(tipoDocumento ? { tipoDocumento } : {}), ...conCobertura() });
+  const conIncertidumbre = () => (propuesta ? { incertidumbre } : {});
+  const cuerpo = () => ({ otId, plantillaId, modalidad, ...conIncertidumbre(), datosInforme: datosInforme(), ...(tipoDocumento ? { tipoDocumento } : {}), ...conCobertura() });
 
   // Propuesta del servidor para esta OT y plantilla: formato, modalidad sugerida y portada.
   const cargarPropuesta = useCallback(async () => {
@@ -188,6 +191,7 @@ function InformesContenido() {
       const p = await api.post<Propuesta>("/informes/propuesta", { otId, plantillaId });
       setPropuesta(p);
       setModalidad(p.modalidad);
+      setIncertidumbre(!!(p.incertidumbre ?? p.formato.columnaIncertidumbre));
       setPortada(p.portada ?? {});
       // D02-44: si la propuesta trae el laboratorio (jefatura de un laboratorio participante), se elige ya.
       setCobertura({
@@ -241,7 +245,7 @@ function InformesContenido() {
     setOcupado("preview");
     setError("");
     try {
-      setPreview(await api.post<Preview>("/informes/previsualizar", { otId, plantillaId, modalidad, datosInforme: datosInforme(), ...(tipoDocumento ? { tipoDocumento } : {}), ...conCobertura() }));
+      setPreview(await api.post<Preview>("/informes/previsualizar", { otId, plantillaId, modalidad, ...conIncertidumbre(), datosInforme: datosInforme(), ...(tipoDocumento ? { tipoDocumento } : {}), ...conCobertura() }));
     } catch (e: any) {
       setError(e.message);
     } finally {
@@ -450,6 +454,16 @@ function InformesContenido() {
                 {propuesta.totalEnsayos - propuesta.conRequisito} ensayo(s) sin requisito saldrán como «No especificado» (informativo).
                 Puede fijar el requisito en <Link href={"/captura-ot" as any} style={{ color: "var(--accent)" }}>Captura y revisión por OT</Link> antes de aprobar.
               </p>
+            )}
+            {(propuesta.incertidumbre || (propuesta.conIncertidumbre ?? 0) > 0) && (
+              <label style={{ display: "flex", gap: 6, alignItems: "center", marginTop: 8, fontSize: 12.5 }}>
+                <input type="checkbox" checked={incertidumbre} onChange={(e) => { setIncertidumbre(e.target.checked); setPreview(null); }} />
+                Columna de incertidumbre
+                <small style={{ color: "var(--muted)" }}>
+                  ({propuesta.conIncertidumbre ?? 0} de {propuesta.totalEnsayos} ensayo(s) con incertidumbre registrada; sin dato se imprime «—».
+                  {propuesta.incertidumbre ? " La plantilla la trae activada." : " La plantilla no la trae."})
+                </small>
+              </label>
             )}
           </fieldset>
 

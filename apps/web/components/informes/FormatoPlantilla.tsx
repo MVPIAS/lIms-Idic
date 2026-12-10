@@ -31,6 +31,8 @@ const ETIQUETAS: { clave: keyof FormatoInforme["etiquetas"]; texto: string }[] =
   { clave: "maximo", texto: "Columna del máximo" },
   { clave: "muestra", texto: "Columna de la muestra" },
   { clave: "otros", texto: "Columna «Otros» del requisito" },
+  { clave: "incertidumbre", texto: "Columna de incertidumbre" },
+  { clave: "fallas", texto: "Columna del certificado de control (BPCH)" },
 ];
 
 export default function FormatoPlantilla({ plantillaId, onGuardado }: { plantillaId: string; onGuardado?: () => void }) {
@@ -150,6 +152,17 @@ export default function FormatoPlantilla({ plantillaId, onGuardado }: { plantill
           <small id="fmt-secc-ayuda" style={{ color: "var(--muted)" }}>Nombres separados por coma; basta que el título de la sección los contenga (p. ej. Dimensiones).</small>
         </div>
         <div className="field">
+          <label htmlFor="fmt-control">Columna del certificado de control</label>
+          <select id="fmt-control" value={f.columnaControl ?? "fallas"} aria-describedby="fmt-control-ayuda"
+            onChange={(e) => poner("columnaControl", e.target.value as NonNullable<FormatoInforme["columnaControl"]>)}>
+            <option value="fallas">Nº de fallas (recomendado)</option>
+            <option value="resultado">Resultado medido</option>
+          </select>
+          <small id="fmt-control-ayuda" style={{ color: "var(--muted)" }}>
+            Certificado de control BPCH: con «Nº de fallas» los ensayos medidos salen 0 / 1 y su valor va en una nota bajo la tabla.
+          </small>
+        </div>
+        <div className="field">
           <label htmlFor="fmt-est">Desviación estándar y CV</label>
           <select id="fmt-est" value={f.estadisticas} onChange={(e) => poner("estadisticas", e.target.value as FormatoInforme["estadisticas"])}>
             <option value="auto">Solo si hay réplicas</option>
@@ -168,9 +181,10 @@ export default function FormatoPlantilla({ plantillaId, onGuardado }: { plantill
               ["unidadEnResultado", "Unidad junto al resultado"],
               ["columnaMuestra", "Columna de la muestra siempre"],
               ["productoTerminado", "Verificación del producto terminado (IVC)"],
+              ["columnaIncertidumbre", "Columna de incertidumbre"],
             ] as const).map(([k, t]) => (
               <label key={k} style={{ display: "flex", gap: 5, alignItems: "center" }}>
-                <input type="checkbox" checked={f[k]} onChange={(e) => poner(k, e.target.checked)} /> {t}
+                <input type="checkbox" checked={!!f[k]} onChange={(e) => poner(k, e.target.checked)} /> {t}
               </label>
             ))}
           </div>

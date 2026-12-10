@@ -55,12 +55,29 @@ const ProductoTerminadoSchema = z
   .array(z.object({ items: texto(20), descripcion: texto(600), numeracion: texto(60) }).strict())
   .max(60);
 const DatosInformeSchema = z
-  .object({ conclusion: texto(4000), portada: PortadaSchema.nullable().optional(), productoTerminado: ProductoTerminadoSchema.nullable().optional() })
+  .object({
+    conclusion: texto(4000),
+    portada: PortadaSchema.nullable().optional(),
+    productoTerminado: ProductoTerminadoSchema.nullable().optional(),
+    /** Columna de incertidumbre elegida al emitir (sin valor: la de la plantilla). */
+    incertidumbre: z.boolean().nullable().optional(),
+  })
   .strict();
+/**
+ * La columna de incertidumbre elegida al emitir viaja como `incertidumbre` (igual
+ * que `modalidad`) y se guarda con los datos del documento (datos_informe), así
+ * la reemisión la conserva.
+ */
+function conIncertidumbre<T extends { incertidumbre?: boolean | null }>(datos: T | undefined, incertidumbre: boolean | undefined): T | undefined {
+  if (incertidumbre === undefined) return datos;
+  return { ...(datos ?? ({} as T)), incertidumbre };
+}
 const OtPlantilla = z.object({ otId: z.string().uuid(), plantillaId: z.string().uuid() });
 const PreviewSchema = OtPlantilla.extend({
   /** cumplimiento (con requisito y veredicto) | solo_resultados. Sin valor: el sugerido. */
   modalidad: z.enum(["cumplimiento", "solo_resultados"]).optional(),
+  /** Columna de incertidumbre en este documento (true / false). Sin valor: la del formato de la plantilla. */
+  incertidumbre: z.boolean().optional(),
   datosInforme: DatosInformeSchema.optional(),
   /** Tipo de documento elegido en la pantalla: la vista previa muestra el número de su serie (B-076). */
   tipoDocumento: z.string().max(40).optional(),
@@ -197,17 +214,18 @@ export class PlantillaRenderController {
   @Post("previsualizar")
   @RequierePermiso("certificado.emitir")
   async previsualizar(@Body() body: unknown, @Req() req: any) {
-    const { otId, plantillaId, modalidad, datosInforme, cobertura, tipoDocumento } = PreviewSchema.parse(body);
+    const { otId, plantillaId, modalidad, incertidumbre, datosInforme, cobertura, tipoDocumento } = PreviewSchema.parse(body);
     // Antes no comprobaba el alcance: cualquier emisor previsualizaba OTs de otro laboratorio.
     await this.exigirAlcanceOt(otId, req, cobertura);
-    return this.svc.previsualizar(otId, plantillaId, req?.user?.tenantId, { modalidad, datos: datosInforme, cobertura, tipoDocumento });
+    return this.svc.previsualizar(otId, plantillaId, req?.user?.tenantId, { modalidad, datos: conIncertidumbre(datosInforme, incertidumbre), cobertura, tipoDocumento });
   }
 
   /** Emite el informe/certificado: rellena, sella con HASH, numera y registra Certificado. */
   @Post("emitir")
   @RequierePermiso("certificado.emitir")
   async emitir(@Body() body: unknown, @Req() req: any) {
-    const { otId, plantillaId, tipoDocumento, modalidad, datosInforme, cobertura } = EmitirSchema.parse(body);
+    const { otId, plantillaId, tipoDocumento, modalidad, incertidumbre, datosInforme: datos, cobertura } = EmitirSchema.parse(body);
+    const datosInforme = conIncertidumbre(datos, incertidumbre);
     await this.exigirAlcanceOt(otId, req, cobertura);
     // El Certificado se crea con el tenant del usuario autenticado (no DEV_TENANT),
     // EN FIRMA: será oficial cuando firme el último paso de la matriz.

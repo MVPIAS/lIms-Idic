@@ -33,7 +33,7 @@ import {
   acreditacionInforme,
   type PasoNuevo,
 } from "./reglas-emision";
-import { configEfectiva, configPorTipo, type ConfigInforme } from "./config-informe";
+import { configDelDocumento, configEfectiva, configPorTipo, type ConfigInforme } from "./config-informe";
 import { NumeracionService } from "./numeracion.service";
 import { PLAZO_TX_EMISION, conReintento } from "./reintento-emision";
 import { numeroGeneral, unicoPorTipo } from "./numeracion";
@@ -53,6 +53,8 @@ import { elegirPlantillaSugerida } from "./plantilla-sugerida";
 import {
   armarInforme,
   filaInspeccion,
+  filaControl,
+  type FilaControl,
   filasMetodos,
   modalidadInicial,
   modalidadEfectiva,
@@ -101,6 +103,12 @@ export const MAX_FOTOS_INFORME = 24;
 export interface DatosInforme {
   conclusion?: string | null;
   portada?: DatosPortada | null;
+  /**
+   * Columna de incertidumbre elegida por quien emite (true / false); sin valor
+   * rige la de la plantilla (`columnaIncertidumbre`). Se guarda con el
+   * documento y la conserva la reemisión.
+   */
+  incertidumbre?: boolean | null;
 }
 
 /**
@@ -371,6 +379,7 @@ export class PlantillaRenderService {
         estado: r.estado,
         noEjecutadoMotivo: motivoNoEjecutado.get(r.id) ?? null,
         fechaEnsayo: r.fechaEnsayo ?? null,
+        incertidumbre: r.incertidumbre ?? null,
         selloNumero: (r.muestra as any)?.selloNumero ?? null,
         seccion: u?.seccion ?? null,
         componente: u?.componente ?? null,
@@ -765,6 +774,14 @@ export class PlantillaRenderService {
     return { ...r, numero };
   }
 
+  /**
+   * Filas de {{tabla_control}} (Certificado de control BPCH): Nº de fallas o
+   * resultado, según el formato de la plantilla (`columnaControl`).
+   */
+  private filasControl(ctx: Awaited<ReturnType<PlantillaRenderService["contexto"]>>, modo: ConfigInforme["columnaControl"]): FilaControl[] {
+    return ctx.resultados.map((r) => filaControl(r, r.analitoId ? ctx.limitePorAnalito.get(r.analitoId) : undefined, modo));
+  }
+
   /** Filas de {{tabla_inspeccion}}: inspección, mínimo, máximo, resultado, unidad y condición. */
   private filasInspeccion(ctx: Awaited<ReturnType<PlantillaRenderService["contexto"]>>): FilaInspeccion[] {
     return ctx.resultados.map((r) => filaInspeccion(r, r.analitoId ? ctx.limitePorAnalito.get(r.analitoId) : undefined));
@@ -793,6 +810,9 @@ export class PlantillaRenderService {
       modalidadPorRequisitos: modalidadSugerida(ctx.paraInforme),
       conRequisito: ctx.paraInforme.filter(tieneRequisito).length,
       totalEnsayos: ctx.paraInforme.length,
+      /** Ensayos con incertidumbre capturada: la pantalla ofrece la columna aunque la plantilla no la traiga. */
+      conIncertidumbre: ctx.paraInforme.filter((r) => !!r.incertidumbre && r.incertidumbre.trim() !== "").length,
+      incertidumbre: cfg.columnaIncertidumbre,
       portada:
         cfg.portada === "ivc"
           ? {
@@ -860,7 +880,11 @@ export class PlantillaRenderService {
     // los de la VIGENTE. Sin versiones (BD antigua), las columnas de la plantilla.
     const version = opciones.version !== undefined ? opciones.version : await this.versionVigente(plantilla.id);
     const ctx = await this.contexto(otId, tenantId, opciones.filtro ?? null);
-    const cfg = version ? configEfectiva(plantilla.tipo, version.configInforme) : await this.configDePlantilla(plantilla.id, plantilla.tipo);
+    // Formato de la plantilla con lo que eligió quien emite (columna de incertidumbre).
+    const cfg = configDelDocumento(
+      version ? configEfectiva(plantilla.tipo, version.configInforme) : await this.configDePlantilla(plantilla.id, plantilla.tipo),
+      opciones.datos,
+    );
     const pedida = opciones.modalidad ?? modalidadInicial(cfg, ctx.paraInforme);
     // Todos «solo resultado» (SAL-07): sin veredicto que informar.
     const modalidad = modalidadEfectiva(pedida, ctx.paraInforme);
@@ -899,6 +923,8 @@ export class PlantillaRenderService {
       const tipoDoc = (plantilla as any).tipoDocumento || tipoDocumentoDePlantilla(plantilla.tipo);
       const acr = await this.acreditacionDe(ctx.resultados as any[], ctx.ot.unidadPrincipal ?? null);
       Object.assign(datos.informe as Record<string, unknown>, {
+        // {{#si informe.incertidumbre}}: la columna de incertidumbre va en este documento (nota k=2 del LEM).
+        incertidumbre: cfg.columnaIncertidumbre,
         cliente_interno: otInterna,
         por_orden_director: firmaPorOrdenDelDirector(tipoDoc, otInterna),
         logo_inn: acr.logoInn,
@@ -928,7 +954,7 @@ export class PlantillaRenderService {
             })
           : "",
       tabla_inspeccion: tablaInspeccion(this.filasInspeccion(ctx)),
-      tabla_control: tablaControl(this.filasInspeccion(ctx)),
+      tabla_control: tablaControl(this.filasControl(ctx, cfg.columnaControl), { etiqueta: cfg.etiquetas.fallas }),
       tabla_metodos: bloqueMetodos(filasMetodos(ctx.paraInforme)),
       termograma: bloqueTermograma(termogramas),
       termograma_anexo: bloqueTermograma(termogramas, "Registros del instrumento"),

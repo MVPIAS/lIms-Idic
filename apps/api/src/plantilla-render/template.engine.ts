@@ -258,9 +258,18 @@ export function tablaInspeccion(filas: FilaInspeccion[]): string {
  * Banco de Pruebas de Chile tal como lo emite hoy el sistema del IDIC
  * (certificados de las sucursales, séptimo envío 09-12-2026): Pruebas físicas,
  * ensayos o inspecciones · Parámetro de control (Mínimo / Máximo) · Nº de
- * fallas · Condición. El «Nº de fallas» es el resultado informado del ensayo.
+ * fallas · Condición.
+ *
+ * El valor de la columna lo trae cada fila (filaControl, filas-informe.ts):
+ * el número de fallas (formato por defecto) o el resultado informado, según el
+ * formato de la plantilla (`columnaControl`). `etiqueta` es el título de esa
+ * columna (`etiquetas.fallas`). Las notas de las filas (valor medido de los
+ * ensayos paramétricos) van bajo la tabla.
  */
-export function tablaControl(filas: FilaInspeccion[]): string {
+export function tablaControl(
+  filas: (FilaInspeccion & { nota?: string })[],
+  opciones: { etiqueta?: string } = {},
+): string {
   if (filas.length === 0) {
     return `<table class="rep"><tbody><tr><td class="vacio">Sin pruebas registradas para esta orden de trabajo.</td></tr></tbody></table>`;
   }
@@ -281,12 +290,17 @@ export function tablaControl(filas: FilaInspeccion[]): string {
       );
     })
     .join("");
+  const etiqueta = opciones.etiqueta?.trim() || "Nº de fallas";
+  const notas = filas
+    .filter((f) => f.nota && f.nota.trim())
+    .map((f) => escapeHtml(`${variasMuestras && f.muestra ? `Lote ${f.muestra} · ` : ""}${f.nota!.trim()}`));
   return (
     `<table class="rep"><thead><tr>` +
     `<th>Pruebas físicas, ensayos o inspecciones</th>${variasMuestras ? "<th>Lote</th>" : ""}` +
     `<th class="num">Parámetro de control · Mínimo</th><th class="num">Parámetro de control · Máximo</th>` +
-    `<th class="num">Nº de fallas</th><th>Condición</th>` +
-    `</tr></thead><tbody>${cuerpo}</tbody></table>`
+    `<th class="num">${escapeHtml(etiqueta)}</th><th>Condición</th>` +
+    `</tr></thead><tbody>${cuerpo}</tbody></table>` +
+    (notas.length ? `<p class="nota">${notas.join("<br>")}</p>` : "")
   );
 }
 

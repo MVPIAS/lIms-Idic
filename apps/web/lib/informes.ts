@@ -80,6 +80,8 @@ export interface FormatoInforme {
   etiquetas: {
     ensayo: string; metodo: string; unidad: string; requisito: string; resultado: string; veredicto: string;
     minimo: string; maximo: string; muestra: string; otros: string;
+    /** Título de la columna de incertidumbre y de la columna del Certificado de control BPCH. */
+    incertidumbre: string; fallas: string;
   };
   /** texto = columna «Requisito»; min_max = columnas Mínimo / Máximo (LME); min_max_otros = además «Otros» (I.V.C. de Alimentos). */
   columnasRequisito: "texto" | "min_max" | "min_max_otros";
@@ -93,6 +95,10 @@ export interface FormatoInforme {
   seccionesSinMetodo?: string[];
   /** Tabla «Verificación del producto terminado» (solo IVC). */
   productoTerminado?: boolean;
+  /** Columna con la incertidumbre capturada por ensayo (quien emite puede activarla o quitarla). */
+  columnaIncertidumbre?: boolean;
+  /** Certificado de control BPCH: «fallas» = Nº de fallas (recomendado) o «resultado» = valor medido. */
+  columnaControl?: "fallas" | "resultado";
 }
 
 /** Fila de la «Verificación del producto terminado» del IVC. */
@@ -108,6 +114,9 @@ export interface Propuesta {
   modalidadPorRequisitos?: Modalidad;
   conRequisito: number;
   totalEnsayos: number;
+  /** Ensayos con incertidumbre capturada y columna de incertidumbre de la plantilla. */
+  conIncertidumbre?: number;
+  incertidumbre?: boolean;
   portada: Portada | null;
   /** Cobertura que propone el laboratorio de la OT (docs/FLUJO_DOCUMENTOS_POR_OT.md). */
   cobertura?: { cobertura: string; porConfirmar: boolean; fuente: string | null; unidadId?: string | null } | null;

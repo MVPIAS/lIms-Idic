@@ -26,7 +26,8 @@ import { Delegacion, PERMISO_FIRMAS_DEPTO, PERMISO_FIRMAS_TOTAL, motivoReglaFirm
 import { DelegacionService } from "./delegacion.service";
 import { claveFirmas, compararVersiones, exigirMotivoCircuito, versionVigente, versionarCircuito, versionesCircuito, type PasoFoto } from "../common/circuito-version";
 import { AlcanceService } from "./alcance.service";
-import { ReglaFirma, ResolucionFirmas, resolverFirmas } from "./firmas-resolver";
+import { ReglaFirma, ResolucionFirmas, resolverFirmas, type JefeUnidad, type TenenciaRol } from "./firmas-resolver";
+import { TEXTO_AVISO_SIN_FIRMANTE, pasosSinFirmante } from "./firmas-sin-firmante";
 import { ACCIONES_FIRMA, NIVELES_UNIDAD_FIRMA, TIPOS_DOCUMENTO } from "./rbac.constants";
 
 const ReglaBase = z.object({
@@ -91,13 +92,36 @@ export class FirmasMatrizService {
     // `reglasFijas`: circuitos que no viven en la matriz editable (p. ej. el V°B°
     // del laboratorio y del departamento a la respuesta de costeo de una
     // cotización) resuelven a sus responsables con la misma lógica.
-    const [reglas, jefes, tenencias] = await Promise.all([
+    const [reglas, { jefes, tenencias }] = await Promise.all([
       opts.reglasFijas
         ? Promise.resolve(opts.reglasFijas as any[])
         : this.prisma.flujoFirma.findMany({
             where: { tipoDocumento, activo: true, ...(tenantId ? { tenantId } : {}) },
             include: { rol: { select: { id: true, codigo: true, nombre: true, nivel: true, alcance: true, aliasDe: true } } },
           }),
+      this.firmantes(tenantId),
+    ]);
+    const idsAlt = [...new Set(reglas.map((r) => r.rolAlternativoId).filter((x): x is string => !!x))];
+    const rolesAlt = idsAlt.length
+      ? await this.prisma.rol.findMany({
+          where: { id: { in: idsAlt } },
+          select: { id: true, codigo: true, nombre: true, nivel: true, alcance: true, aliasDe: true },
+        })
+      : [];
+    return resolverFirmas({
+      tipoDocumento,
+      unidadId,
+      otInterna: opts.otInterna,
+      arbol,
+      reglas: reglas.map((r) => ({ ...r, rol: r.rol, rolAlternativo: rolesAlt.find((x) => x.id === r.rolAlternativoId) ?? null })),
+      jefes,
+      tenencias,
+    });
+  }
+
+  /** Jefaturas (titular / subrogante) y roles vigentes de las personas ACTIVAS: quienes pueden firmar. */
+  private async firmantes(tenantId?: string): Promise<{ jefes: JefeUnidad[]; tenencias: TenenciaRol[] }> {
+    const [jefes, tenencias] = await Promise.all([
       this.prisma.unidadJefe.findMany({
         where: tenantId ? { tenantId } : {},
         select: { unidadId: true, usuarioId: true, rol: true, usuario: { select: { nombreCompleto: true, estado: true, deletedAt: true } } },
@@ -114,19 +138,7 @@ export class FirmasMatrizService {
         },
       }),
     ]);
-    const idsAlt = [...new Set(reglas.map((r) => r.rolAlternativoId).filter((x): x is string => !!x))];
-    const rolesAlt = idsAlt.length
-      ? await this.prisma.rol.findMany({
-          where: { id: { in: idsAlt } },
-          select: { id: true, codigo: true, nombre: true, nivel: true, alcance: true, aliasDe: true },
-        })
-      : [];
-    return resolverFirmas({
-      tipoDocumento,
-      unidadId,
-      otInterna: opts.otInterna,
-      arbol,
-      reglas: reglas.map((r) => ({ ...r, rol: r.rol, rolAlternativo: rolesAlt.find((x) => x.id === r.rolAlternativoId) ?? null })),
+    return {
       jefes: jefes
         .filter((j) => !j.usuario.deletedAt && j.usuario.estado === "activo")
         .map((j) => ({ unidadId: j.unidadId, usuarioId: j.usuarioId, nombre: j.usuario.nombreCompleto, rol: j.rol })),
@@ -139,7 +151,41 @@ export class FirmasMatrizService {
         vigenteDesde: t.vigenteDesde,
         vigenteHasta: t.vigenteHasta,
       })),
+    };
+  }
+
+  /**
+   * Pasos de firma que hoy nadie activo puede firmar, por tipo de documento y
+   * unidad (firmas-sin-firmante.ts). `unidades`: solo las de la rama de la
+   * administración delegada (null = todas). Solo lee.
+   */
+  async sinFirmante(tenantId: string | undefined, unidades: Set<string> | null = null) {
+    const arbol = await this.alcance.arbol(tenantId);
+    const [reglas, { jefes, tenencias }, emitidas] = await Promise.all([
+      this.prisma.flujoFirma.findMany({
+        where: { activo: true, ...(tenantId ? { tenantId } : {}) },
+        include: { rol: { select: { id: true, codigo: true, nombre: true, nivel: true, alcance: true, aliasDe: true } } },
+      }),
+      this.firmantes(tenantId),
+      this.prisma.$queryRawUnsafe<{ tipo_documento: string; unidad_id: string }[]>(
+        `SELECT DISTINCT tipo_documento, unidad_id::text AS unidad_id FROM certificado
+          WHERE deleted_at IS NULL AND tipo_documento IS NOT NULL AND unidad_id IS NOT NULL AND ($1::uuid IS NULL OR tenant_id = $1::uuid)`,
+        tenantId ?? null,
+      ).catch(() => []),
+    ]);
+    const idsAlt = [...new Set(reglas.map((r) => r.rolAlternativoId).filter((x): x is string => !!x))];
+    const rolesAlt = idsAlt.length
+      ? await this.prisma.rol.findMany({ where: { id: { in: idsAlt } }, select: { id: true, codigo: true, nombre: true, nivel: true, alcance: true, aliasDe: true } })
+      : [];
+    const pasos = pasosSinFirmante({
+      arbol,
+      reglas: reglas.map((r) => ({ ...r, rol: r.rol, rolAlternativo: rolesAlt.find((x) => x.id === r.rolAlternativoId) ?? null })) as ReglaFirma[],
+      jefes,
+      tenencias,
+      emisoras: emitidas.map((e) => ({ tipoDocumento: e.tipo_documento, unidadId: e.unidad_id })),
     });
+    const visibles = unidades ? pasos.filter((x) => x.unidad && unidades.has(x.unidad.id)) : pasos;
+    return { aviso: TEXTO_AVISO_SIN_FIRMANTE, data: visibles, meta: { total: visibles.length } };
   }
 
   /** Versión vigente de la cadena que aplica (tipo de documento y unidad de la regla; null = general). */
@@ -209,6 +255,18 @@ export class FirmasMatrizController {
     // ?otInterna=1: la resolución para una OT interna (sin oficialización).
     const interna = otInterna === "1" || otInterna === "true";
     return this.svc.resolver(tipo.data, unidadId || null, tenantDe(req), { otInterna: interna });
+  }
+
+  /**
+   * Aviso de la matriz: pasos de firma que hoy no tienen ninguna persona activa
+   * que pueda firmarlos, por unidad y tipo de documento. Solo lectura. La
+   * administración delegada ve solo los de las unidades de su departamento.
+   */
+  @Get("sin-firmante")
+  @RequiereAlgunPermiso(PERMISO_FIRMAS_TOTAL, PERMISO_FIRMAS_DEPTO)
+  async sinFirmante(@Req() req: any) {
+    const d = await this.deleg.firmas(req);
+    return this.svc.sinFirmante(tenantDe(req), d.modo === "departamento" ? new Set(d.unidades) : null);
   }
 
   @Get()

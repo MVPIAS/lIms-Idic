@@ -46,6 +46,7 @@ function cabecera(est: EstructuraInforme, cfg: ConfigInforme, cols: ColsSeccion 
     (cfg.columnaUnidad ? th(e.unidad) : "") +
     (cumplimiento ? (minMax(cfg) ? th(e.minimo, true) + th(e.maximo, true) + (conOtros(cfg) ? th(e.otros) : "") : th(e.requisito)) : "") +
     th(e.resultado) +
+    (cfg.columnaIncertidumbre ? th(e.incertidumbre) : "") +
     (est.mostrarEstadisticas ? th("DE", true) + th("CV %", true) : "") +
     (cumplimiento ? th(e.veredicto) : "") +
     "</tr></thead>"
@@ -75,6 +76,8 @@ function filaHtml(f: FilaInforme, est: EstructuraInforme, cfg: ConfigInforme, co
     (cfg.columnaUnidad ? celda(f.unidad) : "") +
     (cumplimiento ? (minMax(cfg) ? cota(f.minimo) + cota(f.maximo) + (conOtros(cfg) ? celda(f.otros) : "") : celda(requisito)) : "") +
     resultado +
+    // Incertidumbre capturada con el ensayo (texto tal cual: «± 0,02 mm»); vacía = «—».
+    (cfg.columnaIncertidumbre ? celda(f.incertidumbre ?? "") : "") +
     (est.mostrarEstadisticas ? celda(f.desviacion, "num") + celda(f.cv, "num") : "") +
     (cumplimiento ? celda(f.veredictoTexto, clase) : "") +
     "</tr>"
@@ -289,8 +292,8 @@ export function bloqueProductoTerminado(filas: ItemDefectuoso[] | null | undefin
   );
 }
 
-/** Bloque de firmas de las plantillas (el circuito lo sustituye al presentar). */
-const RE_FIRMAS = /<div class="firmas">/;
+/** Bloque de firmas de las plantillas (el circuito lo sustituye al presentar), también el de varios espacios (`firmas firmas-anexo`). */
+const RE_FIRMAS = /<div class="firmas(?: [^"]*)?">/;
 
 /**
  * Asegura que el cuerpo tenga los bloques que pide el formato aunque la
@@ -312,7 +315,7 @@ export function completarCuerpo(cuerpo: string, cfg: ConfigInforme): string {
     finales.unshift("{{#si aql.hay}}<h2>V. Inspección por atributos (AQL)</h2>\n{{tabla_aql}}{{/si}}");
   if (finales.length) {
     const bloque = `\n${finales.join("\n")}\n`;
-    out = RE_FIRMAS.test(out) ? out.replace(RE_FIRMAS, `${bloque}<div class="firmas">`) : `${out}${bloque}`;
+    out = RE_FIRMAS.test(out) ? out.replace(RE_FIRMAS, (m) => `${bloque}${m}`) : `${out}${bloque}`;
   }
   if (cfg.portada === "ivc" && !tiene("portada")) {
     const i = out.search(/<h1[\s>]/i);

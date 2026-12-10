@@ -14,7 +14,7 @@
 import { useEffect, useMemo, useState } from "react";
 import {
   ACCIONES_FIRMA, ACCION_FIRMA, NIVELES_ROL, NIVELES_UNIDAD, NIVEL_UNIDAD, TIPOS_DOCUMENTO, TIPO_DOCUMENTO,
-  adminApi, fraseCadena, nombreConArticulo, type AccionFirma, type NivelUnidad, type PasoResuelto, type ReglaFirma,
+  adminApi, fraseCadena, nombreConArticulo, type AccionFirma, type NivelUnidad, type PasoResuelto, type PasoSinFirmante, type ReglaFirma,
   type Delegacion, type Rol, type TipoDocumento, type TipoUnidad, type Unidad,
 } from "@/lib/admin";
 import {
@@ -104,6 +104,8 @@ function Firmas() {
           ? "Como jefe de departamento puede crear y editar las excepciones de las unidades de su departamento. La regla general la define Administración: aquí se muestra como referencia. Cada cambio pide motivo y deja una versión."
           : "Define, para cada tipo de documento, quién lo revisa, aprueba, firma y oficializa, y en qué orden. El sistema busca a las personas según la estructura y los jefes de cada unidad. Cada cambio pide motivo y deja una versión; los documentos ya emitidos conservan sus pasos."} />
 
+      <AvisoSinFirmante recarga={reglas.data} onTipo={(t) => setTipo(t)} />
+
       {/* Tipos de documento */}
       <div className="flex gap-1 flex-wrap mb-3" role="tablist" aria-label="Tipo de documento">
         {TIPOS_DOCUMENTO.map((t) => (
@@ -165,6 +167,52 @@ function Firmas() {
         </div>
       )}
       {roles.error ? <EstadoError error={roles.error} recurso="los roles (necesarios para editar pasos)" onReintentar={() => roles.recargar()} /> : null}
+    </div>
+  );
+}
+
+// ───────────────────────────── Pasos sin firmante ─────────────────────────────
+
+/**
+ * Aviso: pasos de la matriz que hoy no tienen ninguna persona activa que pueda
+ * firmarlos (rol o jefatura sin titular ni subrogante). Se recalcula al cambiar
+ * la matriz; no se muestra si no hay ninguno.
+ */
+function AvisoSinFirmante({ recarga, onTipo }: { recarga: unknown; onTipo: (t: TipoDocumento) => void }) {
+  const [res, setRes] = useState<{ aviso: string; data: PasoSinFirmante[] } | null>(null);
+  const [abierto, setAbierto] = useState(true);
+  useEffect(() => {
+    adminApi.firmasSinFirmante().then(setRes).catch(() => setRes(null));
+  }, [recarga]);
+  if (!res || !res.data.length) return null;
+  return (
+    <div className="alert warn" role="status" style={{ marginBottom: 12 }}>
+      <div className="flex items-center gap-2">
+        <b className="flex-1">{res.aviso}</b>
+        <button type="button" className="btn outline sm" onClick={() => setAbierto(!abierto)} aria-expanded={abierto}>
+          {abierto ? "Ocultar" : `Ver ${res.data.length}`}
+        </button>
+      </div>
+      {abierto && (
+        <ul style={{ margin: "6px 0 0", paddingLeft: 18, fontSize: 12.5 }}>
+          {res.data.map((p) => {
+            const t = TIPO_DOCUMENTO[p.tipoDocumento as TipoDocumento];
+            const accion = ACCION_FIRMA[p.accion as AccionFirma]?.label ?? p.accion;
+            return (
+              <li key={`${p.tipoDocumento}|${p.unidad?.id ?? "-"}|${p.reglaId}`}>
+                <button type="button" className="underline" style={{ color: "inherit", background: "none", border: 0, padding: 0, cursor: "pointer" }}
+                  onClick={() => t && onTipo(p.tipoDocumento as TipoDocumento)}>
+                  {t?.label ?? p.tipoDocumento}
+                </button>
+                {" · "}{p.unidad ? `${p.unidad.codigo} (${p.unidad.nombre})` : "regla general"}
+                {" · paso "}{p.orden} ({accion}): {p.rol.nombre}{p.unidadPaso ? ` de ${p.unidadPaso.codigo}` : ""}
+                {!p.obligatorio && " · paso opcional"}
+                {p.origen === "UNIDAD" && p.unidadRegla && p.unidadRegla.id !== p.unidad?.id ? ` · excepción de ${p.unidadRegla.codigo}` : ""}
+              </li>
+            );
+          })}
+        </ul>
+      )}
     </div>
   );
 }

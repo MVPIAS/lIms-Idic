@@ -66,6 +66,8 @@ export interface ResultadoParaInforme {
   noEjecutadoMotivo?: string | null;
   /** Fecha y hora en que se ejecutó el ensayo (captura con equipo). */
   fechaEnsayo?: Date | string | null;
+  /** Incertidumbre capturada con el ensayo (resultado.incertidumbre, texto libre: «± 0,02 mm»). */
+  incertidumbre?: string | null;
   /** Nº de sello de la muestra (columna «Sello Nº» de Dimensiones, EP-03 3.4). */
   selloNumero?: string | null;
   /** Estructura del informe (resultado_informe). */
@@ -94,6 +96,8 @@ export interface FilaInforme {
   desviacion: string;
   cv: string;
   sello: string;
+  /** Incertidumbre capturada (vacía si no hay): columna opcional del formato. */
+  incertidumbre: string;
 }
 
 export interface ComponenteInforme {
@@ -380,6 +384,7 @@ function filaBase(r: ResultadoParaInforme, modalidad: Modalidad): FilaInforme {
     desviacion: r.desviacion === null || r.desviacion === undefined ? "" : fmtNum(r.desviacion),
     cv: r.cv === null || r.cv === undefined ? "" : fmtNum(r.cv, 2),
     sello: vacio(r.selloNumero) ? "" : String(r.selloNumero).trim(),
+    incertidumbre: vacio(r.incertidumbre) ? "" : String(r.incertidumbre).trim(),
   };
 }
 
@@ -551,6 +556,10 @@ export interface ResultadoInspeccion {
   promedio?: unknown;
   /** «no_ejecutado» (cierre por incumplimiento, lote 4): resultado y condición «No ejecutado». */
   estado?: string | null;
+  /** «atributo» (Cumple / No cumple o conteo de defectuosos) | «numerico» (valor medido). */
+  tipoDato?: string | null;
+  /** Réplicas medidas (resultado.replicas): en un paramétrico, cuántas quedaron fuera de rango. */
+  replicas?: unknown;
 }
 
 /**
@@ -580,4 +589,84 @@ export function filaInspeccion(r: ResultadoInspeccion, lim?: { limiteInf?: unkno
     unidad: r.unidad ?? lim?.unidad ?? "",
     condicion: etiquetaVeredicto(r.veredicto),
   };
+}
+
+/* ========================================================================== */
+/* Certificado de control BPCH: Nº de fallas (10-12-2026)                      */
+/* ========================================================================== */
+
+/** Fila de {{tabla_control}}: la de inspección con el valor de la columna y, en los paramétricos, la nota del valor medido. */
+export interface FilaControl extends FilaInspeccion {
+  /** Nota bajo la tabla («Densidad: valor medido 1,35 g/cm³ (mín. 1,30, máx. 1,40).»); vacía si no aplica. */
+  nota: string;
+}
+
+/** Unidades de un conteo de unidades defectuosas (no de una magnitud medida). */
+const UNIDAD_CONTEO = /^(u|un|und|unid\.?|unidad(es)?|fallas?|defectos?|defectuos[oa]s?|piezas?|obs\.?|observaciones|n\.?\s*º|nº|n°|cantidad)$/i;
+
+const aNum = (v: unknown): number | null => {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(String(v).trim().replace(",", "."));
+  return Number.isFinite(n) ? n : null;
+};
+
+/**
+ * ¿El ensayo se informa como conteo de fallas (atributo)? Lo es si el ensayo
+ * es de tipo atributo o si su resultado es un entero ≥ 0 sin unidad de medida
+ * (o con una unidad de conteo: «u», «unidades», «fallas», «Obs.») y con
+ * parámetros de control enteros. Si no, es un ensayo paramétrico (valor medido
+ * con límites de especificación, p. ej. la densidad).
+ */
+export function esConteoDeFallas(
+  r: Pick<ResultadoInspeccion, "tipoDato" | "unidad" | "limiteInf" | "limiteSup" | "resultadoFinal" | "valorNumerico" | "promedio">,
+  lim?: { limiteInf?: unknown; limiteSup?: unknown; unidad?: string | null } | null,
+): boolean {
+  if (r.tipoDato === "atributo") return true;
+  const valor = aNum(valorInformado(r));
+  if (valor === null || !Number.isInteger(valor) || valor < 0) return false;
+  const unidad = String(r.unidad ?? lim?.unidad ?? "").trim();
+  if (unidad && !UNIDAD_CONTEO.test(unidad)) return false;
+  return [r.limiteInf ?? lim?.limiteInf, r.limiteSup ?? lim?.limiteSup].every((x) => aNum(x) === null || Number.isInteger(aNum(x)));
+}
+
+/**
+ * Fila del Certificado de control BPCH. Con `modo` «resultado», la fila de
+ * inspección tal cual (el valor informado). Con «fallas» (recomendado, como los
+ * certificados que emite el IDIC):
+ *   · atributo / conteo: el número de fallas (unidades defectuosas) frente al
+ *     parámetro de control Mín / Máx de fallas admitidas; una prueba funcional
+ *     sin conteo sale 0 si cumple (1 si no cumple);
+ *   · paramétrico (valor medido): 0 fallas si cumple y 1 si no (o cuántas
+ *     réplicas quedaron fuera de rango), con 0 fallas admitidas, y una nota
+ *     con el valor medido y sus límites.
+ */
+export function filaControl(
+  r: ResultadoInspeccion,
+  lim?: { limiteInf?: unknown; limiteSup?: unknown; unidad?: string | null } | null,
+  modo: "fallas" | "resultado" = "fallas",
+): FilaControl {
+  const base = filaInspeccion(r, lim);
+  if (modo === "resultado" || r.estado === "no_ejecutado") return { ...base, nota: "" };
+  const v = normalizarVeredicto(r.veredicto);
+  const porVeredicto = v === "cumple" ? "0" : v === "no_cumple" ? "1" : "";
+  if (esConteoDeFallas(r, lim)) {
+    const n = aNum(valorInformado(r));
+    const fallas = n !== null && Number.isInteger(n) && n >= 0 ? String(n) : porVeredicto;
+    return { ...base, resultado: fallas, nota: "" };
+  }
+  // Paramétrico: fallas = mediciones fuera de rango (réplicas) o, con una sola, 0 / 1 según la condición.
+  const inf = aNum(r.limiteInf ?? lim?.limiteInf);
+  const sup = aNum(r.limiteSup ?? lim?.limiteSup);
+  const reps = Array.isArray(r.replicas) ? (r.replicas as unknown[]).map(aNum).filter((x): x is number => x !== null) : [];
+  const fuera = reps.length > 1 && (inf !== null || sup !== null)
+    ? String(reps.filter((x) => (inf !== null && x < inf) || (sup !== null && x > sup)).length)
+    : porVeredicto;
+  const valor = valorInformado(r);
+  const medido = valor !== null && valor !== undefined && aNum(valor) !== null ? fmtNum(String(valor)) : (r.valorTexto ?? "").trim();
+  const unidad = String(r.unidad ?? lim?.unidad ?? "").trim();
+  const cotas = [base.minimo ? `mín. ${base.minimo}` : "", base.maximo ? `máx. ${base.maximo}` : ""].filter(Boolean).join(", ");
+  const nota = medido
+    ? `${base.inspeccion || "Ensayo"}: valor medido ${medido}${unidad ? ` ${unidad}` : ""}${cotas ? ` (${cotas})` : ""}.`
+    : "";
+  return { ...base, minimo: "0", maximo: "0", resultado: fuera, nota };
 }

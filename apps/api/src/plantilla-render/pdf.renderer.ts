@@ -447,8 +447,74 @@ function dibujarFirmasCircuito(doc: Doc, firmas: FirmaEstampada[]): void {
   doc.fillColor(TINTA);
 }
 
+/** Celdas de un bloque de firmas (`firma`, `firma firma-circuito`, `firma firma-centro`). */
+const celdasFirma = (nodo: Nodo) => nodo.hijos.filter((h) => /(^|\s)firma(\s|$)/.test(h.clase));
+
+/**
+ * Formulario con varios espacios de firma (`firmas-anexo`, IDIC-PG09-Anexo06-02):
+ * cada espacio es una línea en blanco con su cargo, salvo el marcado
+ * `firma-circuito`, donde van las firmas del circuito (una vez). Un espacio
+ * `firma-centro` solo en su fila va centrado y a media anchura.
+ */
+function dibujarFirmasAnexo(doc: Doc, nodo: Nodo): void {
+  const conFirmas = doc as DocConFirmas;
+  const celdas = celdasFirma(nodo);
+  if (!celdas.length) return;
+  const circuito = !conFirmas._firmasDibujadas && conFirmas._firmasCircuito?.length ? conFirmas._firmasCircuito : null;
+  asegurar(doc, 96);
+  const sep = 40;
+  const centrada = celdas.length === 1 && /\bfirma-centro\b/.test(celdas[0].clase);
+  const ancho = centrada ? anchoUtil(doc) * 0.46 : (anchoUtil(doc) - sep * (celdas.length - 1)) / celdas.length;
+  const x0 = centrada ? MARGEN + (anchoUtil(doc) - ancho) / 2 : MARGEN;
+  const y0 = doc.y + 8;
+  const altoImg = 34;
+  let maxY = y0 + altoImg + 22;
+  celdas.forEach((c, i) => {
+    const x = x0 + i * (ancho + sep);
+    const yLinea = y0 + altoImg + 3;
+    if (circuito && /\bfirma-circuito\b/.test(c.clase)) {
+      // Las firmas del circuito se reparten el espacio del hueco.
+      const n = circuito.length;
+      const w = (ancho - 10 * (n - 1)) / n;
+      circuito.forEach((f, j) => {
+        const xf = x + j * (w + 10);
+        if (f.imagen && !f.pendiente) {
+          try {
+            doc.image(Buffer.from(f.imagen.data, "base64"), xf + 6, y0, { fit: [w - 12, altoImg], align: "center", valign: "bottom" });
+          } catch {
+            /* imagen ilegible: se firma sin imagen */
+          }
+        }
+        doc.moveTo(xf, yLinea).lineTo(xf + w, yLinea).lineWidth(0.8).stroke(TINTA);
+        let y = yLinea + 4;
+        const linea = (texto: string, fuente: string, tam: number, color: string) => {
+          if (!texto) return;
+          doc.font(fuente).fontSize(tam).fillColor(color);
+          doc.text(sanearParaFuente(texto), xf, y, { width: w, align: "center" });
+          y = doc.y + 0.5;
+        };
+        linea(f.nombre ?? "", NEGRITA, 8, TINTA);
+        linea(f.cargo ?? "", REGULAR, 7, SUAVE);
+        linea(`${textoAccion(f.accion)} · ${f.rol}${f.unidad ? ` · ${f.unidad}` : ""}`, REGULAR, 6.6, SUAVE);
+        linea(f.pendiente ? "Pendiente de firma" : `Firmado electrónicamente el ${f.fecha ?? ""}`, f.pendiente ? CURSIVA : REGULAR, 6.6, f.pendiente ? "#9a5b00" : VERDE);
+        if (y > maxY) maxY = y;
+      });
+      conFirmas._firmasDibujadas = true;
+      return;
+    }
+    doc.moveTo(x, yLinea).lineTo(x + ancho, yLinea).lineWidth(0.8).stroke(TINTA);
+    doc.font(REGULAR).fontSize(8).fillColor(SUAVE);
+    doc.text(sanearParaFuente(textoDe(c)), x, yLinea + 5, { width: ancho, align: "center" });
+    if (doc.y > maxY) maxY = doc.y;
+  });
+  doc.y = maxY + 6;
+  doc.x = MARGEN;
+  doc.fillColor(TINTA);
+}
+
 function dibujarFirmas(doc: Doc, nodo: Nodo): void {
   const conFirmas = doc as DocConFirmas;
+  if (/\bfirmas-anexo\b/.test(nodo.clase)) return dibujarFirmasAnexo(doc, nodo);
   if (conFirmas._firmasCircuito?.length) {
     if (!conFirmas._firmasDibujadas) dibujarFirmasCircuito(doc, conFirmas._firmasCircuito);
     conFirmas._firmasDibujadas = true;

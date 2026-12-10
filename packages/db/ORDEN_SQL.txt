@@ -193,6 +193,7 @@ align_roles_comerciales_1012.sql
 align_roles_demo_1012.sql            demo
 align_originales_idic_1012.sql
 align_firmas_calibracion_1012.sql
+align_ajustes_plantillas_1012.sql
 align_cierre_permisos.sql
 align_ad_0212.sql
 align_gestor_sistema_0212.sql

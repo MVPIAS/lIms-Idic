@@ -236,6 +236,13 @@ export const ESTILOS_DOCUMENTO = `
   .firmas-e .firma b { color:var(--tinta); font-size:11px; }
   .firmas-e .img-firma { max-height:46px; max-width:150px; object-fit:contain; }
   .firmas-e .pend { color:#9a5b00; font-style:italic; }
+  .firmas-anexo { margin-top:30px; justify-content:center; }
+  .firmas-anexo .firma-centro { flex:0 0 46%; }
+  .firma-e { display:flex; flex-direction:column; align-items:center; }
+  .firma-e .linea { height:0; width:100%; margin:4px 0 5px; }
+  .firma-e b { color:var(--tinta); font-size:11px; }
+  .firma-e .img-firma { max-height:46px; max-width:150px; object-fit:contain; }
+  .firma-e .pend { color:#9a5b00; font-style:italic; }
   .aviso-estado { border:1.5px solid #9a5b00; color:#7a4700; background:#fff7e6; padding:7px 10px;
                   font-weight:600; font-size:11px; margin-bottom:14px; text-align:center; }
   .salto-pagina { page-break-before:always; break-before:page; height:0; margin:28px -42px 30px; border-top:2px dashed var(--linea); }
@@ -329,9 +336,9 @@ export function avisoEstado(sello: Sello): string | null {
   }
 }
 
-/** Bloque HTML con las firmas del circuito (presentación, fuera de lo sellado). */
-export function bloqueFirmasHtml(firmas: FirmaEstampada[]): string {
-  const celdas = firmas
+/** Celdas HTML de las firmas del circuito (`clase` de cada celda). */
+function celdasFirmasHtml(firmas: FirmaEstampada[], clase = "firma"): string {
+  return firmas
     .map((f) => {
       const img =
         f.imagen && /^image\/(png|jpeg)$/.test(f.imagen.mime) && /^[A-Za-z0-9+/=]+$/.test(f.imagen.data)
@@ -340,7 +347,7 @@ export function bloqueFirmasHtml(firmas: FirmaEstampada[]): string {
       const estado = f.pendiente
         ? `<span class="pend">Pendiente de firma</span>`
         : `<span class="fecha">${escapar(f.fecha ?? "")}</span>`;
-      return `<div class="firma">${img}<span class="linea"></span>
+      return `<div class="${clase}">${img}<span class="linea"></span>
         <b>${escapar(f.nombre ?? "")}</b>
         ${f.cargo ? `<span>${escapar(f.cargo)}</span>` : ""}
         <span>${escapar(textoAccion(f.accion))} · ${escapar(f.rol)}${f.unidad ? ` · ${escapar(f.unidad)}` : ""}</span>
@@ -348,8 +355,22 @@ export function bloqueFirmasHtml(firmas: FirmaEstampada[]): string {
         ${estado}</div>`;
     })
     .join("");
-  return `<div class="firmas firmas-e">${celdas}</div>`;
 }
+
+/** Bloque HTML con las firmas del circuito (presentación, fuera de lo sellado). */
+export function bloqueFirmasHtml(firmas: FirmaEstampada[]): string {
+  return `<div class="firmas firmas-e">${celdasFirmasHtml(firmas)}</div>`;
+}
+
+/**
+ * Hueco del circuito dentro de un formulario con varios espacios de firma
+ * (IDIC-PG09-Anexo06-02: Jefe de la Sección Certificación de la Conformidad,
+ * Jefe de la Sucursal o Delegación y Subdirector BPCH). La plantilla marca con
+ * `firma-circuito` el espacio que firma electrónicamente el circuito; los demás
+ * espacios (`firmas-anexo`) quedan como líneas en blanco, como en el formulario
+ * impreso. Sin el hueco, las firmas del circuito sustituyen el bloque «firmas».
+ */
+const RE_HUECO_CIRCUITO = /<div class="firma firma-circuito">[\s\S]*?<\/div>/;
 
 /** Bloque de firmas de las plantillas por defecto (líneas vacías). */
 const RE_BLOQUE_FIRMAS = /<div class="firmas">(?:\s*<div class="firma">[\s\S]*?<\/div>)*\s*<\/div>/;
@@ -361,6 +382,7 @@ const RE_BLOQUE_FIRMAS = /<div class="firmas">(?:\s*<div class="firma">[\s\S]*?<
  */
 export function cuerpoConFirmas(cuerpo: string, firmas: FirmaEstampada[] | undefined): string {
   if (!firmas || !firmas.length) return cuerpo;
+  if (RE_HUECO_CIRCUITO.test(cuerpo)) return cuerpo.replace(RE_HUECO_CIRCUITO, () => celdasFirmasHtml(firmas, "firma firma-e"));
   const plantilla = RE_BLOQUE_FIRMAS.exec(cuerpo)?.[0] ?? "";
   // La leyenda de la plantilla («Por orden del Director del IDIC», Anexo 02-02) se
   // conserva en la firma que oficializa (o en la última) del bloque del circuito.

@@ -304,6 +304,8 @@ export const adminApi = {
   /** Cambios de la matriz en una sola operación con su motivo: deja una versión por cadena. */
   cambiosFirmas: (d: { motivo: string; crear?: ReglaInput[]; actualizar?: { id: string; datos: ReglaInput }[]; eliminar?: string[] }) =>
     post<{ ok: boolean }>("/firmas-matriz/cambios", d),
+  /** Pasos de firma que hoy nadie activo puede firmar (aviso de la matriz). Solo lectura. */
+  firmasSinFirmante: () => get<{ aviso: string; data: PasoSinFirmante[] }>("/firmas-matriz/sin-firmante"),
   resolverFirmas: (tipoDocumento: string, unidadId: string) =>
     get<any>(`/firmas-matriz/resolver${qs({ tipoDocumento, unidadId })}`).then((x) => adaptarResolver(x)),
 
@@ -440,6 +442,21 @@ export const TIPOS_DOCUMENTO: { value: TipoDocumento; label: string; corto: stri
   { value: "INFORME_PERICIAL", label: "Informe técnico pericial (D11)", corto: "Inf. pericial" },
   { value: "NOTA_NO_CONFORMIDAD", label: "Nota de no conformidad (D11)", corto: "Nota NC" },
 ];
+/** Paso de la matriz sin ninguna persona activa que pueda firmarlo (GET /firmas-matriz/sin-firmante). */
+export interface PasoSinFirmante {
+  tipoDocumento: string;
+  unidad: { id: string; codigo: string; nombre: string } | null;
+  origen: "UNIDAD" | "DEFECTO";
+  unidadRegla: { id: string; codigo: string; nombre: string } | null;
+  reglaId: string;
+  orden: number;
+  accion: string;
+  obligatorio: boolean;
+  rol: { codigo: string; nombre: string };
+  unidadPaso: { id: string; codigo: string; nombre: string } | null;
+  motivo: string;
+}
+
 export const TIPO_DOCUMENTO = Object.fromEntries(TIPOS_DOCUMENTO.map((t) => [t.value, t])) as Record<TipoDocumento, (typeof TIPOS_DOCUMENTO)[number]>;
 
 export const ACCIONES_FIRMA: { value: AccionFirma; label: string; verbo: string; icono: string; color: string }[] = [

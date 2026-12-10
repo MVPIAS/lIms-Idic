@@ -221,3 +221,41 @@ describe("tablas del 15-10 de Textil y LCC (EP-03 3.4, BL-206)", () => {
     expect(completar("<h1>IVC</h1><div class=\"firmas\"></div>", cfgTipo("IVC"))).toContain("{{producto_terminado}}");
   });
 });
+
+describe("bloques · columna de incertidumbre (LEM, 10-12-2026)", () => {
+  const datos = [
+    r({ ensayo: "Cota A", unidad: "mm", valorNumerico: 12.5, incertidumbre: "± 0,02 mm" }),
+    r({ ensayo: "Cota B", unidad: "mm", valorNumerico: 8.1, incertidumbre: null }),
+  ];
+
+  it("sin la opción no hay columna (aunque el ensayo la tenga capturada)", () => {
+    const cfg = configPorTipo("CERTIFICADO");
+    const html = bloqueResultados(armarInforme(datos, cfg, "solo_resultados"), cfg);
+    expect(html).not.toContain("Incertidumbre");
+    expect(html).not.toContain("0,02 mm");
+  });
+
+  it("con la opción: columna tras el resultado, el valor capturado tal cual y «—» si no hay", () => {
+    const cfg = configEfectiva("CERTIFICADO", { columnaIncertidumbre: true, etiquetas: { incertidumbre: "U (k=2)" } });
+    const html = bloqueResultados(armarInforme(datos, cfg, "solo_resultados"), cfg);
+    expect(html).toContain("<th>Resultado</th><th>U (k=2)</th>");
+    expect(html).toContain("<td>12,5</td><td>± 0,02 mm</td>");
+    expect(html).toContain("<td>8,1</td><td>—</td>");
+  });
+
+  it("la incertidumbre es dato del laboratorio: se escapa", () => {
+    const cfg = configEfectiva("CERTIFICADO", { columnaIncertidumbre: true });
+    const html = bloqueResultados(armarInforme([r({ ensayo: "Cota", valorNumerico: 1, incertidumbre: "<b>0,1</b>" })], cfg, "solo_resultados"), cfg);
+    expect(html).toContain("&lt;b&gt;0,1&lt;/b&gt;");
+  });
+});
+
+describe("completarCuerpo · formulario con varios espacios de firma", () => {
+  it("los bloques que faltan van antes del primer bloque de firmas aunque lleve otra clase", () => {
+    const cfg = configPorTipo("I.TECNICO");
+    const cuerpo = `<h1>Reporte</h1><div class="firmas firmas-anexo"><div class="firma"><span class="linea"></span>A</div></div>`;
+    const out = completarCuerpo(cuerpo, cfg);
+    expect(out.indexOf("{{referencias}}")).toBeLessThan(out.indexOf('<div class="firmas firmas-anexo">'));
+    expect(out).toContain('<div class="firmas firmas-anexo">');
+  });
+});

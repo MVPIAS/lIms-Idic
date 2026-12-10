@@ -14,6 +14,10 @@
  *     Otros (I.V.C. de Alimentos: «Ausencia» va en «Otros») y modalidad por
  *     defecto de la plantilla (el Informe de Ensayos de Alimentos imprime solo
  *     resultados; quien emite puede elegir otra).
+ *   · (10-12-2026) columna «Incertidumbre» elegible (la capturada por ensayo;
+ *     quien emite puede activarla o quitarla) y columna del Certificado de
+ *     control BPCH: «Nº de fallas» (recomendado, como los certificados reales)
+ *     o el resultado medido.
  *
  * El valor efectivo = valores por defecto del TIPO de plantilla + lo que la
  * plantilla guarde. Funciones PURAS: config-informe.spec.ts.
@@ -32,6 +36,8 @@ const Etiquetas = z
     maximo: z.string().trim().min(1).max(40),
     muestra: z.string().trim().min(1).max(40),
     otros: z.string().trim().min(1).max(40),
+    incertidumbre: z.string().trim().min(1).max(40),
+    fallas: z.string().trim().min(1).max(40),
   })
   .partial();
 
@@ -75,6 +81,15 @@ export const ConfigInformeSchema = z
     seccionesSinMetodo: z.array(z.string().trim().min(1).max(60)).max(20),
     /** Tabla «Verificación del producto terminado» (ítems defectuosos), solo IVC. */
     productoTerminado: z.boolean(),
+    /** Columna con la incertidumbre capturada por ensayo (LEM: elegible al emitir). */
+    columnaIncertidumbre: z.boolean(),
+    /**
+     * Columna del Certificado de control BPCH ({{tabla_control}}): «fallas» =
+     * número de fallas frente al parámetro de control (recomendado; los
+     * paramétricos llevan 0/1 y una nota con el valor medido); «resultado» =
+     * el valor informado del ensayo.
+     */
+    columnaControl: z.enum(["fallas", "resultado"]),
   })
   .partial()
   .strict();
@@ -102,6 +117,8 @@ export interface ConfigInforme {
     maximo: string;
     muestra: string;
     otros: string;
+    incertidumbre: string;
+    fallas: string;
   };
   columnasRequisito: "texto" | "min_max" | "min_max_otros";
   modalidadPorDefecto: "sugerida" | "cumplimiento" | "solo_resultados";
@@ -111,6 +128,8 @@ export interface ConfigInforme {
   seccionesConSello: string[];
   seccionesSinMetodo: string[];
   productoTerminado: boolean;
+  columnaIncertidumbre: boolean;
+  columnaControl: "fallas" | "resultado";
 }
 
 /** Texto fijo de la conclusión del IVC y del informe de Textil / LCC. */
@@ -138,6 +157,8 @@ const BASE: ConfigInforme = {
     maximo: "Máximo",
     muestra: "Muestra",
     otros: "Otros",
+    incertidumbre: "Incertidumbre",
+    fallas: "Nº de fallas",
   },
   columnasRequisito: "texto",
   modalidadPorDefecto: "sugerida",
@@ -147,6 +168,8 @@ const BASE: ConfigInforme = {
   seccionesConSello: [],
   seccionesSinMetodo: [],
   productoTerminado: false,
+  columnaIncertidumbre: false,
+  columnaControl: "fallas",
 };
 
 /** Secciones del 15-10 (LABORATORIO TEXTIL.docx) que comparten el IE PG09 Anexo 02-02 y el IVC. */
@@ -197,4 +220,14 @@ export function configEfectiva(tipo: string | null | undefined, guardada: unknow
   }
   const etiquetas = { ...base.etiquetas, ...((limpia.etiquetas as object) ?? {}) };
   return { ...base, ...(limpia as Partial<ConfigInforme>), etiquetas };
+}
+
+/**
+ * Formato con lo que elige quien emite (datos del documento): la columna de
+ * incertidumbre se puede activar o quitar en un documento concreto sin cambiar
+ * la plantilla. Sin elección (null / undefined) rige la de la plantilla.
+ */
+export function configDelDocumento(cfg: ConfigInforme, eleccion: { incertidumbre?: boolean | null } | null | undefined): ConfigInforme {
+  const inc = eleccion?.incertidumbre;
+  return typeof inc === "boolean" && inc !== cfg.columnaIncertidumbre ? { ...cfg, columnaIncertidumbre: inc } : cfg;
 }
