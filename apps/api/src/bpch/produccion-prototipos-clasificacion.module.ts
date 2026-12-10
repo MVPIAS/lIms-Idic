@@ -8,6 +8,7 @@ import { AlcanceService } from "../rbac/alcance.service";
 import { ClienteModule } from "../cliente/cliente.module";
 import { PlantillaRenderModule } from "../plantilla-render/plantilla-render.module";
 import { OtDesdeProcesoService } from "./ot-desde-proceso.service";
+import { BpchPnPlantillasFuentes } from "./plantillas-fijas-bpch";
 import { ClasificacionController } from "./clasificacion/clasificacion.controller";
 import { ClasificacionService } from "./clasificacion/clasificacion.service";
 import { ProduccionNacionalController } from "./produccion-nacional/produccion-nacional.controller";
@@ -84,6 +85,6 @@ export class OrigenOtBpchController {
 @Module({
   imports: [ClienteModule, PlantillaRenderModule, FlujoRealModule],
   controllers: [ClasificacionController, ProduccionNacionalController, PrototiposController, OrigenOtBpchController, RevisionDocumentalController, RequerimientoSucursalController],
-  providers: [OtDesdeProcesoService, ClasificacionService, ProduccionNacionalService, PrototiposService, RevisionDocumentalService, RequerimientoSucursalService],
+  providers: [OtDesdeProcesoService, ClasificacionService, ProduccionNacionalService, PrototiposService, RevisionDocumentalService, RequerimientoSucursalService, BpchPnPlantillasFuentes],
 })
 export class BpchProduccionPrototiposClasificacionModule {}

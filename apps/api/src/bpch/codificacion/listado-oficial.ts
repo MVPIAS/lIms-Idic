@@ -93,7 +93,8 @@ export function agruparListado(productos: ProductoListado[], tipo: TipoListado):
     });
 }
 
-const coma = (n: number | null) => (n == null ? "" : n.toFixed(2).replace(".", ","));
+export const comaListado = (n: number | null) => (n == null ? "" : n.toFixed(2).replace(".", ","));
+const coma = comaListado;
 const letraEstado = (e: string) => (e === "EN_RECESO" ? "R" : "V");
 
 /** Cuerpo HTML del listado (lo imprime el motor de PDF del LIMS: membrete, tablas y firmas). */
@@ -102,11 +103,33 @@ export const FIRMA_LISTADO = "Subdirector BPCH";
 /** Nota de remisión del listado (BPCH-12). */
 export const NOTA_REMISION_LISTADO = "Se remite a la DGMN mediante oficio firmado por el Director del IDIC.";
 
+/** Grupos y familias de un fabricante con sus tablas (bloque {{grupos}} de la plantilla SIS-BPCH-LISTADO). */
+export function htmlGruposListado(s: SeccionFabricante, tipo: TipoListado): string {
+  const col = tipo === "SUSTANCIAS_QUIMICAS" ? "SQN" : "PTN/PIN";
+  const eq = tipo === "SUSTANCIAS_QUIMICAS" ? "EQ. 60 %" : "EQ.DIN 60 %";
+  const partes: string[] = [];
+  for (const g of s.grupos) {
+    partes.push(`<h2>${escapeHtml(g.grupo)} · ${g.total} elemento(s)</h2>`);
+    for (const f of g.familias) {
+      const filas = f.productos
+        .map(
+          (p) =>
+            `<tr><td>${escapeHtml(p.cnc)}</td><td>${escapeHtml(p.claseDivisionUn ?? "")}</td><td>${escapeHtml(p.numeroUn ?? "")}</td>` +
+            `<td>${coma(p.eqDin60)}</td><td>${escapeHtml(p.ptnPin ?? "")}</td><td>${escapeHtml(p.producto)}</td><td>${letraEstado(p.estado)}</td></tr>`,
+        )
+        .join("");
+      partes.push(`<h3>${escapeHtml(f.familia)}</h3>
+<table class="resultados"><thead><tr><th>Código asignado al elemento</th><th>Div. NU</th><th>Nº NU</th><th>${eq}</th><th>${col}</th><th>Producto</th><th>Estado</th></tr></thead>
+<tbody>${filas}</tbody></table>
+<p>Total de elementos de la familia: ${f.productos.length}</p>`);
+    }
+  }
+  return partes.join("\n");
+}
+
 export function htmlListado(secciones: SeccionFabricante[], tipo: TipoListado, fechaEdicion: string, firmas: { subdirector: string } = { subdirector: FIRMA_LISTADO }): string {
   const fecha = fechaEdicion.split("-").reverse().join("-");
   const total = secciones.reduce((s, x) => s + x.total, 0);
-  const col = tipo === "SUSTANCIAS_QUIMICAS" ? "SQN" : "PTN/PIN";
-  const eq = tipo === "SUSTANCIAS_QUIMICAS" ? "EQ. 60 %" : "EQ.DIN 60 %";
   const partes: string[] = [];
   secciones.forEach((s, i) => {
     if (i > 0) partes.push(`<div class="salto-pagina"></div>`);
@@ -123,22 +146,7 @@ export function htmlListado(secciones: SeccionFabricante[], tipo: TipoListado, f
   <tr><th>Fabricante</th><td>${escapeHtml(s.fabricante)}</td><th>R.U.T.</th><td>${escapeHtml(s.rut ?? "—")}</td></tr>
   <tr><th>Total de elementos del listado</th><td>${s.total}</td><th>Total del documento</th><td>${total}</td></tr>
 </table>`);
-    for (const g of s.grupos) {
-      partes.push(`<h2>${escapeHtml(g.grupo)} · ${g.total} elemento(s)</h2>`);
-      for (const f of g.familias) {
-        const filas = f.productos
-          .map(
-            (p) =>
-              `<tr><td>${escapeHtml(p.cnc)}</td><td>${escapeHtml(p.claseDivisionUn ?? "")}</td><td>${escapeHtml(p.numeroUn ?? "")}</td>` +
-              `<td>${coma(p.eqDin60)}</td><td>${escapeHtml(p.ptnPin ?? "")}</td><td>${escapeHtml(p.producto)}</td><td>${letraEstado(p.estado)}</td></tr>`,
-          )
-          .join("");
-        partes.push(`<h3>${escapeHtml(f.familia)}</h3>
-<table class="resultados"><thead><tr><th>Código asignado al elemento</th><th>Div. NU</th><th>Nº NU</th><th>${eq}</th><th>${col}</th><th>Producto</th><th>Estado</th></tr></thead>
-<tbody>${filas}</tbody></table>
-<p>Total de elementos de la familia: ${f.productos.length}</p>`);
-      }
-    }
+    partes.push(htmlGruposListado(s, tipo));
     partes.push(`<div class="firmas">
   <div class="firma"><span class="linea"></span>${escapeHtml(firmas.subdirector)}</div>
 </div>

@@ -32,7 +32,15 @@ import { revisarBateria } from "../comun/bateria";
 import { preMontoCl } from "../../common/monto-cl";
 import { valoresCategoria } from "../../common/parametros-r4d";
 import { defConfigurable } from "../../catalogo/parametro-configurable";
-import { documentoTasa, pdfDocumentoTasa, textoReparto, type DatosDocumentosTasa, type TipoDocumentoTasa } from "./documentos-tasa";
+import { cuerpoCartaCliente, cuerpoComunicacionBreve, documentoTasa, pdfDocumentoTasa, textoReparto, type DatosDocumentosTasa, type TipoDocumentoTasa } from "./documentos-tasa";
+import { cuerpoFijo } from "../../plantillas-fijas/version-fija";
+import { DEF_TASA_CB, contextoTasa } from "../../plantillas-fijas/docs/tasa-cb";
+import { DEF_TASA_CARTA } from "../../plantillas-fijas/docs/tasa-carta";
+
+/** Formato fijo del código de la CB o de la carta (respaldo de la plantilla). */
+export function cuerpoTasaFijo(tipo: TipoDocumentoTasa, d: DatosDocumentosTasa): string {
+  return tipo === "comunicacion-breve" ? cuerpoComunicacionBreve(d) : cuerpoCartaCliente(d);
+}
 import { documentoCompleto } from "../../plantilla-render/plantilla-defecto";
 
 /** Monto que la pantalla puede mandar como número o como texto chileno («184.500»): F001. */
@@ -1179,9 +1187,32 @@ export class InternacionBpchService {
   /** Comunicación Breve o carta al cliente de la tasa, en HTML o PDF. */
   async documentoTasa(req: any, id: string, tipo: TipoDocumentoTasa, formato: "html" | "pdf") {
     const d = await this.datosDocumentosTasa(req, id);
-    if (formato === "pdf") return pdfDocumentoTasa(tipo, d);
-    const x = documentoTasa(tipo, d);
+    // Plantilla del repositorio (SIS-TASA-CB / SIS-TASA-CARTA); sin vigente, el formato fijo.
+    const def = tipo === "comunicacion-breve" ? DEF_TASA_CB : DEF_TASA_CARTA;
+    const { cuerpo } = await cuerpoFijo(this.prisma, tenantDe(req), def, () => contextoTasa(d), () => cuerpoTasaFijo(tipo, d), {
+      entidadId: id,
+      usuarioId: req?.user?.sub ?? null,
+    });
+    if (formato === "pdf") return pdfDocumentoTasa(tipo, d, cuerpo);
+    const x = documentoTasa(tipo, d, cuerpo);
     return { html: documentoCompleto(x.cuerpo, x.sello, x.titulo) };
+  }
+
+  /** Datos de la CB o de la carta para la vista previa de su plantilla (mismo alcance que la emisión). */
+  async datosDocumentoTasaPrevia(req: any, id: string) {
+    return this.datosDocumentosTasa(req, id);
+  }
+
+  /** Internaciones con tasa calculada, para elegir una en la vista previa de la plantilla. */
+  async internacionesConTasa(req: any): Promise<{ id: string; etiqueta: string; unidadId: string | null }[]> {
+    const filas = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT i.id::text AS id, i.numero, i.unidad_inspeccion_id::text AS "unidadId", cl.razon_social AS cliente
+         FROM bpch_internacion i LEFT JOIN cliente cl ON cl.id = i.cliente_id
+        WHERE i.tenant_id = $1::uuid AND i.sujeta_tasa AND EXISTS (SELECT 1 FROM calculo_tasa_internacion t WHERE t.internacion_id = i.id)
+        ORDER BY i.created_at DESC LIMIT 60`,
+      tenantDe(req),
+    );
+    return filas.map((f) => ({ id: f.id, etiqueta: `${f.numero} · ${f.cliente ?? "sin cliente"}`, unidadId: f.unidadId }));
   }
 
   /* --------------------------------------------------- Codificación Única --- */

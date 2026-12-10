@@ -75,13 +75,17 @@ export interface TextosCartaTasa {
 }
 
 /** dd-mm-aaaa de una fecha de calendario (sin moverla de día). */
-const dia = (f: string | null | undefined) => (f ? fechaCorta(new Date(`${String(f).slice(0, 10)}T00:00:00.000Z`)) : "—");
-const usd = (v: number) => `US$ ${Number(v || 0).toLocaleString("es-CL", { maximumFractionDigits: 2 })}`;
-const tc = (v: number) => Number(v || 0).toLocaleString("es-CL", { maximumFractionDigits: 4 });
+export const diaTasa = (f: string | null | undefined) => (f ? fechaCorta(new Date(`${String(f).slice(0, 10)}T00:00:00.000Z`)) : "—");
+export const usdTasa = (v: number) => `US$ ${Number(v || 0).toLocaleString("es-CL", { maximumFractionDigits: 2 })}`;
+export const tcTasa = (v: number) => Number(v || 0).toLocaleString("es-CL", { maximumFractionDigits: 4 });
 const txt = (v: string | null | undefined) => (String(v ?? "").trim() ? esc(v) : "—");
+const dia = diaTasa;
+const usd = usdTasa;
+const tc = tcTasa;
 /** «Fact. Nº 123 de Emisor» · solo lo que haya. */
-const factura = (numero: string | null, emisor: string | null) =>
+export const facturaTasa = (numero: string | null, emisor: string | null) =>
   [numero?.trim() ? `Fact. Nº ${numero.trim()}` : "", emisor?.trim() ? `de ${emisor.trim()}` : ""].filter(Boolean).join(" ") || "—";
+const factura = facturaTasa;
 
 /** Nombre del centro de costo de una partida: «Sucursal» lleva el nombre de la unidad que atendió. */
 export function nombreCentro(p: PartidaReparto, unidad: { codigo: string; nombre: string }): string {
@@ -115,7 +119,8 @@ function firma(cargo: string): string {
 }
 
 /** Cuerpo de la Comunicación Breve del cálculo de la tasa. */
-export function cuerpoComunicacionBreve(d: DatosDocumentosTasa): string {
+/** Filas de la tabla del cálculo (las condicionales según los gastos que haya). */
+export function filasCalculoTasa(d: DatosDocumentosTasa): string[] {
   const c = d.calculo;
   const filas: string[] = [
     `<tr><td>A</td><td>CIF declarado</td><td>${esc(usd(c.cifUsd))} × tipo de cambio ${esc(tc(c.paridad))}</td><td class="num">${clp(c.cifClp)}</td></tr>`,
@@ -130,13 +135,29 @@ export function cuerpoComunicacionBreve(d: DatosDocumentosTasa): string {
   filas.push(`<tr><td></td><td><b>Total base de cálculo</b></td><td></td><td class="num"><b>${clp(c.baseCalculo)}</b></td></tr>`);
   filas.push(`<tr><td></td><td>% afecto</td><td>${esc(porcentajeChile(c.pctAfecto))}</td><td class="num">${clp(c.baseAfecta)}</td></tr>`);
   filas.push(`<tr><td></td><td><b>TOTAL A CANCELAR</b> (tasa ${esc(porcentajeChile(c.tasaPct))}, exenta de IVA)</td><td></td><td class="num"><b>${clp(c.tasa)}</b></td></tr>`);
+  return filas;
+}
 
-  const certs = d.certificados.length
+/** Filas de los certificados de control de la resolución. */
+export function filasCertificadosTasa(d: DatosDocumentosTasa): string {
+  return d.certificados.length
     ? d.certificados.map((x) => `<tr><td>${esc(x.numero)}</td><td>${esc(x.condicion)}</td></tr>`).join("")
     : '<tr><td class="vacio" colspan="2">Aún no hay certificados oficiales asociados a la resolución.</td></tr>';
-  const reparto = d.reparto
+}
+
+/** Filas del reparto por centro de costo (sin la fila del total). */
+export function filasRepartoTasa(d: DatosDocumentosTasa): string {
+  return d.reparto
     .map((p) => `<tr><td>${esc(nombreCentro(p, d.unidad))}</td><td class="num">${esc(porcentajeChile(p.pct))}</td><td class="num">${clp(p.monto)}</td></tr>`)
     .join("");
+}
+
+export function cuerpoComunicacionBreve(d: DatosDocumentosTasa): string {
+  const c = d.calculo;
+  const filas = filasCalculoTasa(d);
+
+  const certs = filasCertificadosTasa(d);
+  const reparto = filasRepartoTasa(d);
   const total = d.reparto.reduce((s, p) => s + p.monto, 0);
 
   return `${membrete("Comunicación Breve", d.otCodigo, "Departamento Comercial")}
@@ -207,8 +228,8 @@ ${firma(d.textos.firmaCargo)}`;
 export type TipoDocumentoTasa = "comunicacion-breve" | "carta-cliente";
 
 /** Cuerpo, sello (sin código de verificación: no es un documento sellado del LIMS) y título. */
-export function documentoTasa(tipo: TipoDocumentoTasa, d: DatosDocumentosTasa) {
-  const cuerpo = tipo === "comunicacion-breve" ? cuerpoComunicacionBreve(d) : cuerpoCartaCliente(d);
+export function documentoTasa(tipo: TipoDocumentoTasa, d: DatosDocumentosTasa, cuerpoElegido?: string) {
+  const cuerpo = cuerpoElegido ?? (tipo === "comunicacion-breve" ? cuerpoComunicacionBreve(d) : cuerpoCartaCliente(d));
   const nombre = tipo === "comunicacion-breve" ? "Comunicación Breve" : "Carta al cliente";
   const sello: Sello = {
     numero: `${d.otCodigo} · ${nombre} · tasa de internación`,
@@ -222,7 +243,7 @@ export function documentoTasa(tipo: TipoDocumentoTasa, d: DatosDocumentosTasa) {
   return { cuerpo, sello, titulo: `${nombre} ${d.otCodigo} · tasa de internación`, archivo };
 }
 
-export async function pdfDocumentoTasa(tipo: TipoDocumentoTasa, d: DatosDocumentosTasa): Promise<{ buffer: Buffer; nombre: string }> {
-  const x = documentoTasa(tipo, d);
+export async function pdfDocumentoTasa(tipo: TipoDocumentoTasa, d: DatosDocumentosTasa, cuerpoElegido?: string): Promise<{ buffer: Buffer; nombre: string }> {
+  const x = documentoTasa(tipo, d, cuerpoElegido);
   return { buffer: await generarPdf(x.cuerpo, x.sello, x.titulo), nombre: `${x.archivo}.pdf` };
 }

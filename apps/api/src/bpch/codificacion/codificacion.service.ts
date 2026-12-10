@@ -1,4 +1,4 @@
-import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import { PrismaService } from "../../common/prisma.service";
 import { createHash } from "node:crypto";
@@ -6,7 +6,9 @@ import { Sql, tenantDe, usuarioDe } from "../comun/bpch-comun.service";
 import { codigoCuAjeno, faltantesInscripcionCu } from "../prototipos/reglas-prototipo";
 import { generarPdf } from "../../plantilla-render/pdf.renderer";
 import { hoyChile } from "../../common/fecha-chile";
-import { FIRMA_LISTADO, TIPOS_LISTADO, agruparListado, entraEnListado, htmlListado, xlsxListado, type TipoListado } from "./listado-oficial";
+import { FIRMA_LISTADO, TIPOS_LISTADO, agruparListado, entraEnListado, xlsxListado, type TipoListado } from "./listado-oficial";
+import { registrarUsoPlantilla, versionesFijas } from "../../plantillas-fijas/version-fija";
+import { DEF_BPCH_LISTADO, elegirListado } from "../../plantillas-fijas/docs/bpch-listado";
 import {
   ESTADOS_CODIFICACION,
   LISTADOS_CODIFICACION,
@@ -99,6 +101,8 @@ const DESDE = `FROM bpch_codificacion c
  */
 @Injectable()
 export class CodificacionService {
+  private readonly logger = new Logger("CodificacionService");
+
   constructor(private readonly prisma: PrismaService) {}
 
   async listar(req: any, f: z.infer<typeof FiltroCodificacion>) {
@@ -165,11 +169,16 @@ export class CodificacionService {
     if (!total) throw new ConflictException("No hay productos en ese listado para el fabricante indicado.");
     const base = `listado_${d.listado.toLowerCase()}_${(d.fabricante?.trim() || "todos").replace(/[^A-Za-z0-9]+/g, "_").slice(0, 40)}_${d.fechaEdicion}`;
     let contenido: Buffer;
+    let versionUsada: { id: string } | null = null;
     if (formato === "xlsx") contenido = xlsxListado(secciones);
     else {
       // BPCH-12 / BPCH-46 (respuesta IDIC 17-11-2026): firma solo el Subdirector
       // BPCH (Jefe del Departamento); va a la DGMN por oficio del Director.
-      const cuerpo = htmlListado(secciones, d.listado, d.fechaEdicion, { subdirector: FIRMA_LISTADO });
+      // Plantilla del repositorio (SIS-BPCH-LISTADO, una hoja por fabricante); sin vigente, el formato fijo.
+      const elegido = elegirListado(await versionesFijas(this.prisma, tenantId, DEF_BPCH_LISTADO.clave), secciones, d.listado, d.fechaEdicion, { subdirector: FIRMA_LISTADO });
+      for (const a of elegido.avisos) this.logger.warn(a);
+      versionUsada = elegido.version;
+      const cuerpo = elegido.cuerpo;
       const hash = createHash("sha256").update(cuerpo, "utf8").digest("hex");
       contenido = await generarPdf(
         cuerpo,
@@ -183,9 +192,9 @@ export class CodificacionService {
         `Listado de Codificación Única · ${d.fabricante?.trim() || "todos los fabricantes"}`,
       );
     }
-    await this.prisma.$executeRawUnsafe(
+    const [emision] = await this.prisma.$queryRawUnsafe<{ id: string }[]>(
       `INSERT INTO bpch_listado_emision (tenant_id, listado, fabricante, fecha_edicion, total_elementos, formato, hash_sha256, created_by)
-       VALUES ($1::uuid, $2, $3, $4::date, $5, $6, $7, $8::uuid)`,
+       VALUES ($1::uuid, $2, $3, $4::date, $5, $6, $7, $8::uuid) RETURNING id::text AS id`,
       tenantId,
       d.listado,
       d.fabricante?.trim() || null,
@@ -195,7 +204,36 @@ export class CodificacionService {
       createHash("sha256").update(contenido).digest("hex"),
       usuarioDe(req),
     );
+    // Versión de la plantilla con que se emitió el PDF (plantilla_uso).
+    if (versionUsada && emision)
+      await registrarUsoPlantilla(this.prisma, { tenantId, versionId: versionUsada.id, entidad: DEF_BPCH_LISTADO.entidad, entidadId: emision.id, usuarioId: usuarioDe(req) });
     return { contenido, nombre: `${base}.${formato}`, tipo: formato === "pdf" ? "application/pdf" : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" };
+  }
+
+  /** Emisiones en PDF del listado, para la vista previa de la plantilla SIS-BPCH-LISTADO. */
+  async emisionesParaPrevia(tenantId: string): Promise<{ id: string; etiqueta: string }[]> {
+    const filas = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT id::text AS id, listado, fabricante, to_char(fecha_edicion, 'DD-MM-YYYY') AS fecha FROM bpch_listado_emision
+        WHERE tenant_id = $1::uuid AND formato = 'pdf' ORDER BY created_at DESC LIMIT 60`,
+      tenantId,
+    );
+    return filas.map((f) => ({ id: f.id, etiqueta: `${f.listado} · ${f.fabricante ?? "todos los fabricantes"} · ${f.fecha}` }));
+  }
+
+  /**
+   * Datos de la vista previa: el listado de esa emisión con los productos de
+   * hoy. La vista previa muestra la hoja del primer fabricante.
+   */
+  async datosPreviaListado(tenantId: string, emisionId: string) {
+    const [e] = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT listado, fabricante, to_char(fecha_edicion, 'YYYY-MM-DD') AS fecha FROM bpch_listado_emision WHERE id = $1::uuid AND tenant_id = $2::uuid`,
+      emisionId,
+      tenantId,
+    );
+    if (!e) throw new NotFoundException("Emisión del listado no encontrada.");
+    const tipo = (TIPOS_LISTADO as readonly string[]).includes(e.listado) ? (e.listado as TipoListado) : "EXPLOSIVOS";
+    const secciones = agruparListado(await this.productosListado(tenantId, tipo, e.fabricante), tipo);
+    return { tipo, fechaEdicion: e.fecha as string, fabricante: e.fabricante as string | null, secciones };
   }
 
   async emisionesListado(req: any) {

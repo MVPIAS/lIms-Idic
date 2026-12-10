@@ -12,7 +12,9 @@ import { documentoCompleto, type Sello } from "../../plantilla-render/plantilla-
 import { generarPdf } from "../../plantilla-render/pdf.renderer";
 import { OtDesdeProcesoService } from "../ot-desde-proceso.service";
 import { ClasificacionService } from "../clasificacion/clasificacion.service";
-import { cuerpoInformeTecnico } from "./documento-informe-tecnico";
+import { contextoInformeTecnico, cuerpoInformeTecnico, type DatosInformeTecnico } from "./documento-informe-tecnico";
+import { cuerpoFijo, registrarUsoPlantilla } from "../../plantillas-fijas/version-fija";
+import { DEF_PN_INFORME_TECNICO } from "../../plantillas-fijas/docs/pn-informe-tecnico";
 import { urlVerificacionBase } from "../../common/url-verificacion";
 import { avisarGestor } from "../../common/eventos";
 import { registrarFuenteDocumental } from "../../documentos/registro-documental.service";
@@ -1263,6 +1265,52 @@ export class ProduccionNacionalService {
     return this.correlacion(tenantId, id);
   }
 
+  /** Datos del informe técnico (emisión y vista previa de la plantilla SIS-PN-INF-TEC). */
+  private datosInformeTecnico(c: any, o: any, calc: { filas: any[] }, numero: string, ahora: Date, elaboro: string): DatosInformeTecnico {
+    return {
+      numero,
+      fecha: fmtFecha(ahora),
+      fabricante: o.cliente_nombre,
+      rut: o.cliente_rut,
+      raf: o.raf_numero,
+      linea: o.raf_tipo_linea === "MOVIL" ? "Móvil (camión fábrica)" : "Fija",
+      oc: o.numero,
+      anio: o.anio,
+      periodo: `${fmtFecha(c.periodo_desde)} a ${fmtFecha(c.periodo_hasta)}`,
+      relacionVentas: [c.relacion_ventas_ref, c.relacion_ventas_at ? fmtFecha(c.relacion_ventas_at) : ""].filter(Boolean).join(" · "),
+      conforme: c.conforme === true,
+      observaciones: c.observaciones ?? "",
+      requerimientoSucursal: c.requerimiento_sucursal ?? "",
+      respuestaSucursal: c.respuesta_sucursal ?? "",
+      responde: c.responde_requerimiento,
+      solicitudDgmn: c.solicitud_dgmn ?? "",
+      respuestaDgmn: c.respuesta_dgmn ?? "",
+      propuestaTecnica: c.propuesta_tecnica ?? "",
+      elaboro,
+      filas: calc.filas,
+    };
+  }
+
+  /** Correlaciones recientes para la vista previa de la plantilla. */
+  async correlacionesParaPrevia(tenantId: string): Promise<{ id: string; etiqueta: string }[]> {
+    const filas = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT c.id::text AS id, c.estado, c.informe_numero, o.numero AS oc, cl.razon_social AS cliente
+         FROM bpch_pn_correlacion c JOIN bpch_oc_operativa o ON o.id = c.oc_id LEFT JOIN cliente cl ON cl.id = o.cliente_id
+        WHERE c.tenant_id = $1::uuid ORDER BY c.created_at DESC LIMIT 60`,
+      tenantId,
+    );
+    return filas.map((f) => ({ id: f.id, etiqueta: `${f.informe_numero ?? "(sin emitir)"} · O/C ${f.oc} · ${f.cliente ?? ""} · ${f.estado}` }));
+  }
+
+  /** Datos de una correlación para la vista previa (Nº y fecha de hoy si aún no se emite). */
+  async datosPreviaPlantilla(tenantId: string, id: string): Promise<DatosInformeTecnico> {
+    const c = await this.correlacionFila(tenantId, id);
+    const o = await this.ocFila(tenantId, c.oc_id);
+    const calc = await this.calcularCorrelacion(c, o);
+    const elaboro = c.informe_por ? c.informe_por_nombre ?? "" : "(por emitir)";
+    return this.datosInformeTecnico(c, o, calc, c.informe_numero ?? "ITPN-BORRADOR", c.informe_at ? new Date(c.informe_at) : new Date(), elaboro);
+  }
+
   /** Emite y sella el informe técnico a DCO (ITPN-AAAA-NNNN). */
   async emitirInforme(tenantId: string, usuarioId: string | null, id: string) {
     const c = await this.correlacionFila(tenantId, id);
@@ -1282,30 +1330,14 @@ export class ProduccionNacionalService {
     if (faltan.length) throw new ConflictException(`No se puede emitir el informe técnico. ${faltan.join(" ")}`);
     const usuario = usuarioId ? await this.prisma.usuario.findUnique({ where: { id: usuarioId }, select: { nombreCompleto: true } }) : null;
     const ahora = new Date();
+    let versionUsada: { id: string } | null = null;
     await this.prisma.$transaction(async (tx) => {
       const numero = await this.comun.correlativo(tx, tenantId, "ITPN");
-      const cuerpo = cuerpoInformeTecnico({
-        numero,
-        fecha: fmtFecha(ahora),
-        fabricante: o.cliente_nombre,
-        rut: o.cliente_rut,
-        raf: o.raf_numero,
-        linea: o.raf_tipo_linea === "MOVIL" ? "Móvil (camión fábrica)" : "Fija",
-        oc: o.numero,
-        anio: o.anio,
-        periodo: `${fmtFecha(c.periodo_desde)} a ${fmtFecha(c.periodo_hasta)}`,
-        relacionVentas: [c.relacion_ventas_ref, c.relacion_ventas_at ? fmtFecha(c.relacion_ventas_at) : ""].filter(Boolean).join(" · "),
-        conforme: c.conforme === true,
-        observaciones: c.observaciones ?? "",
-        requerimientoSucursal: c.requerimiento_sucursal ?? "",
-        respuestaSucursal: c.respuesta_sucursal ?? "",
-        responde: c.responde_requerimiento,
-        solicitudDgmn: c.solicitud_dgmn ?? "",
-        respuestaDgmn: c.respuesta_dgmn ?? "",
-        propuestaTecnica: c.propuesta_tecnica ?? "",
-        elaboro: usuario?.nombreCompleto ?? "",
-        filas: calc.filas,
-      });
+      const datosDoc = this.datosInformeTecnico(c, o, calc, numero, ahora, usuario?.nombreCompleto ?? "");
+      // Plantilla del repositorio (SIS-PN-INF-TEC); sin vigente, el formato fijo. Queda sellado.
+      const elegido = await cuerpoFijo(this.prisma, tenantId, DEF_PN_INFORME_TECNICO, () => contextoInformeTecnico(datosDoc), () => cuerpoInformeTecnico(datosDoc));
+      const cuerpo = elegido.cuerpo;
+      versionUsada = elegido.version;
       const hash = createHash("sha256").update(cuerpo, "utf8").digest("hex");
       const n = await tx.$executeRawUnsafe(
         `UPDATE bpch_pn_correlacion SET estado = 'emitido', informe_numero = $2, informe_html = $3, informe_hash = $4,
@@ -1321,6 +1353,8 @@ export class ProduccionNacionalService {
       );
       if (n !== 1) throw new ConflictException("La correlación cambió mientras se emitía el informe.");
     });
+    // Versión de la plantilla con que se selló (fuera de la transacción: nunca la hace fallar).
+    if (versionUsada) await registrarUsoPlantilla(this.prisma, { tenantId, versionId: (versionUsada as { id: string }).id, entidad: DEF_PN_INFORME_TECNICO.entidad, entidadId: id, usuarioId });
     avisarGestor("bpch_pn_correlacion", id);
     return this.correlacion(tenantId, id);
   }

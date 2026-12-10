@@ -7,7 +7,9 @@ import { fmtFecha, fmtFechaHora } from "../../plantilla-render/html.util";
 import { documentoCompleto, type Sello } from "../../plantilla-render/plantilla-defecto";
 import { generarPdf } from "../../plantilla-render/pdf.renderer";
 import { OtDesdeProcesoService } from "../ot-desde-proceso.service";
-import { cuerpoDocumentoClasificacion } from "./documento-clasificacion";
+import { contextoClasificacion, cuerpoDocumentoClasificacion, type DatosDocumentoClasificacion } from "./documento-clasificacion";
+import { cuerpoFijo, registrarUsoPlantilla } from "../../plantillas-fijas/version-fija";
+import { DEF_SAC_CLASIFICACION } from "../../plantillas-fijas/docs/sac-clasificacion";
 import { guardarAdjunto, leerAdjunto, listarAdjuntos, type ArchivoAdjunto } from "../../common/adjuntos";
 import { urlVerificacionBase } from "../../common/url-verificacion";
 import { avisarGestor } from "../../common/eventos";
@@ -450,21 +452,9 @@ export class ClasificacionService {
     return this.detalle(tenantId, id);
   }
 
-  /** Aprueba (otra persona que quien clasificó) y sella el documento. */
-  async aprobar(tenantId: string, id: string, usuarioId: string | null) {
-    const r = await this.fila(tenantId, id);
-    if (r.estado !== "registrada") throw new ConflictException(`Solo se aprueba una clasificación registrada (está ${r.estado}).`);
-    if (usuarioId && r.clasificado_por === usuarioId)
-      throw new ForbiddenException("Quien clasificó la sustancia no puede aprobar su propia clasificación.");
-    const errores = await this.faltantesRegistro(tenantId, r);
-    if (errores.length) throw new BadRequestException(`La clasificación ya no es válida. ${errores.join(" ")}`);
-    const aprobador = usuarioId
-      ? await this.prisma.usuario.findUnique({ where: { id: usuarioId }, select: { nombreCompleto: true } })
-      : null;
-    const ahora = new Date();
-    const codigoVerificacion = nuevoCodigoVerificacion(FORMATO_BPCH);
-    const numero = r.version > 1 ? `${r.codigo}-V${r.version}` : r.codigo;
-    const cuerpo = cuerpoDocumentoClasificacion({
+  /** Datos del documento de clasificación de una fila (aprobación y vista previa de la plantilla). */
+  datosDocumento(r: any, numero: string, aprobadorNombre: string, ahora: Date): DatosDocumentoClasificacion {
+    return {
       numero,
       fecha: fmtFecha(ahora),
       codigo: r.codigo,
@@ -483,10 +473,47 @@ export class ClasificacionService {
       justificacion: r.justificacion ?? "",
       clasificadoPor: r.clasificado_por_nombre ?? "",
       clasificadoAt: fmtFechaHora(r.clasificado_at),
-      aprobadoPor: aprobador?.nombreCompleto ?? "",
+      aprobadoPor: aprobadorNombre,
       aprobadoAt: fmtFechaHora(ahora),
       pruebas: r.pruebas ?? {},
-    });
+    };
+  }
+
+  /** Clasificaciones recientes para la vista previa de la plantilla SIS-SAC-CLASIF. */
+  async paraPreviaPlantilla(tenantId: string): Promise<{ id: string; etiqueta: string }[]> {
+    const filas = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT id::text AS id, codigo, version, sustancia, estado FROM bpch_clasificacion
+        WHERE tenant_id = $1::uuid ORDER BY created_at DESC LIMIT 60`,
+      tenantId,
+    );
+    return filas.map((f) => ({ id: f.id, etiqueta: `${f.codigo}${f.version > 1 ? `-V${f.version}` : ""} · ${f.sustancia} · ${f.estado}` }));
+  }
+
+  /** Datos de una clasificación para la vista previa (aprobador: el registrado, o «(por aprobar)»). */
+  async datosPreviaPlantilla(tenantId: string, id: string): Promise<DatosDocumentoClasificacion> {
+    const r = await this.fila(tenantId, id);
+    const numero = r.version > 1 ? `${r.codigo}-V${r.version}` : r.codigo;
+    const ap = r.aprobado_por ? await this.prisma.usuario.findUnique({ where: { id: r.aprobado_por }, select: { nombreCompleto: true } }) : null;
+    return this.datosDocumento(r, numero, ap?.nombreCompleto ?? "(por aprobar)", r.aprobado_at ? new Date(r.aprobado_at) : new Date());
+  }
+
+  /** Aprueba (otra persona que quien clasificó) y sella el documento. */
+  async aprobar(tenantId: string, id: string, usuarioId: string | null) {
+    const r = await this.fila(tenantId, id);
+    if (r.estado !== "registrada") throw new ConflictException(`Solo se aprueba una clasificación registrada (está ${r.estado}).`);
+    if (usuarioId && r.clasificado_por === usuarioId)
+      throw new ForbiddenException("Quien clasificó la sustancia no puede aprobar su propia clasificación.");
+    const errores = await this.faltantesRegistro(tenantId, r);
+    if (errores.length) throw new BadRequestException(`La clasificación ya no es válida. ${errores.join(" ")}`);
+    const aprobador = usuarioId
+      ? await this.prisma.usuario.findUnique({ where: { id: usuarioId }, select: { nombreCompleto: true } })
+      : null;
+    const ahora = new Date();
+    const codigoVerificacion = nuevoCodigoVerificacion(FORMATO_BPCH);
+    const numero = r.version > 1 ? `${r.codigo}-V${r.version}` : r.codigo;
+    const datosDoc = this.datosDocumento(r, numero, aprobador?.nombreCompleto ?? "", ahora);
+    // Plantilla del repositorio (SIS-SAC-CLASIF); sin vigente, el formato fijo. Queda sellada.
+    const { cuerpo, version } = await cuerpoFijo(this.prisma, tenantId, DEF_SAC_CLASIFICACION, () => contextoClasificacion(datosDoc), () => cuerpoDocumentoClasificacion(datosDoc));
     const hash = createHash("sha256").update(cuerpo, "utf8").digest("hex");
     await this.prisma.$transaction(async (tx) => {
       const n = await tx.$executeRawUnsafe(
@@ -509,6 +536,8 @@ export class ClasificacionService {
           r.reemplaza_id,
         );
     });
+    // Versión de la plantilla con que se selló (fuera de la transacción: nunca la hace fallar).
+    if (version) await registrarUsoPlantilla(this.prisma, { tenantId, versionId: version.id, entidad: DEF_SAC_CLASIFICACION.entidad, entidadId: id, usuarioId });
     avisarGestor("bpch_clasificacion", id);
     return this.detalle(tenantId, id);
   }
