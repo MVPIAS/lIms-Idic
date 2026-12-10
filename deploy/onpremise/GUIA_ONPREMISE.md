@@ -724,69 +724,86 @@ docker compose -f docker-compose.onpremise.yml --env-file .env up -d            
 
 ## 10. Actualización de versión
 
-> **Regla de oro:** toda actualización se valida antes en preproducción. Y **antes de tocar nada, una copia manual**.
+> **Regla de oro:** toda actualización se valida antes en preproducción. En el IDIC el servidor no tiene Internet: las versiones llegan **en disco**, como un paquete con manifiesto y SHA-256, y se instalan con `actualizar-lims.sh`, que hace la copia previa y vuelve atrás solo si algo falla.
+
+### 10.1 Crear el paquete (en preproducción o en el equipo de compilación)
 
 ```bash
-# 1. Copia previa (imprescindible)
-sudo /opt/lims-idic/scripts/backup/backup.sh --tipo diario
-
-# 2. Anote la versión actual (la necesitará si hay que volver atrás)
-grep LIMS_VERSION /opt/lims-idic/.env
-
-# 3. Verifique y extraiga el kit nuevo
-sha256sum -c kit-lims-idic-1.1.0.tar.gz.sha256
-tar -xzf kit-lims-idic-1.1.0.tar.gz && cd kit-lims-idic-1.1.0
-
-# 4. Instale: carga las imágenes nuevas, aplica solo los SQL que hayan cambiado
-sudo ./instalar-onpremise.sh
-
-# 5. Actualice la versión y recree los contenedores
-sudo sed -i 's/^LIMS_VERSION=.*/LIMS_VERSION=1.1.0/' /opt/lims-idic/.env
-cd /opt/lims-idic
-docker compose -f docker-compose.onpremise.yml --env-file .env up -d
-
-# 6. Verifique (§6)
-curl -k https://$DOMAIN/api/health
+cd deploy/onpremise
+./crear-paquete-actualizacion.sh --version 1.0.1 --desde-version 1.0.0-rc6.3 --desde-commit 95023eb \
+    --imagen-api lims-idic-api:latest --imagen-web lims-idic-web:latest \
+    [--plantillas REPID1,REPID2] [--salida /ruta/disco] [--simular]
 ```
 
-El instalador detecta por checksum qué SQL han cambiado y **solo reaplica esos**. Los ya aplicados y sin cambios se omiten.
+- Guarda las imágenes (`docker save | gzip`) con la etiqueta de la versión, los SQL con `ORDEN_SQL.txt`, el compose, el Caddyfile y los guiones de despliegue.
+- `MANIFIESTO.txt`: versión, commit, fecha, versión mínima de origen (`--desde-version`), SQL cambiados desde `--desde-commit` y el SHA-256 de cada fichero.
+- `--plantillas`: exporta la versión VIGENTE de esas plantillas de informe a un SQL idempotente. En destino crea una versión VIGENTE nueva (motivo «Traspaso desde preproducción <fecha>») **solo si el contenido difiere**. No viajan OT, clientes ni resultados.
+- `--sin-imagenes` para paquetes solo de SQL/plantillas; `--construir` para compilar las imágenes antes.
+- Resultado: `paquete-lims-idic-<versión>.tar` y su `.sha256`. Anote el SHA-256 en el acta de entrega del disco.
 
-> **No borre las imágenes de la versión anterior** hasta que la nueva lleve unos días estable: son su vuelta atrás inmediata. Nada de `docker image prune -a`.
+### 10.2 Instalar el paquete en el servidor
+
+```bash
+sha256sum -c paquete-lims-idic-1.0.1.tar.sha256
+sudo tar -xf paquete-lims-idic-1.0.1.tar -C /var/tmp && cd /var/tmp/paquete-lims-idic-1.0.1
+sudo ./actualizar-lims.sh --solo-verificar     # comprueba todo, no cambia nada
+sudo ./actualizar-lims.sh                      # pide «si»; --si para no preguntar
+```
+
+Pasos de `actualizar-lims.sh`:
+
+1. Verifica el SHA-256 de cada fichero contra el manifiesto y que la versión instalada sea ≥ la mínima del paquete (no instala una versión anterior sin `--forzar`).
+2. Comprobaciones previas: salud, hora, espacio, última copia diaria, `docker compose config` del compose nuevo, SQL pendientes.
+3. Detiene `api` y `web` y hace la copia previa en `/srv/lims-backup/pre-<versión>-<fecha>/` (700/600): `pg_dump -Fc` de `lims_idic` (verificado con `pg_restore -l`), de `lims_metabase`, `.env`, configuración y unidades systemd.
+4. Etiqueta las imágenes actuales como `lims-rollback-api|web:<versión anterior>` y carga las nuevas.
+5. Aplica en el orden de `ORDEN_SQL.txt` solo los SQL nuevos o cambiados (registro `_lims_instalacion`), cada uno en su transacción y con `ON_ERROR_STOP`.
+6. Cambia `LIMS_VERSION`, arranca y espera a `/api/health` y a la pantalla de ingreso.
+
+Si algo falla vuelve sola a la versión anterior; si ya había aplicado SQL, pregunta antes de restaurar la base (con `--si`, la restaura). Registro: `/var/log/lims-actualizacion-<fecha>.log` (solo root; sin contraseñas).
+
+> **No borre las imágenes `lims-rollback-*`** hasta que la versión nueva lleve unos días estable. Nada de `docker image prune -a`.
+
+### 10.3 Cambio de red (traslado al IDIC)
+
+`cambiar-red.sh` deja el servidor en la red interna: nombre, IP fija (ifupdown o netplan, con vuelta atrás automática si no se confirma), DNS, NTP interno, certificado (CA propia exportable o el del IDIC), cortafuegos (nftables vía `endurecer-servidor.sh`), `.env` (`DOMAIN`, `URL_BI` y las URL que contengan el nombre anterior), URL de Metabase y, con `--quitar-zerotier`, retira ZeroTier sin descargar nada. Ejecútelo **en la consola**, primero con `--simular`:
+
+```bash
+sudo /opt/lims-idic/deploy/cambiar-red.sh --simular --nombre lims.idic.local \
+    --ip 10.20.30.40 --mascara 24 --puerta 10.20.30.1 --dns "10.20.1.10 10.20.1.11" --ntp 10.20.1.10 \
+    --redes-usuarios "10.20.0.0/16" --redes-admin "10.20.30.0/24" --redes-bi "10.20.0.0/16" \
+    --quitar-redes-antiguas --cert-autofirmado --quitar-zerotier
+```
+
+Copias de todo lo que toca en `/var/backups/lims-cambiar-red-<fecha>/` (con `RESTAURAR.txt`). El procedimiento completo está en la «Guía de instalación del servidor en la red del IDIC» (Word).
 
 ---
 
 ## 11. Vuelta atrás (rollback)
 
-### 11.1 Solo la aplicación (el esquema no cambió)
-
-Rápido, sin pérdida de datos:
+### 11.1 Con la copia de la actualización
 
 ```bash
-sudo sed -i 's/^LIMS_VERSION=.*/LIMS_VERSION=1.0.0/' /opt/lims-idic/.env
-cd /opt/lims-idic
-docker compose -f docker-compose.onpremise.yml --env-file .env up -d
-curl -k https://$DOMAIN/api/health
+sudo /opt/lims-idic/deploy/actualizar-lims.sh --vuelta-atras /srv/lims-backup/pre-<versión>-<fecha>
 ```
 
-Funciona porque las imágenes antiguas siguen en el disco (§10).
+Restablece configuración, `.env`, imágenes de la versión anterior y pregunta si restaura también la base desde `lims_idic.dump` (se restaura en una base temporal, se comprueba, y la actual queda renombrada como `lims_idic_fallida_<fecha>`). Restaurar la base **pierde lo registrado desde la actualización**: hágalo solo si la versión anterior no funciona con la base actual. Los SQL de alineación son aditivos, así que normalmente basta con volver la aplicación.
 
-### 11.2 La actualización tocó el esquema
+### 11.2 A mano, desde las copias diarias
 
-Los SQL de alineación son **aditivos** (`ADD COLUMN IF NOT EXISTS`), así que la versión anterior suele convivir con columnas nuevas que ignora. Intente primero §11.1.
-
-Si no basta, hay que restaurar la copia previa a la actualización, **asumiendo la pérdida de lo introducido desde entonces**:
+Si no existe la copia `pre-…`:
 
 ```bash
 sudo /opt/lims-idic/scripts/backup/restore.sh --listar
-
-# 1. Compruebe primero que la copia es buena, sin tocar producción:
+# 1. Compruebe primero la copia sin tocar producción:
 sudo /opt/lims-idic/scripts/backup/restore.sh --desde <copia> --a-bd-temporal verificacion
 # 2. Solo si el recuento de filas es correcto:
 sudo /opt/lims-idic/scripts/backup/restore.sh --desde <copia> --sobre-produccion
-# 3. Vuelva también la aplicación a la versión anterior (§11.1)
+# 3. Versión anterior de la aplicación:
+sudo sed -i 's/^LIMS_VERSION=.*/LIMS_VERSION=<anterior>/' /opt/lims-idic/.env
+cd /opt/lims-idic && docker compose -f docker-compose.onpremise.yml --env-file .env up -d
 ```
 
-**Restaure siempre primero a una base temporal.** Restaurar sobre producción una copia que resulta estar mal es la única forma de convertir una avería en un desastre.
+**Restaure siempre primero a una base temporal.**
 
 ### 11.3 Desastre total (servidor perdido)
 
