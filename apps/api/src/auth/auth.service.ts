@@ -656,6 +656,12 @@ export class AuthService {
           LEFT JOIN unidad un ON un.id = ur.unidad_id
           LEFT JOIN grupo g   ON g.origen = un.id
          WHERE us.es_demo AND us.deleted_at IS NULL AND us.estado = 'activo'
+           -- Solo lo que sirve para entrar hoy (misma regla que rolesYPermisos):
+           -- asignación vigente, rol del esquema y unidad activa (o sin unidad).
+           AND COALESCE(ur.vigente_desde, now()) <= now()
+           AND (ur.vigente_hasta IS NULL OR ur.vigente_hasta > now())
+           AND r.activo
+           AND (un.id IS NULL OR un.activa)
          ORDER BY g.codigo NULLS FIRST, un.codigo NULLS FIRST, r.orden NULLS LAST, us.username`;
     } catch {
       usuarios = [];
