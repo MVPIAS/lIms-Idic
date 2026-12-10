@@ -6,8 +6,13 @@
  * `correo_plantilla.editar` cambia asunto y cuerpo, las activa o desactiva y
  * enciende el envío automático en las etapas con disparador. Sin fila en la
  * tabla se usa el texto de respaldo de correo-plantillas.ts.
+ *
+ * Desde align_plantillas_fijas_1012.sql el asunto y el cuerpo tienen versiones
+ * con aprobación (correo-versiones.service.ts): aquí ya no se cambian; esta
+ * ruta solo renombra, activa/desactiva y enciende el envío automático. Una
+ * plantilla sin versión aprobada no se puede activar.
  */
-import { BadRequestException, Injectable, NotFoundException } from "@nestjs/common";
+import { BadRequestException, ConflictException, Injectable, NotFoundException } from "@nestjs/common";
 import { z } from "zod";
 import { PrismaService } from "../common/prisma.service";
 import { ETAPAS_CORREO, PLANTILLAS_CORREO, etapaCorreo, plantillaPorClave, variablesNoAdmitidas } from "./correo-plantillas";
@@ -41,6 +46,10 @@ export const NuevaPlantillaBody = z.object({
 
 const COLS = `id, clave, etapa, nombre, asunto, cuerpo, destino, automatico, activa,
   actualizado_en AS "actualizadoEn", (SELECT nombre_completo FROM usuario u WHERE u.id = actualizado_por) AS "actualizadoPor"`;
+/** Con los números de versión vigente y borrador (solo para listar: la tabla de versiones puede faltar en una BD antigua). */
+const COLS_LISTA = `${COLS},
+  (SELECT numero FROM correo_plantilla_version v WHERE v.correo_plantilla_id = correo_plantilla.id AND v.estado = 'VIGENTE') AS "versionVigente",
+  (SELECT numero FROM correo_plantilla_version v WHERE v.correo_plantilla_id = correo_plantilla.id AND v.estado = 'BORRADOR') AS "versionBorrador"`;
 
 /** Respaldo en código con la forma de la tabla (cotización y resultado). */
 function respaldo(clave: string): PlantillaBd | null {
@@ -56,7 +65,8 @@ export class CorreoPlantillasService {
 
   async listar(tenantId: string) {
     const filas = await this.prisma
-      .$queryRawUnsafe<any[]>(`SELECT ${COLS} FROM correo_plantilla WHERE tenant_id = $1::uuid ORDER BY etapa, nombre`, tenantId)
+      .$queryRawUnsafe<any[]>(`SELECT ${COLS_LISTA} FROM correo_plantilla WHERE tenant_id = $1::uuid ORDER BY etapa, nombre`, tenantId)
+      .catch(() => this.prisma.$queryRawUnsafe<any[]>(`SELECT ${COLS} FROM correo_plantilla WHERE tenant_id = $1::uuid ORDER BY etapa, nombre`, tenantId))
       .catch(() => [] as any[]);
     const usadas = new Set(filas.map((f) => f.clave));
     // Respaldo de código que la tabla aún no tiene (instalación a medias).
@@ -126,9 +136,12 @@ export class CorreoPlantillasService {
     const tenantId = req.user.tenantId;
     const [actual] = await this.prisma.$queryRawUnsafe<PlantillaBd[]>(`SELECT ${COLS} FROM correo_plantilla WHERE id = $1::uuid AND tenant_id = $2::uuid`, id, tenantId);
     if (!actual) throw new NotFoundException("Plantilla no encontrada.");
-    const asunto = body.asunto ?? actual.asunto;
-    const cuerpo = body.cuerpo ?? actual.cuerpo;
-    this.validar(actual.etapa, asunto, cuerpo);
+    if ((body.asunto !== undefined && body.asunto !== actual.asunto) || (body.cuerpo !== undefined && body.cuerpo !== actual.cuerpo))
+      throw new ConflictException("El asunto y el cuerpo se cambian con un borrador que otra persona aprueba (Versiones de la plantilla).");
+    const asunto = actual.asunto;
+    const cuerpo = actual.cuerpo;
+    if ((body.activa ?? actual.activa) && !actual.activa && !(await this.tieneVigente(id)))
+      throw new ConflictException("La plantilla no tiene una versión aprobada: apruebe su borrador antes de activarla.");
     const automatico = body.automatico ?? actual.automatico;
     if (automatico && !etapaCorreo(actual.etapa)?.disparador)
       throw new BadRequestException(`La etapa «${etapaCorreo(actual.etapa)?.nombre}» se envía a mano: no tiene envío automático.`);
@@ -169,19 +182,41 @@ export class CorreoPlantillasService {
       `${base}%`,
     );
     const clave = n ? `${base}_${n + 1}` : base;
-    const [f] = await this.prisma.$queryRawUnsafe<{ id: string }[]>(
-      `INSERT INTO correo_plantilla (tenant_id, clave, etapa, nombre, asunto, cuerpo, destino, automatico, activa, actualizado_por, actualizado_en)
-       VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, FALSE, TRUE, $8::uuid, now()) RETURNING id`,
-      tenantId,
-      clave,
-      body.etapa,
-      body.nombre,
-      body.asunto,
-      body.cuerpo,
-      etapaCorreo(body.etapa)!.destino,
-      req.user.sub ?? null,
-    );
+    // Nace DESACTIVADA con su versión 1 en borrador: se activa cuando otra persona la aprueba.
+    const f = await this.prisma.$transaction(async (tx) => {
+      const [c] = await tx.$queryRawUnsafe<{ id: string }[]>(
+        `INSERT INTO correo_plantilla (tenant_id, clave, etapa, nombre, asunto, cuerpo, destino, automatico, activa, actualizado_por, actualizado_en)
+         VALUES ($1::uuid, $2, $3, $4, $5, $6, $7, FALSE, FALSE, $8::uuid, now()) RETURNING id`,
+        tenantId,
+        clave,
+        body.etapa,
+        body.nombre,
+        body.asunto,
+        body.cuerpo,
+        etapaCorreo(body.etapa)!.destino,
+        req.user.sub ?? null,
+      );
+      await tx.$executeRawUnsafe(
+        `INSERT INTO correo_plantilla_version (tenant_id, correo_plantilla_id, numero, asunto, cuerpo, estado, motivo, origen, creado_por, editores)
+         VALUES ($1::uuid, $2::uuid, 1, $3, $4, 'BORRADOR', 'Plantilla nueva.', 'pantalla', $5::uuid,
+                 CASE WHEN $5::uuid IS NULL THEN '{}'::uuid[] ELSE ARRAY[$5::uuid] END)`,
+        tenantId,
+        c.id,
+        body.asunto,
+        body.cuerpo,
+        req.user.sub ?? null,
+      );
+      return c;
+    });
     return this.porId(tenantId, f.id);
+  }
+
+  /** ¿Tiene versión aprobada? Sin la tabla de versiones (BD sin el align), se da por aprobada. */
+  async tieneVigente(id: string): Promise<boolean> {
+    const f = await this.prisma
+      .$queryRawUnsafe<any[]>(`SELECT 1 FROM correo_plantilla_version WHERE correo_plantilla_id = $1::uuid AND estado = 'VIGENTE'`, id)
+      .catch(() => [{}]);
+    return f.length > 0;
   }
 
   private async porId(tenantId: string, id: string) {

@@ -8,6 +8,7 @@ import { Injectable, NotFoundException, ConflictException, BadRequestException }
 import { createHash } from "crypto";
 import { PrismaService } from "../common/prisma.service";
 import { nuevoCodigoVerificacion } from "../common/codigo-verificacion";
+import { esPlantillaPropia } from "../plantillas-fijas/motor-fijo";
 import { renderizar, tablaMuestras, tablaInspeccion, type FilaMuestra, type FilaInspeccion } from "./template.engine";
 import { condicionFinal, faltantesDocumentoFinal, TEXTO_CONDICION } from "../bpch/comun/reglas-bpch";
 import { fmtFecha, fmtFechaHora } from "./html.util";
@@ -815,6 +816,9 @@ export class PlantillaRenderService {
     // La plantilla de cotización (4.6.8) solo da forma a las cotizaciones.
     if (plantilla.tipo === "COTIZACION")
       throw new BadRequestException(`La plantilla ${plantilla.repid} es el diseño de la cotización: elija una plantilla de informe o certificado.`);
+    // Los documentos del sistema (align_plantillas_fijas_1012.sql) se dibujan en su módulo, no como informe de OT.
+    if (esPlantillaPropia(plantilla.tipo))
+      throw new BadRequestException(`La plantilla ${plantilla.repid} es el formato de un documento del sistema: elija una plantilla de informe o certificado.`);
 
     // Cuerpo y formato: los de la versión pedida (vista previa de un borrador) o
     // los de la VIGENTE. Sin versiones (BD antigua), las columnas de la plantilla.
@@ -1524,7 +1528,7 @@ export class PlantillaRenderService {
     const [u] = await this.prisma.$queryRawUnsafe<{ codigo: string }[]>(`SELECT codigo FROM unidad WHERE id = $1::uuid`, unidadId);
     const plantillas = await this.prisma.$queryRawUnsafe<{ id: string; repid: string; activo: boolean }[]>(
       `SELECT id, repid, activo FROM plantilla_informe
-        WHERE deleted_at IS NULL AND tipo <> 'COTIZACION' AND ($1::uuid IS NULL OR tenant_id = $1::uuid)`,
+        WHERE deleted_at IS NULL AND tipo NOT IN ('COTIZACION', 'DOCUMENTO_SISTEMA') AND ($1::uuid IS NULL OR tenant_id = $1::uuid)`,
       tenantId ?? null,
     );
     const usadas = await this.prisma.$queryRawUnsafe<{ plantillaId: string; veces: number }[]>(

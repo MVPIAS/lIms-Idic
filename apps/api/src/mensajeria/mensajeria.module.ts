@@ -43,6 +43,7 @@ import { AlcanceService } from "../rbac/alcance.service";
 import { estadoCorreo } from "../avisos/reglas-avisos";
 import { TipoCorreo, componerCorreo } from "./correo-plantillas";
 import { CorreoPlantillasService, NuevaPlantillaBody, PlantillaBody, type PlantillaBd } from "./plantillas.service";
+import { CorreoVersionesController, CorreoVersionesService } from "./correo-versiones.service";
 import {
   MAX_ADJUNTO_BYTES,
   MAX_ADJUNTOS,
@@ -741,8 +742,9 @@ export class MensajeriaController {
     return { ...r, data: r.data.map((p: any) => ({ ...p, tipo: tipo(p.etapa) })) };
   }
 
+  /** Plantilla nueva: nace desactivada con su versión 1 en borrador (la redacta quien gestiona plantillas). */
   @Post("plantillas")
-  @RequierePermiso("correo_plantilla.editar")
+  @RequierePermiso("plantilla.gestionar")
   crearPlantilla(@Body() body: unknown, @Req() req: any) {
     return this.plantillas.crear(req, NuevaPlantillaBody.parse(body ?? {}));
   }
@@ -821,8 +823,8 @@ export class MensajeriaController {
 @Module({
   // ConfiguracionModule exporta MailService (sendMail + config SMTP del tenant).
   imports: [ConfiguracionModule],
-  controllers: [MensajeriaController, MensajesController],
-  providers: [MensajeriaService, CorreoPlantillasService, MensajesService, EtapasCorreoService],
+  controllers: [MensajeriaController, MensajesController, CorreoVersionesController],
+  providers: [MensajeriaService, CorreoPlantillasService, MensajesService, EtapasCorreoService, CorreoVersionesService],
   exports: [MensajeriaService, CorreoPlantillasService],
 })
 export class MensajeriaModule {}

@@ -13,6 +13,10 @@
  *  · plantilla «Cotización» (tipo COTIZACION, contrato 4.6.8): sus variables son
  *    las de la cotización (documentadas con su descripción) y la vista previa se
  *    hace con una cotización real en vez de una OT.
+ *  · documentos del sistema (tipo DOCUMENTO_SISTEMA, align_plantillas_fijas_1012.sql):
+ *    oficio, documento de cobro, certificados de Metrología y SAEC, actas…; sus
+ *    variables son las del documento y la vista previa se hace con un registro
+ *    real del documento (o con el ejemplo PRUEBA si no se elige ninguno).
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader, EmptyState } from "@/components/ui/PageHeader";
@@ -44,9 +48,12 @@ type Version = {
 type Historial = { plantilla: Plantilla; vigente: Version | null; borrador: Version | null; versiones: Version[] };
 type Ot = { id: string; codigo: string };
 type CotPrevia = { id: string; codigo: string; estado: string; cliente: string | null };
+type RegPrevia = { id: string; etiqueta: string };
 type Variables = {
   conOt: boolean;
   cotizacion?: boolean;
+  sistema?: boolean;
+  documento?: { clave: string; nombre: string; estado: string; motivo: string | null; conRegistros: boolean };
   datos: string[];
   bloques: { clave: string; descripcion: string }[];
   documentadas?: { clave: string; descripcion: string; bloque?: boolean }[];
@@ -54,7 +61,8 @@ type Variables = {
 type Linea = { tipo: "igual" | "quitada" | "agregada"; texto: string };
 
 const PILL: Record<string, string> = { VIGENTE: "teal", BORRADOR: "blue", RETIRADA: "gray" };
-const ORIGEN: Record<string, string> = { migracion: "Migración", pantalla: "Pantalla", script: "Script de despliegue", restaurada: "Vuelta a versión anterior", duplicada: "Duplicada" };
+const ORIGEN: Record<string, string> = { migracion: "Migración", pantalla: "Pantalla", script: "Script de despliegue", restaurada: "Vuelta a versión anterior", duplicada: "Duplicada", inicial: "Formato del sistema" };
+const TIPO_TXT: Record<string, string> = { COTIZACION: "Cotización", DOCUMENTO_SISTEMA: "Documento del sistema" };
 const fecha = (s: string | null) => (s ? new Date(s).toLocaleString("es-CL", { dateStyle: "short", timeStyle: "short" }) : "—");
 
 function token() {
@@ -97,7 +105,7 @@ function Contenido() {
 
   const visibles = useMemo(() => {
     const t = filtro.trim().toLowerCase();
-    return (plantillas ?? []).filter((p) => !t || `${p.repid} ${p.nombre} ${p.tipo}`.toLowerCase().includes(t));
+    return (plantillas ?? []).filter((p) => !t || `${p.repid} ${p.nombre} ${p.tipo} ${TIPO_TXT[p.tipo] ?? ""}`.toLowerCase().includes(t));
   }, [plantillas, filtro]);
 
   return (
@@ -119,7 +127,7 @@ function Contenido() {
             <label htmlFor="pv-sel">Plantilla</label>
             <select id="pv-sel" value={sel} onChange={(e) => setSel(e.target.value)} disabled={plantillas === null}>
               <option value="">{plantillas === null ? "Cargando…" : `— Seleccione (${visibles.length}) —`}</option>
-              {visibles.map((p) => <option key={p.id} value={p.id}>{p.repid} · {p.nombre} ({p.tipo})</option>)}
+              {visibles.map((p) => <option key={p.id} value={p.id}>{p.repid} · {p.nombre} ({TIPO_TXT[p.tipo] ?? p.tipo})</option>)}
             </select>
           </div>
         </div>
@@ -137,6 +145,9 @@ function Contenido() {
 function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Historial; gestiona: boolean; aprueba: boolean; recargar: () => void; alDuplicar: (id: string) => void }) {
   const p = hist.plantilla;
   const esCot = p.tipo === "COTIZACION";
+  const esSis = p.tipo === "DOCUMENTO_SISTEMA";
+  // Cotización y documentos del sistema: variables propias documentadas (no las de una OT).
+  const propia = esCot || esSis;
   const [cuerpo, setCuerpo] = useState("");
   const [motivo, setMotivo] = useState("");
   const [ocupado, setOcupado] = useState(false);
@@ -148,6 +159,8 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
   const [vars, setVars] = useState<Variables | null>(null);
   const [cots, setCots] = useState<CotPrevia[]>([]);
   const [cotId, setCotId] = useState("");
+  const [regs, setRegs] = useState<RegPrevia[]>([]);
+  const [regId, setRegId] = useState("");
   const [previa, setPrevia] = useState<{ html: string; avisos: string[] } | null>(null);
   const [dup, setDup] = useState({ repid: "", nombre: "" });
 
@@ -160,11 +173,12 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
   }, [hist]);
   useEffect(() => {
     if (esCot) api.getRaw<CotPrevia[]>(`informes/plantillas/${p.id}/cotizaciones`).then(setCots).catch(() => setCots([]));
+    else if (esSis) api.getRaw<RegPrevia[]>(`informes/plantillas/${p.id}/registros`).then(setRegs).catch(() => setRegs([]));
     else api.list<Ot>("ot", { limit: 100 }).then((r) => setOts(r.data)).catch(() => setOts([]));
-  }, [esCot, p.id]);
+  }, [esCot, esSis, p.id]);
   useEffect(() => {
-    api.getRaw<Variables>(`informes/plantillas/${p.id}/variables${otId && !esCot ? `?otId=${otId}` : ""}`).then(setVars).catch((e) => toast.error(e.message));
-  }, [p.id, otId, esCot]);
+    api.getRaw<Variables>(`informes/plantillas/${p.id}/variables${otId && !propia ? `?otId=${otId}` : ""}`).then(setVars).catch((e) => toast.error(e.message));
+  }, [p.id, otId, propia]);
 
   async function accion(fn: () => Promise<unknown>, ok: string) {
     setOcupado(true);
@@ -186,14 +200,14 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
   async function verPrevia(formato: "html" | "pdf") {
     const v = hist.borrador ?? hist.vigente;
     if (!v) return toast.error("La plantilla no tiene versiones: guarde un borrador primero.");
-    if (esCot ? !cotId : !otId)
+    if (!esSis && (esCot ? !cotId : !otId))
       return toast.error(`Elija ${esCot ? "una cotización" : "una OT"} para la vista previa (y guarde el borrador si lo cambió).`);
     setOcupado(true);
     try {
       const r = await fetch(`${API}/informes/plantillas/versiones/${v.id}/previsualizar`, {
         method: "POST",
         headers: { "Content-Type": "application/json", ...(token() ? { Authorization: `Bearer ${token()}` } : {}) },
-        body: JSON.stringify(esCot ? { cotizacionId: cotId, formato } : { otId, formato }),
+        body: JSON.stringify(esSis ? { ...(regId ? { registroId: regId } : {}), formato } : esCot ? { cotizacionId: cotId, formato } : { otId, formato }),
       });
       if (!r.ok) {
         const j = await r.json().catch(() => ({}));
@@ -232,7 +246,7 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
       <div className="card" style={{ padding: 14 }}>
         <h2 style={{ fontSize: 14, margin: "0 0 6px" }}>{p.repid} · {p.nombre}</h2>
         <p className="subtitle" style={{ margin: 0 }}>
-          Vigente: {hist.vigente ? <b>v{hist.vigente.numero}</b> : <b>ninguna (se emite con el cuerpo por defecto del tipo)</b>}
+          Vigente: {hist.vigente ? <b>v{hist.vigente.numero}</b> : <b>{esSis ? "ninguna (el documento sale con el formato del sistema)" : "ninguna (se emite con el cuerpo por defecto del tipo)"}</b>}
           {hist.borrador && <> · Borrador: <b>v{hist.borrador.numero}</b> de {hist.borrador.creadoPorNombre ?? "—"}</>}
         </p>
       </div>
@@ -243,6 +257,17 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
           sale al descargar o enviar una cotización; las firmas del circuito (Ejecutivo que elabora y Jefe DCO que firma) se
           agregan solas al final. Si la versión vigente tuviera un error, las cotizaciones saldrían con la vigente anterior.
           Las observaciones internas y el costeo nunca se imprimen.
+        </div>
+      )}
+
+      {esSis && (
+        <div className="alert info" role="note">
+          Esta plantilla da forma al documento <b>{vars?.documento?.nombre ?? p.nombre}</b>, que antes tenía el formato fijo en
+          el sistema. La versión vigente es la que sale al emitir o descargar el documento; los cálculos (montos, resultados,
+          tablas) los sigue haciendo el sistema y llegan como variables y bloques. Si la versión vigente tuviera un error, el
+          documento saldría con la vigente anterior y, sin ninguna, con el formato del sistema. Cada documento emitido guarda
+          la versión con que salió.
+          {vars?.documento?.estado === "presentacion" && vars.documento.motivo && <><br /><small>Queda en el sistema: {vars.documento.motivo}</small></>}
         </div>
       )}
 
@@ -257,7 +282,15 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
             <input id="pv-motivo" value={motivo} onChange={(e) => setMotivo(e.target.value)} maxLength={1000} readOnly={!editable} />
           </div>
           <div>
-            {esCot ? (
+            {esSis ? (
+              <div className="field">
+                <label htmlFor="pv-reg">Registro para la vista previa</label>
+                <select id="pv-reg" value={regId} onChange={(e) => setRegId(e.target.value)}>
+                  <option value="">— Ejemplo PRUEBA (sin registro) —</option>
+                  {regs.map((r) => <option key={r.id} value={r.id}>{r.etiqueta}</option>)}
+                </select>
+              </div>
+            ) : esCot ? (
               <div className="field">
                 <label htmlFor="pv-cot">Cotización para la vista previa</label>
                 <select id="pv-cot" value={cotId} onChange={(e) => setCotId(e.target.value)}>
@@ -274,9 +307,9 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
                 </select>
               </div>
             )}
-            {esCot && vars?.documentadas ? (
+            {propia && vars?.documentadas ? (
               <div style={{ maxHeight: 380, overflow: "auto", fontSize: 12, border: "1px solid var(--border)", borderRadius: 6, padding: 6 }}>
-                <b>Variables de la cotización</b>
+                <b>{esSis ? "Variables del documento" : "Variables de la cotización"}</b>
                 {vars.documentadas.filter((d) => !d.bloque).map((d) => (
                   <div key={d.clave}>
                     <button type="button" className="btn link sm" disabled={!editable} onClick={() => insertar(`{{${d.clave}}}`)}>{`{{${d.clave}}}`}</button>
@@ -328,7 +361,7 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
             </button>
           )}
         </div>
-        <small style={{ color: "var(--muted)" }}>Quien redacta o modifica un borrador no puede aprobarlo. La vista previa usa el borrador si existe (guárdelo antes) o la vigente{esCot ? ", con la cotización elegida" : ""}.</small>
+        <small style={{ color: "var(--muted)" }}>Quien redacta o modifica un borrador no puede aprobarlo. La vista previa usa el borrador si existe (guárdelo antes) o la vigente{esCot ? ", con la cotización elegida" : esSis ? ", con el registro elegido" : ""}.</small>
       </div>
 
       {previa && (
@@ -395,7 +428,7 @@ function Detalle({ hist, gestiona, aprueba, recargar, alDuplicar }: { hist: Hist
         </div>
       )}
 
-      {editable && !esCot && (
+      {editable && !propia && (
         <div className="card" style={{ padding: 14 }}>
           <h3 style={{ fontSize: 13, margin: "0 0 8px" }}>Duplicar plantilla (p. ej. para otro laboratorio)</h3>
           <div className="form-grid cols-3">

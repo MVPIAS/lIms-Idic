@@ -19,7 +19,7 @@ export default function PlantillasPage() {
       columnas={[
         { campo: "repid", titulo: "REPID", render: (v) => <span className="codigo">{v}</span> },
         { campo: "nombre", titulo: "Plantilla" },
-        { campo: "tipo", titulo: "Tipo", render: (v) => <span className={`pill ${v === "CERTIFICADO" ? "teal" : v === "COTIZACION" ? "blue" : String(v).startsWith("I.") ? "blue" : "gray"}`}>{v === "COTIZACION" ? "Cotización" : v}</span> },
+        { campo: "tipo", titulo: "Tipo", render: (v) => <span className={`pill ${v === "CERTIFICADO" ? "teal" : v === "COTIZACION" || v === "DOCUMENTO_SISTEMA" ? "blue" : String(v).startsWith("I.") ? "blue" : "gray"}`}>{v === "COTIZACION" ? "Cotización" : v === "DOCUMENTO_SISTEMA" ? "Documento del sistema" : v}</span> },
         { campo: "tipoDocumento", titulo: "Documento (firmas y numeración)", render: (v) => (v ? NOMBRE_DOC[String(v)] ?? String(v) : <span style={{ color: "var(--muted)" }}>Automático</span>) },
         { campo: "emision", titulo: "Emisión" },
         { campo: "version", titulo: "Ver." },

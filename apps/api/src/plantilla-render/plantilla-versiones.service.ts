@@ -44,6 +44,8 @@ import {
 } from "../cotizacion/plantilla-cotizacion";
 import { cuerpoCotizacionHtml, datosFirmaCotizacion, fechaCorta } from "../cotizacion/cotizacion-documento";
 import { SQL_UNIDADES_COTIZACION, cotizacionEnAlcance, exigirCotizacionEnAlcance } from "../cotizacion/alcance-cotizacion";
+import { TIPO_DOCUMENTO_SISTEMA, erroresAntesDeAprobar } from "../plantillas-fijas/motor-fijo";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
 
 /**
  * =============================================================================
@@ -67,6 +69,13 @@ import { SQL_UNIDADES_COTIZACION, cotizacionEnAlcance, exigirCotizacionEnAlcance
  * sus variables son las de la cotización (cotizacion/plantilla-cotizacion.ts),
  * la vista previa se hace con una cotización real y no se aprueba una versión
  * con errores (marcas mal escritas, variables inexistentes…).
+ *
+ * DOCUMENTOS DEL SISTEMA (tipo DOCUMENTO_SISTEMA, align_plantillas_fijas_1012.sql):
+ * los 24 documentos que tenían el formato en el código (oficio, documento de
+ * cobro, certificados de Metrología y SAEC…). Mismo circuito que la cotización:
+ * variables documentadas por documento (plantillas-fijas/docs/*), vista previa
+ * con un registro real del documento (o el ejemplo PRUEBA) y no se aprueba una
+ * versión que no rinde. No se duplican: cada REPID es un documento del sistema.
  * =============================================================================
  */
 
@@ -98,10 +107,17 @@ const DuplicarSchema = z
   })
   .strict();
 const PreviaSchema = z
-  .object({ otId: z.string().uuid().optional(), cotizacionId: z.string().uuid().optional(), formato: z.enum(["html", "pdf"]).optional() })
+  .object({
+    otId: z.string().uuid().optional(),
+    cotizacionId: z.string().uuid().optional(),
+    /** Documento del sistema: id del registro de origen (o clave compuesta, p. ej. «FORM06:2026-11»). */
+    registroId: z.string().trim().min(1).max(200).optional(),
+    formato: z.enum(["html", "pdf"]).optional(),
+  })
   .strict();
 
 const esCotizacion = (tipo: string | null | undefined) => tipo === TIPO_PLANTILLA_COTIZACION;
+const esSistema = (tipo: string | null | undefined) => tipo === TIPO_DOCUMENTO_SISTEMA;
 
 export interface FilaVersion {
   id: string;
@@ -126,7 +142,8 @@ const SELECT_VERSION = `
          uc.nombre_completo AS "creadoPorNombre", ua.nombre_completo AS "actualizadoPorNombre",
          ap.nombre_completo AS "aprobadoPorNombre",
          (SELECT b.numero FROM plantilla_informe_version b WHERE b.id = v.basada_en_id) AS "basadaEnNumero",
-         (SELECT count(*) FROM certificado c WHERE c.plantilla_version_id = v.id)::int AS documentos
+         ((SELECT count(*) FROM certificado c WHERE c.plantilla_version_id = v.id)
+          + (SELECT count(*) FROM plantilla_uso u WHERE u.plantilla_version_id = v.id))::int AS documentos
     FROM plantilla_informe_version v
     LEFT JOIN usuario uc ON uc.id = v.creado_por
     LEFT JOIN usuario ua ON ua.id = v.actualizado_por
@@ -137,6 +154,7 @@ export class PlantillaVersionesService {
   constructor(
     private readonly prisma: PrismaService,
     private readonly render: PlantillaRenderService,
+    private readonly fijas: PlantillasFijasService,
   ) {}
 
   async plantilla(id: string, tenantId: string) {
@@ -328,6 +346,13 @@ export class PlantillaVersionesService {
    */
   private async exigirCotizacionValida(plantillaId: string, cuerpo: string | null, db: any) {
     const f = (await db.$queryRawUnsafe(`SELECT tipo FROM plantilla_informe WHERE id = $1::uuid`, plantillaId)) as { tipo: string }[];
+    if (esSistema(f[0]?.tipo)) {
+      const [p] = (await db.$queryRawUnsafe(`SELECT repid FROM plantilla_informe WHERE id = $1::uuid`, plantillaId)) as { repid: string }[];
+      const def = this.fijas.definicion(p.repid);
+      const errores = erroresAntesDeAprobar(def, cuerpo);
+      if (errores.length) throw new BadRequestException(`La plantilla de «${def.nombre}» tiene errores y no se puede aprobar: ${errores.join(" ")}`);
+      return;
+    }
     if (!esCotizacion(f[0]?.tipo) || !cuerpo?.trim()) return;
     const errores = validarCuerpoCotizacion(cuerpo);
     if (!errores.length) {
@@ -369,6 +394,8 @@ export class PlantillaVersionesService {
     const origen = await this.plantilla(plantillaId, tenantId);
     if (esCotizacion(origen.tipo))
       throw new ConflictException("La plantilla de cotización es única: para cambiarla, edite su borrador y que Calidad lo apruebe.");
+    if (esSistema(origen.tipo))
+      throw new ConflictException("Los documentos del sistema tienen una sola plantilla cada uno: para cambiarla, edite su borrador y que otra persona lo apruebe.");
     const nueva = await this.prisma.$transaction(async (tx) => {
       const existe = (await tx.$queryRawUnsafe(
         `SELECT 1 FROM plantilla_informe WHERE tenant_id = $1::uuid AND repid = $2 AND nombre = $3`,
@@ -431,6 +458,17 @@ export class PlantillaVersionesService {
         bloques: VARIABLES_COTIZACION.filter((v) => v.bloque).map((v) => ({ clave: v.clave, descripcion: v.descripcion })),
         documentadas: VARIABLES_COTIZACION,
       };
+    if (esSistema(p.tipo)) {
+      const def = this.fijas.definicion(p.repid);
+      return {
+        conOt: false,
+        sistema: true,
+        documento: { clave: def.clave, nombre: def.nombre, estado: def.estado, motivo: def.motivo ?? null, conRegistros: this.fijas.tieneFuente(def.clave) },
+        datos: def.variables.filter((v) => !v.bloque).map((v) => v.clave),
+        bloques: def.variables.filter((v) => v.bloque).map((v) => ({ clave: v.clave, descripcion: v.descripcion })),
+        documentadas: def.variables,
+      };
+    }
     const bloquesFijos = Object.entries(BLOQUES_MOTOR).map(([clave, descripcion]) => ({ clave, descripcion }));
     if (!otId) return { conOt: false, datos: [] as string[], bloques: bloquesFijos };
     const r = await this.render.variablesConOt(otId, plantillaId, tenantId);
@@ -503,6 +541,19 @@ export class PlantillaVersionesService {
     return { html: documentoCompleto(cuerpo, sello, titulo), avisos };
   }
 
+  /** Registros reales de un documento del sistema para la vista previa (los del alcance de quien la pide). */
+  async registrosSistema(req: any, tenantId: string, repid: string, visibles: string[] | null) {
+    const filas = await this.fijas.registros(req, tenantId, repid);
+    return visibles === null ? filas : filas.filter((f) => !f.unidadId || visibles.includes(f.unidadId));
+  }
+
+  /** Vista previa de una versión de un documento del sistema con un registro real (o el ejemplo PRUEBA). */
+  async previaSistema(req: any, vid: string, tenantId: string, registroId: string | null, formato: "html" | "pdf") {
+    const v = await this.version(vid, tenantId);
+    const p = await this.plantilla(v.plantillaId, tenantId);
+    return this.fijas.previa(req, tenantId, p.repid, { numero: v.numero, cuerpoHtml: v.cuerpoHtml }, registroId, formato);
+  }
+
   async previa(vid: string, tenantId: string, otId: string, formato: "html" | "pdf") {
     const v = await this.version(vid, tenantId);
     const version: VersionPlantilla = { id: v.id, numero: v.numero, cuerpoHtml: v.cuerpoHtml, configInforme: v.configInforme ?? null };
@@ -535,6 +586,16 @@ export class PlantillaVersionesController {
       await this.exigirOt(otId, req);
     }
     return this.svc.variables(id, tenantDe(req), otId || undefined);
+  }
+
+  /** Registros reales para la vista previa de un documento del sistema (los del alcance del usuario). */
+  @Get(":id/registros")
+  @RequierePermiso("plantilla.ver")
+  async registros(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
+    const p = await this.svc.plantilla(id, tenantDe(req));
+    if (!esSistema(p.tipo)) return [];
+    if (!tiene(req, "plantilla.gestionar") && !tiene(req, "plantilla.aprobar")) return [];
+    return this.svc.registrosSistema(req, tenantDe(req), p.repid, await this.alcance.filtroUnidades(req, "plantilla.ver"));
   }
 
   /** Cotizaciones para la vista previa de la plantilla de cotización (las del alcance del usuario). */
@@ -607,11 +668,13 @@ export class PlantillaVersionesController {
   async previsualizar(@Param("vid", ParseUUIDPipe) vid: string, @Body() body: unknown, @Req() req: any, @Res() res: Response) {
     if (!tiene(req, "plantilla.gestionar") && !tiene(req, "plantilla.aprobar"))
       throw new ForbiddenException("La vista previa de una versión es para quien redacta o aprueba plantillas.");
-    const { otId, cotizacionId, formato } = PreviaSchema.parse(body ?? {});
+    const { otId, cotizacionId, registroId, formato } = PreviaSchema.parse(body ?? {});
     const v = await this.svc.version(vid, tenantDe(req));
     const p = await this.svc.plantilla(v.plantillaId, tenantDe(req));
     let r: { pdf?: Buffer; html?: string; avisos: string[] };
-    if (esCotizacion(p.tipo)) {
+    if (esSistema(p.tipo)) {
+      r = await this.svc.previaSistema(req, vid, tenantDe(req), registroId ?? null, formato ?? "html");
+    } else if (esCotizacion(p.tipo)) {
       if (!cotizacionId) throw new BadRequestException("Elija una cotización para la vista previa.");
       await exigirCotizacionEnAlcance(this.prisma, this.alcance, req, cotizacionId, "plantilla.ver");
       r = await this.svc.previaCotizacion(vid, tenantDe(req), cotizacionId, formato ?? "html");
