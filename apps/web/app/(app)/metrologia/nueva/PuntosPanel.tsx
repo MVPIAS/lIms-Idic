@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import { fmtG, parseEntrada, verEntrada, type CalculoMotor } from "@/lib/metrologia";
+import PlanillaExcel from "@/components/planilla/PlanillaExcel";
 
 const API = process.env.NEXT_PUBLIC_API_URL || "/api";
 const auth = () => ({ Authorization: `Bearer ${localStorage.getItem("lims_token")}`, "Content-Type": "application/json" });
@@ -24,6 +25,8 @@ interface Props {
   unidadDefecto: string;
   inicial?: { datos: DatosPuntos; opciones: Record<string, boolean> } | null;
   guardando: boolean;
+  /** Calibración que se edita (firma de la planilla Excel); sin id = nueva. */
+  contextoId?: string;
   onGuardar: (motor: { datos: DatosPuntos; opciones: Record<string, boolean> }) => void;
 }
 
@@ -33,7 +36,7 @@ interface Props {
  * planilla del IDIC) y cualquier magnitud sin motor propio. Todo valor que el
  * IDIC no ha definido (tolerancia, regla de decisión) queda vacío y editable.
  */
-export default function PuntosPanel({ magnitud, unidadDefecto, inicial, guardando, onGuardar }: Props) {
+export default function PuntosPanel({ magnitud, unidadDefecto, inicial, guardando, contextoId, onGuardar }: Props) {
   const [d, setD] = useState<DatosPuntos>(inicial?.datos ?? puntosVacios(""));
   const [calc, setCalc] = useState<CalculoMotor | null>(null);
   const [aviso, setAviso] = useState("");
@@ -117,8 +120,17 @@ export default function PuntosPanel({ magnitud, unidadDefecto, inicial, guardand
               </tbody>
             </table>
           </div>
-          <div>
+          <div style={{ display: "flex", gap: 7, flexWrap: "wrap", alignItems: "center" }}>
             <button className="btn sm" onClick={() => set((x) => { x.pts.push(ptoVacio(x.series, x.pts[x.pts.length - 1]?.unidad || x.unidad)); })}>＋ Punto</button>
+            {/* Rellenar los puntos en Excel: la planilla vuelve al formulario; se guarda con «Guardar borrador». */}
+            <PlanillaExcel
+              que="puntos de calibración"
+              rutaDescarga="/planillas-captura/metrologia-puntos/descargar"
+              cuerpoDescarga={() => ({ datos: d, magnitud, contextoId: contextoId ?? "nueva" })}
+              rutaVistaPrevia="/planillas-captura/metrologia-puntos/leer"
+              camposSubida={() => ({ datos: JSON.stringify(d), magnitud, contextoId: contextoId ?? "nueva" })}
+              onCargarDatos={(datos) => { if (datos) setD(datos as DatosPuntos); }}
+            />
           </div>
           <p style={{ fontSize: 12, color: "var(--muted)", margin: 0 }}>
             U patrón: incertidumbre expandida del certificado del patrón (calibrador, multímetro o contador patrón) en el punto, con el k indicado arriba.

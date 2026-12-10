@@ -28,6 +28,7 @@ import { CatalogoModule } from "./catalogo/catalogo.module";
 import { CatalogoV2Module } from "./catalogo/catalogo-v2.module";
 import { ParametroModule } from "./catalogo/parametro.module";
 import { FlujoRealModule } from "./flujo-real/flujo-real.module";
+import { PlanillaCapturaModule } from "./planilla-captura/planilla-captura.module";
 import { SpcModule } from "./spc/spc.module";
 import { RbacModule } from "./rbac/rbac.module";
 import { AlcanceModule } from "./rbac/alcance.service";
@@ -142,6 +143,8 @@ function prettyTransport() {
     // Reglas de captura de los formularios especializados (global: las usa el puente de captura).
     ReglasCapturaModule,
     FlujoRealModule,
+    // Planillas de captura en Excel (descargar, rellenar y subir con vista previa).
+    PlanillaCapturaModule,
     SpcModule,
     QcModule,
     ConsumiblesModule,

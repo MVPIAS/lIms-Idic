@@ -472,7 +472,7 @@ export default function NuevaCalibracionPage() {
 
           {motor?.it === "PUNTOS" ? (
             <PuntosPanel key={procKey + (editId ?? "")} magnitud={proc.magnitud_nombre ?? proc.magnitud} unidadDefecto={proc.unidad}
-              inicial={inicialMotor} guardando={saving} onGuardar={(m) => guardar({ motor: m })} />
+              inicial={inicialMotor} guardando={saving} contextoId={editId ?? undefined} onGuardar={(m) => guardar({ motor: m })} />
           ) : motor ? (
             <MotorPanel key={motor.it + procKey + (editId ?? "")} motor={motor} paridad={paridadMotor} fecha={fechaCal} condiciones={condHoja} valoresPatron={valoresMaestro} smp={smpLnf}
               inicial={inicialMotor} guardando={saving} onGuardar={(m, motivo) => guardar({ motor: m, motivoValoresPatron: motivo })} />

@@ -64,7 +64,8 @@ export function crc32(b: Buffer): number {
   return (c ^ 0xffffffff) >>> 0;
 }
 
-function zip(archivos: { nombre: string; datos: Buffer }[]): Buffer {
+/** ZIP sin compresión (STORE) con CRC-32: lo usa también la planilla de captura. */
+export function zip(archivos: { nombre: string; datos: Buffer }[]): Buffer {
   const partes: Buffer[] = [];
   const central: Buffer[] = [];
   let desplazamiento = 0;
