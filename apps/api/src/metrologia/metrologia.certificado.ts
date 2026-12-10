@@ -388,10 +388,29 @@ export function datosCertificado(cal: any) {
 
 export interface CertificadoArmado { html: string; hojas: number }
 
+/** ¿La calibración usa el certificado bilingüe del LNF? */
+export const esCertificadoLnf = (cal: any): boolean => cal.motor === "LCPNF-IT01" && !!cal.resultado?.rows?.length;
+
 /** Arma el certificado de N hojas. */
 export function armarCertificado(cal: any, ctx: ContextoCertificado): CertificadoArmado {
   // LNF: certificado bilingüe propio (LCPNF-010.26: 6 hojas + anexo de unidades).
-  if (cal.motor === "LCPNF-IT01" && cal.resultado?.rows?.length) return armarCertificadoLnf(cal, ctx);
+  if (esCertificadoLnf(cal)) return armarCertificadoLnf(cal, ctx);
+  const x = partesCertificadoLmt(cal, ctx);
+  return { html: x.hoja1 + x.hojas.join(""), hojas: x.N };
+}
+
+/** Texto sin escapar de un dato («--» si falta): para el contexto de la plantilla (el motor escapa). */
+const crudo = (x: unknown) => (x == null || String(x).trim() === "" ? NA : String(x));
+/** Deshace el escapado de `esc`/`dia` para pasar un texto ya formateado al motor. */
+const sinEsc = (h: string) => h.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/**
+ * Piezas del certificado del LMT: la hoja 1 y las hojas de resultados en HTML
+ * (formato fijo) y los datos sueltos con que la plantilla SIS-MET-CERT arma
+ * la hoja 1. Las hojas de resultados (tablas de la IT, paginadas) siguen
+ * saliendo del código.
+ */
+export function partesCertificadoLmt(cal: any, ctx: ContextoCertificado) {
   const ins = cal.instrumento ?? {};
   const fmt = formatoDe(cal.proceso);
   const { presentacion: p, acred, res, observaciones } = datosCertificado(cal);
@@ -493,7 +512,42 @@ ${ultima ? "<p class=\"fin\"><b>Fin del certificado de calibración</b></p>" : "
 </div>`;
   });
 
-  return { html: hoja1 + hojas.join(""), hojas: N };
+  const leyendaReemplazo = ctx.reemision ? leyendaReemision(ctx.reemision) : reemplaza ? `ESTE CERTIFICADO REEMPLAZA AL CERTIFICADO N° ${reemplaza}.` : "";
+  const datos = {
+    certificado: {
+      numero: String(numero), titulo, hojas: String(N), linea_acreditacion: linea, acreditado: acred.acreditado,
+      codigo_acreditacion: acred.acreditado ? String(acred.codigo ?? "") : "",
+      leyenda_reemplazo: leyendaReemplazo,
+      fecha_emision: cal.emitido_at ? sinEsc(dia(diaInstanteChile(cal.emitido_at))) : "Pendiente",
+      departamento: ctx.departamento,
+    },
+    ot: { numero: crudo(ins.ot), fecha: sinEsc(dia(ins.fechaOt)) },
+    instrumento: {
+      item: crudo(ins.item), marca: crudo(ins.marca), modelo: crudo(ins.modelo), serie: crudo(ins.serie), id_especial: crudo(ins.idEspecial),
+      capacidad: crudo(ins.cap), resolucion: crudo(ins.res), rango: crudo(ins.rango), clase: crudo(ins.clase),
+    },
+    cliente: { nombre: crudo(ins.cliente), solicitante: crudo(ins.solicitante), contacto: crudo(ins.contacto), direccion: crudo(ins.direccion) },
+    calibracion: {
+      magnitud: String(mag), lugar: LUGAR[ins.lugar] ?? LUGAR.instalaciones, fecha_recepcion: sinEsc(dia(ins.fechaRecepcion)), fecha: sinEsc(dia(cal.fecha_calibracion)),
+      temperatura: c.t, humedad: c.h, presion: c.p, equivalencias_si: equivalencias ?? "", metodo: crudo(metodo), desviaciones: crudo(ins.desviacion || "No"),
+      norma: crudo(cal.norma), sintesis: res.sintesis ?? "",
+    },
+  };
+  const bloquesPlantilla = {
+    logo_acreditacion: acred.acreditado && ctx.logo ? `<img class="logo-acred" src="${esc(ctx.logo.src)}" alt="Logo de acreditación">` : "",
+    tabla_instrumento: pares(instrumento),
+    tabla_cliente: pares([["Cliente", v(ins.cliente)], ["Solicitante", v(ins.solicitante)], ["Contacto", v(ins.contacto)], ["Dirección", v(ins.direccion)]], 2),
+    tabla_condiciones: pares([
+      ["Fecha de recepción", dia(ins.fechaRecepcion)], ["Fecha de calibración", dia(cal.fecha_calibracion)], ["Temperatura promedio", c.t], ["Humedad relativa promedio", c.h],
+      ...(fmt.presion ? [["Presión atmosférica promedio", c.p] as [string, string]] : []),
+      ...condicionesIt,
+    ]),
+    tabla_metodo: pares([["Método de calibración", v(metodo)], ["Desviaciones del método", v(ins.desviacion || "No")], ["Documento o norma base del método", v(cal.norma)]]),
+    tabla_patrones: patronesHtml(cal),
+    firmas_hoja1: tablaFirmas(firmaCelda(ctx.jefeDepto, cargoDepto), firmaCelda(ctx.jefeLab, cargoLab)),
+    hojas_resultados: hojas.join(""),
+  };
+  return { hoja1, hojas, N, datos, bloques: bloquesPlantilla };
 }
 
 export function certificadoHtml(cal: any, ctx: ContextoCertificado): string {

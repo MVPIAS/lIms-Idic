@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Module, NotFoundException,
+  BadRequestException, Body, ConflictException, Controller, Delete, ForbiddenException, Get, Module, NotFoundException, OnModuleInit,
   Param, ParseUUIDPipe, Post, Put, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors,
 } from "@nestjs/common";
 import { errorEntregaSinFea, feaPublica, pdfFeaParaCliente } from "../fea/fea.datos";
@@ -36,7 +36,11 @@ import {
 import { actualizarEquipoDueno, actualizarPatronLnf, destinatariosDe, enviarCertificado, leerConfigFicha } from "./ficha.datos";
 import { ConfiguracionModule, MailService } from "../configuracion/configuracion.module";
 import { CASOS_1510, verificarParidad1510 } from "./motores/paridad-1510";
-import { armarCertificado, certificadoHtml, datosCertificado, type ContextoCertificado, type FirmaCert } from "./metrologia.certificado";
+import { armarCertificado, datosCertificado, type ContextoCertificado, type FirmaCert } from "./metrologia.certificado";
+import { certificadoHtmlVigente } from "./certificado-plantilla";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_MET_CERTIFICADO, contextoCertificadoLmt } from "../plantillas-fijas/docs/met-certificado";
+import { DEF_MET_CERTIFICADO_LNF, contextoCertificadoLnf } from "../plantillas-fijas/docs/met-certificado-lnf";
 import { formatoDe } from "./certificado/formato-it";
 import {
   avisosPresentacion, formatosDe, leerPresentacion, MODOS_ESQUEMA, resumenCambios, validarPresentacion, type Presentacion,
@@ -328,12 +332,50 @@ export function correccionesLimpias(c: Record<string, { error?: number | null; U
 @UseGuards(AuthGuard("jwt"), PermisoGuard)
 @AmbitoUnidad("SAM")
 @Controller("metrologia")
-export class MetrologiaController {
-  constructor(private readonly alcance: AlcanceService, private readonly matriz: FirmasMatrizService, private readonly mail: MailService) {}
+export class MetrologiaController implements OnModuleInit {
+  constructor(
+    private readonly alcance: AlcanceService,
+    private readonly matriz: FirmasMatrizService,
+    private readonly mail: MailService,
+    private readonly fijas: PlantillasFijasService,
+  ) {}
+
+  /**
+   * Vista previa de las plantillas SIS-MET-CERT (LMT) y SIS-MET-CERT-LNF con una
+   * calibración real («Versiones de plantillas»): las del alcance de quien la
+   * pide, con el mismo contexto que el borrador del certificado.
+   */
+  private registrarFuentesPlantillas() {
+    const registros = (lnf: boolean) => async (req: any, t: string) => {
+      const filas = await prisma.$queryRawUnsafe<any[]>(
+        `SELECT c.id::text AS id, c.codigo, c.numero_certificado, c.estado, c.unidad_id::text AS unidad_id, m.nombre AS magnitud, o.codigo AS ot
+           FROM met_calibracion c JOIN met_proceso pr ON pr.id = c.proceso_id JOIN met_magnitud m ON m.id = pr.magnitud_id
+           LEFT JOIN orden_trabajo o ON o.id = c.ot_id
+          WHERE c.tenant_id = $1::uuid AND c.deleted_at IS NULL AND (COALESCE(c.motor, '') = 'LCPNF-IT01') = $2
+          ORDER BY c.created_at DESC LIMIT 60`, t, lnf);
+      const visibles = await this.alcance.filtroUnidades(req, "metrologia.ver");
+      return filas
+        .filter((f) => visibles === null || !f.unidad_id || visibles.includes(f.unidad_id))
+        .map((f) => ({ id: f.id, unidadId: f.unidad_id, etiqueta: `${f.numero_certificado ?? f.codigo} · ${f.magnitud ?? ""}${f.ot ? ` · OT ${f.ot}` : ""} · ${f.estado}` }));
+    };
+    const contexto = (lnf: boolean) => async (req: any, t: string, id: string) => {
+      const cal = await this.cargar(id, req);
+      const ctx = await this.contextoCertificado(t, cal, await this.circuito(t, cal));
+      const numero = cal.numero_certificado ?? `BORRADOR ${cal.codigo}`;
+      return {
+        ctx: lnf ? contextoCertificadoLnf(cal, ctx) : contextoCertificadoLmt(cal, ctx),
+        formatoFijo: () => armarCertificado(cal, ctx).html,
+        titulo: `Certificado de Calibración ${numero}`,
+      };
+    };
+    this.fijas.registrar({ clave: DEF_MET_CERTIFICADO.clave, registros: registros(false), contexto: contexto(false) });
+    this.fijas.registrar({ clave: DEF_MET_CERTIFICADO_LNF.clave, registros: registros(true), contexto: contexto(true) });
+  }
 
   /** Las tarjetas de Metrología se suman a «Mi bandeja» (GET /me/bandeja) de cualquier perfil. */
   onModuleInit() {
     registrarFuenteBandeja((req) => this.bandejaMetrologia(req));
+    this.registrarFuentesPlantillas();
   }
 
   /**
@@ -1194,7 +1236,7 @@ export class MetrologiaController {
       const emitidoAt = new Date();
       const firmaEmisor: FirmaCert = { accion: paso?.accion ?? "FIRMA", rol: paso?.rol.nombre ?? "Jefe", nombre: yo.nombre, grado: yo.grado, cargo: yo.cargo, fecha: emitidoAt, pendiente: false, via };
       const ctx: ContextoCertificado = { ...ctxBase, jefeDepto: c.jefes.length > 1 ? firmaEmisor : ctxBase.jefeDepto, jefeLab: c.jefes.length > 1 ? ctxBase.jefeLab : firmaEmisor };
-      const html = certificadoHtml({ ...cal, numero_certificado: numero, emitido_at: emitidoAt }, ctx);
+      const html = await certificadoHtmlVigente(tx, t, { ...cal, numero_certificado: numero, emitido_at: emitidoAt }, ctx, { entidadId: id, usuarioId: req.user.sub });
       const hash = createHash("sha256").update(html, "utf8").digest("hex");
       const n = await tx.$executeRawUnsafe(
         `UPDATE met_calibracion SET estado = 'emitida', updated_at = now(), emitido_at = $3, emitido_by = $4::uuid, numero_certificado = $5,
@@ -1359,7 +1401,7 @@ export class MetrologiaController {
     if (sellado) cuerpo = cal.documento_html;
     else {
       const c = await this.circuito(t, cal);
-      cuerpo = certificadoHtml(cal, await this.contextoCertificado(t, cal, c));
+      cuerpo = await certificadoHtmlVigente(prisma, t, cal, await this.contextoCertificado(t, cal, c));
     }
     const hash = sellado ? cal.certificado_hash : createHash("sha256").update(cuerpo, "utf8").digest("hex");
     const numero = cal.numero_certificado ?? `BORRADOR ${cal.codigo}`;

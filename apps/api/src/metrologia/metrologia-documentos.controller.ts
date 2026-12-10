@@ -1,5 +1,5 @@
 import {
-  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Injectable, NotFoundException,
+  BadRequestException, Body, ConflictException, Controller, ForbiddenException, Get, Injectable, NotFoundException, OnModuleInit,
   Param, ParseUUIDPipe, Post, Put, Req, Res, UploadedFile, UseGuards, UseInterceptors,
 } from "@nestjs/common";
 import { FileInterceptor } from "@nestjs/platform-express";
@@ -16,7 +16,7 @@ import { ancestroDeTipo } from "../rbac/alcance";
 import { documentoCompleto, type Sello } from "../plantilla-render/plantilla-defecto";
 import { generarPdf } from "../plantilla-render/pdf.renderer";
 import { MetrologiaOtService, fechaEntrega } from "./metrologia-ot.controller";
-import { formatearNumero, siguienteCorrelativo, solicitanteDeOt } from "./metrologia-ot.reglas";
+import { formatearNumero, siguienteCorrelativo } from "./metrologia-ot.reglas";
 import { exigirMedioEnvioActivo, zMedioEnvio } from "../common/medios-envio";
 import { instrumentosDeOt } from "./metrologia-ot.datos";
 import {
@@ -24,6 +24,9 @@ import {
 } from "./metrologia-documentos.reglas";
 import { ZONA_CHILE, hoyChile } from "../common/fecha-chile";
 import { avisarGestor } from "../common/eventos";
+import { cuerpoFijo, type UsoPlantilla } from "../plantillas-fijas/version-fija";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_MET_INFORME_NO_CALIBRADO, contextoInformeNoCalibrado, cuerpoInformeNoCalibradoHtml } from "../plantillas-fijas/docs/met-informe-no-calibrado";
 
 // ---------------------------------------------------------------------------
 // Documentos del instrumento que NO se calibra en el laboratorio (EP-04 P2.3 y
@@ -52,12 +55,49 @@ const ValidarSchema = z.object({ aptitud: z.enum(["apto", "no_apto"]), comentari
 type ArchivoSubido = { buffer: Buffer; originalname?: string; mimetype?: string; size?: number };
 
 const tiene = (req: any, p: string) => (req?.user?.roles ?? []).includes("SUPERADMIN") || (req?.user?.permisos ?? []).includes(p);
-const esc = (s: unknown) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]!);
-const fechaHora = (x: any) => (x ? new Date(x).toLocaleString("es-CL", { timeZone: ZONA_CHILE, day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }) : "");
 
 @Injectable()
-export class MetrologiaDocumentosService {
-  constructor(private readonly prisma: PrismaService, private readonly alcance: AlcanceService, private readonly ot: MetrologiaOtService) {}
+export class MetrologiaDocumentosService implements OnModuleInit {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly alcance: AlcanceService,
+    private readonly ot: MetrologiaOtService,
+    private readonly fijas: PlantillasFijasService,
+  ) {}
+
+  /** Vista previa de la plantilla SIS-MET-INF-NOCAL con un informe técnico real (los del alcance de quien la pide). */
+  onModuleInit() {
+    this.fijas.registrar({
+      clave: DEF_MET_INFORME_NO_CALIBRADO.clave,
+      registros: async (req, t) => {
+        const filas = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT i.id::text AS id, i.numero, i.estado, o.codigo AS ot, o.unidad_principal::text AS unidad_id, it.descripcion
+             FROM met_informe_tecnico i JOIN orden_trabajo o ON o.id = i.ot_id
+             LEFT JOIN met_ot_instrumento it ON it.id = i.ot_instrumento_id
+            WHERE i.tenant_id = $1::uuid ORDER BY i.created_at DESC LIMIT 60`, t);
+        const visibles = await this.alcance.filtroUnidades(req, "ot.ver");
+        return filas
+          .filter((f) => visibles === null || !f.unidad_id || visibles.includes(f.unidad_id))
+          .map((f) => ({ id: f.id, unidadId: f.unidad_id, etiqueta: `${f.numero ?? "Borrador"} · OT ${f.ot} · ${f.descripcion ?? ""} · ${f.estado}` }));
+      },
+      contexto: async (req, t, id) => {
+        const [inf] = await this.prisma.$queryRawUnsafe<any[]>(
+          `SELECT i.*, i.ot_id::text AS ot_ref, i.ot_instrumento_id::text AS item_ref,
+                  ue.nombre_completo AS elaborado_nombre, ue2.nombre_completo AS emitido_nombre
+             FROM met_informe_tecnico i
+             LEFT JOIN usuario ue ON ue.id = i.elaborado_por LEFT JOIN usuario ue2 ON ue2.id = i.emitido_por
+            WHERE i.id = $1::uuid AND i.tenant_id = $2::uuid`, id, t);
+        if (!inf) throw new NotFoundException("Informe técnico no encontrado");
+        const ot = await this.ot.cargarOt(inf.ot_ref, req); // exige el alcance de la OT
+        const it = await this.itemDe(inf.ot_ref, inf.item_ref);
+        return {
+          ctx: contextoInformeNoCalibrado(inf, it, ot),
+          formatoFijo: () => cuerpoInformeNoCalibradoHtml(inf, it, ot),
+          titulo: `Informe técnico ${inf?.numero ?? "borrador"}`,
+        };
+      },
+    });
+  }
 
   /** ¿Tiene el permiso con alcance en el laboratorio de la OT? */
   private async puede(req: any, permisos: string[], unidadId: string | null) {
@@ -210,7 +250,8 @@ export class MetrologiaDocumentosService {
       const numero = formatearNumero(n[0].formato, "ITEC", sig.n, Number(n[0].relleno), sig.anio ?? anio);
       const yo = await tx.$queryRawUnsafe<any[]>(`SELECT nombre_completo, cargo FROM usuario WHERE id = $1::uuid`, req.user.sub);
       const emitidoAt = new Date();
-      const html = this.cuerpoInforme({ ...inf, numero, emitido_at: emitidoAt, emitido_nombre: yo[0]?.nombre_completo ?? "", emitido_cargo: yo[0]?.cargo ?? null }, it, ot);
+      const html = await this.cuerpoInforme({ ...inf, numero, emitido_at: emitidoAt, emitido_nombre: yo[0]?.nombre_completo ?? "", emitido_cargo: yo[0]?.cargo ?? null }, it, ot, tx,
+        { entidadId: inf.id, usuarioId: req.user.sub });
       const hash = createHash("sha256").update(html, "utf8").digest("hex");
       await tx.$executeRawUnsafe(
         `UPDATE met_informe_tecnico SET estado = 'emitido', numero = $2, emitido_at = $3, emitido_por = $4::uuid, documento_html = $5, documento_hash = $6, updated_at = now()
@@ -268,34 +309,15 @@ export class MetrologiaDocumentosService {
     return { data: { entregado: true } };
   }
 
-  /** Cuerpo HTML del informe técnico (el que se sella al emitir). */
-  private cuerpoInforme(inf: any, it: any, ot: any): string {
-    const fila = (l: string, v: unknown) => `<tr><th>${esc(l)}</th><td>${v == null || String(v).trim() === "" ? "--" : esc(v)}</td></tr>`;
-    const par = (t: string) => String(t ?? "").split(/\r?\n/).filter((x) => x.trim()).map((x) => `<p>${esc(x)}</p>`).join("") || "<p>--</p>";
-    return `
-<div class="membrete">
-  <div class="escudo">IDIC</div>
-  <div class="org"><b>INSTITUTO DE INVESTIGACIONES Y CONTROL, IDIC</b><span>Ejército de Chile · Laboratorio de Metrología</span></div>
-  <div class="doc"><b>${esc(inf.numero ?? "BORRADOR")}</b><span>Informe técnico</span></div>
-</div>
-<h1 class="compacta">INFORME TÉCNICO N° ${esc(inf.numero ?? "BORRADOR")}</h1>
-<p class="linea-acred"><b>Instrumento no calibrable · ${esc(ot.laboratorioNombre ?? ot.laboratorio ?? "")}</b></p>
-<table class="meta compacta"><tbody>
-${fila("Orden de trabajo", ot.codigo)}${fila("Fecha de la OT", /^\d{4}-\d{2}-\d{2}$/.test(String(ot.fechaOt ?? "")) ? String(ot.fechaOt).split("-").reverse().join("-") : ot.fechaOt)}${fila("Cliente", ot.cliente)}${fila("Solicitante", solicitanteDeOt(ot))}
-${fila("Instrumento", it.descripcion)}${fila("Marca y modelo", [it.marca, it.modelo].filter(Boolean).join(" · "))}${fila("Número de serie", it.serie)}
-${fila("Identificación especial", it.idEspecial)}${fila("Capacidad", it.capacidad)}${fila("Etiqueta de custodia", it.etiqueta)}
-${fila("Recepción", fechaHora(it.recibidoAt))}${fila("Fecha de emisión", inf.emitido_at ? fechaHora(inf.emitido_at) : "Se fija al emitir")}
-</tbody></table>
-<h2 class="compacta">Motivo por el que no se calibra</h2>${par(inf.motivo)}
-<h2 class="compacta">Hallazgos</h2>${par(inf.hallazgos)}
-<h2 class="compacta">Recomendación</h2>${par(inf.recomendacion)}
-<div class="pie-hoja">
-<table class="firmas-cert compacta"><tbody><tr>
-<td><b>${esc(inf.elaborado_nombre ?? "")}</b><br>Metrólogo (elabora)<br>${inf.enviado_at ? `Firmado electrónicamente el ${esc(fechaHora(inf.enviado_at))}` : "Pendiente de firma"}</td>
-<td><b>${esc(inf.emitido_nombre ?? "")}</b><br>${esc(inf.emitido_cargo ?? "Jefatura del laboratorio")} (emite)<br>${inf.emitido_at ? `Firmado electrónicamente el ${esc(fechaHora(inf.emitido_at))}` : "Pendiente de firma"}</td>
-</tr></tbody></table>
-<p class="fin"><b>Fin del informe técnico</b></p>
-</div>`;
+  /**
+   * Cuerpo HTML del informe técnico (el que se sella al emitir): versión vigente
+   * de la plantilla SIS-MET-INF-NOCAL o, sin ella, el formato fijo. Con `uso`
+   * (al emitir) queda anotada la versión usada.
+   */
+  private async cuerpoInforme(inf: any, it: any, ot: any, db: any = this.prisma, uso?: UsoPlantilla | null): Promise<string> {
+    const r = await cuerpoFijo(db, ot.tenantId, DEF_MET_INFORME_NO_CALIBRADO, () => contextoInformeNoCalibrado(inf, it, ot),
+      () => cuerpoInformeNoCalibradoHtml(inf, it, ot), uso);
+    return r.cuerpo;
   }
 
   /** PDF del informe: el sellado si está emitido; si no, borrador. */
@@ -305,7 +327,7 @@ ${fila("Recepción", fechaHora(it.recibidoAt))}${fila("Fecha de emisión", inf.e
     const inf = await this.informeDe(itemId);
     if (!inf) throw new NotFoundException("El instrumento no tiene informe técnico");
     const sellado = inf.estado === "emitido" && inf.documento_html;
-    const cuerpo = sellado ? inf.documento_html : this.cuerpoInforme(inf, it, ot);
+    const cuerpo = sellado ? inf.documento_html : await this.cuerpoInforme(inf, it, ot);
     const sello: Sello = {
       numero: inf.numero ?? `BORRADOR ${ot.codigo}-I${String(it.numero).padStart(2, "0")}`,
       codigoVerificacion: "—",
@@ -327,7 +349,7 @@ ${fila("Recepción", fechaHora(it.recibidoAt))}${fila("Fecha de emisión", inf.e
     const inf = await this.informeDe(itemId);
     if (!inf) throw new NotFoundException("El instrumento no tiene informe técnico");
     const sellado = inf.estado === "emitido" && inf.documento_html;
-    const cuerpo = sellado ? inf.documento_html : this.cuerpoInforme(inf, it, ot);
+    const cuerpo = sellado ? inf.documento_html : await this.cuerpoInforme(inf, it, ot);
     const sello: Sello = { numero: inf.numero ?? "BORRADOR", codigoVerificacion: "—", hash: inf.documento_hash ?? "", fecha: "", urlVerificacion: "", borrador: !sellado };
     return { data: { html: documentoCompleto(cuerpo, sello, `Informe técnico ${sello.numero}`) } };
   }

@@ -76,6 +76,20 @@ function firma(f: FirmaCert | null | undefined, cargo: string, cargoEn: string):
 
 /** Arma el certificado bilingüe del LNF (6 hojas + anexo). */
 export function armarCertificadoLnf(cal: any, ctx: ContextoCertificado): CertificadoArmado {
+  const x = partesCertificadoLnf(cal, ctx);
+  return { html: x.hoja1 + x.hoja2 + x.resto, hojas: x.N + 1 };
+}
+
+/** Texto sin escapar («-.-» si falta): para el contexto de la plantilla (el motor escapa). */
+const crudo = (x: unknown) => (x == null || String(x).trim() === "" ? NA : String(x));
+const sinEsc = (h: string) => h.replace(/&quot;/g, '"').replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+
+/**
+ * Piezas del certificado del LNF: las hojas 1 y 2 (portada y sistema de medición)
+ * y el resto (hojas 3 a 6/7 y anexo, con las tablas del motor ISO 376) en HTML,
+ * más los datos con que la plantilla SIS-MET-CERT-LNF redacta las hojas 1 y 2.
+ */
+export function partesCertificadoLnf(cal: any, ctx: ContextoCertificado) {
   const ins = cal.instrumento ?? {};
   const R = cal.resultado ?? {};
   const D = cal.datos ?? {};
@@ -253,5 +267,46 @@ ${tablaRep(["F / tonf", ...[0, 1, 2, 3, 4].map((j) => `+${fx(t((Fmin / 10) * j),
     bi(`Tabla de interpolación (S en ${uS})`, "Interpolation table"))}
 ${tablaRep(["F / tonf", `U (k = ${fg(k, 2)}) / %`], rows.map((x) => [fx(t(x.F), 2), umin(x)]), bi("Incertidumbre expandida", "Expanded uncertainty"))}`;
 
-  return { html: hoja1 + hoja2 + hoja3 + hoja4 + hoja5 + hoja6 + hoja7 + anexo, hojas: N + 1 };
+  const uSc = unidadSenalLnf(D);
+  const datos = {
+    certificado: {
+      numero: String(numero),
+      paginas: String(N),
+      acreditacion: acred ?? "",
+      marca: marca ?? NA,
+      marca_o_laboratorio: marca ?? "Laboratorio Nacional de Fuerza (LCPN-F)",
+      leyenda_reemplazo: ctx.reemision ? leyendaReemision(ctx.reemision) : p.reemplaza ? `ESTE CERTIFICADO REEMPLAZA AL CERTIFICADO N° ${p.reemplaza}.` : "",
+      fecha_emision: sinEsc(emision),
+    },
+    instrumento: {
+      item: crudo(ins.item), marca: crudo(ins.marca), modelo: crudo(ins.modelo), serie: crudo(ins.serie), id_especial: crudo(ins.idEspecial), capacidad: crudo(ins.cap),
+      resolucion: D.resInd != null ? `${fg(D.resInd, 8)} ${uSc} (${fg(R.r, 4)} kN)` : NA,
+      senal_cero: Array.isArray(D.pre) && D.pre[0]?.[0] != null ? `${fg(D.pre[0][0], 6)} ${uSc}` : NA,
+      unidad_senal: uSc,
+    },
+    amplificador: { marca: crudo(amp.marca), modelo: crudo(amp.modelo), serie: crudo(amp.serie) },
+    cable: { marca: crudo(cable.marca), modelo: crudo(cable.modelo), largo: crudo(cable.detalle) },
+    cliente: { nombre: crudo(ins.cliente), solicitante: crudo(ins.solicitante), direccion: crudo(ins.direccion), orden: crudo(ins.ot) },
+    calibracion: {
+      fecha: sinEsc(dia(cal.fecha_calibracion)),
+      temperatura: R.tMed != null ? `(${fx(R.tMed, 1)} ± ${fx(R.tRan, 1)}) °C` : NA,
+      humedad: D.hr != null ? `(${fg(D.hr, 1)} ± ${fg(D.hrU, 1)}) %` : NA,
+      metodo: crudo(cal.metodo),
+      norma: String(cal.norma ?? ""),
+      sentido,
+      k: fg(k, 2),
+      f_min: fg(Fmin, 3),
+      f_max: fg(Fmax, 3),
+    },
+    patron: {
+      nombre: crudo(pat.nombre), marca: crudo(pat.marca), modelo: crudo(pat.modelo), serie: crudo(pat.serie), certificado: crudo(pat.n_certificado),
+      recalibracion: sinEsc(dia(pat.vence)), trazabilidad: crudo(pat.trazabilidad),
+    },
+  };
+  const bloques = {
+    accesorios: otros.length ? otros.map((a) => esc([a.tipo, a.marca, a.modelo, a.detalle].filter(Boolean).join(" "))).join("<br>") : NA,
+    firmas: `<table class="firmas-cert compacta"><tbody><tr>${firma(ctx.jefeLab, "Jefe del Laboratorio Nacional de Fuerza", "Head of the National Laboratory")}${firma(ctx.metrologo, "Encargado de la calibración", "Person in charge")}</tr></tbody></table>`,
+    hojas_resultados: hoja3 + hoja4 + hoja5 + hoja6 + hoja7 + anexo,
+  };
+  return { hoja1, hoja2, resto: hoja3 + hoja4 + hoja5 + hoja6 + hoja7 + anexo, N, datos, bloques };
 }
