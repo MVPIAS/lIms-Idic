@@ -23,6 +23,9 @@
 import { precargaMuestreo } from "./reglas-muestreo";
 import { NORMAS_MUESTREO, erroresHoras, perfilMuestreo, tipoAdjunto } from "./formulario-completo";
 import { fichaFormularioHtml } from "./ficha-formulario";
+import { cuerpoFijo } from "../plantillas-fijas/version-fija";
+import { PlantillasFijasService } from "../plantillas-fijas/plantillas-fijas.service";
+import { DEF_MUESTREO_FICHA, contextoMuestreoFicha } from "../plantillas-fijas/docs/muestreo-ficha";
 import {
   BadRequestException,
   Body,
@@ -32,6 +35,7 @@ import {
   Get,
   Injectable,
   Module,
+  OnModuleInit,
   NotFoundException,
   Param,
   ParseUUIDPipe,
@@ -844,6 +848,17 @@ export class MuestreoService {
 
   /** Ficha imprimible del formulario de selección y extracción con el registro fotográfico (R6). */
   async formulario(req: any, id: string): Promise<string> {
+    const { mu, fotos } = await this.datosFormulario(req, id);
+    // Página con la plantilla vigente SIS-MUE-FICHA (o el formato fijo); queda anotada la versión usada.
+    const r = await cuerpoFijo(this.prisma, tenantDe(req), DEF_MUESTREO_FICHA, () => contextoMuestreoFicha(mu, fotos), () => fichaFormularioHtml(mu, fotos), {
+      entidadId: id,
+      usuarioId: req?.user?.sub ?? null,
+    });
+    return r.cuerpo;
+  }
+
+  /** Datos de la ficha (los mismos para imprimirla y para la vista previa de la plantilla). */
+  async datosFormulario(req: any, id: string) {
     const { mu, ot } = await this.cargar(req, id, "ot.ver");
     const fotos = await this.prisma.$queryRawUnsafe<{ mime: string; datos: string; pie: string | null }[]>(
       `SELECT mime, datos, pie FROM ot_muestreo_foto WHERE muestreo_id = $1::uuid AND deleted_at IS NULL ORDER BY created_at`,
@@ -853,7 +868,21 @@ export class MuestreoService {
       `SELECT posicion, identificacion, reemplazada FROM ot_muestreo_unidad WHERE muestreo_id = $1::uuid ORDER BY orden`,
       id,
     );
-    return fichaFormularioHtml({ ...mu, otCodigo: ot.codigo, unidades }, fotos);
+    return { mu: { ...mu, otCodigo: ot.codigo, unidades }, fotos };
+  }
+
+  /** Muestreos recientes de las OT del alcance de quien pide la vista previa de la plantilla. */
+  async paraVistaPrevia(req: any) {
+    const visibles = await this.alcance.filtroUnidades(req, "ot.ver");
+    const filas = await this.prisma.$queryRawUnsafe<{ id: string; ot: string; numero: string | null; producto: string | null }[]>(
+      `SELECT mu.id, o.codigo AS ot, mu.numero_formulario AS numero, mu.producto
+         FROM ot_muestreo mu JOIN orden_trabajo o ON o.id = mu.ot_id
+        WHERE mu.tenant_id = $1::uuid AND ($2::uuid[] IS NULL OR o.unidad_principal = ANY($2::uuid[]))
+        ORDER BY mu.created_at DESC LIMIT 60`,
+      tenantDe(req),
+      visibles,
+    );
+    return filas.map((f) => ({ id: f.id, etiqueta: `OT ${f.ot} · formulario ${f.numero ?? "—"} · ${f.producto ?? ""}`.slice(0, 160) }));
   }
 
   /* -------------------------------------------- conclusión del lote --- */
@@ -1116,8 +1145,34 @@ export class MuestreoController {
   }
 }
 
+/** Vista previa de la plantilla SIS-MUE-FICHA con un muestreo real. */
+@Injectable()
+export class MuestreoFichaFuentePrevia implements OnModuleInit {
+  constructor(
+    private readonly svc: MuestreoService,
+    private readonly fijas: PlantillasFijasService,
+  ) {}
+
+  onModuleInit() {
+    this.fijas.registrar({
+      clave: DEF_MUESTREO_FICHA.clave,
+      registros: (req) => this.svc.paraVistaPrevia(req),
+      contexto: async (req, _tenantId, id) => {
+        const { mu, fotos } = await this.svc.datosFormulario(req, id);
+        return {
+          ctx: contextoMuestreoFicha(mu, fotos),
+          formatoFijo: () => fichaFormularioHtml(mu, fotos),
+          titulo: `Formulario de muestreo ${mu.numeroFormulario ?? ""}`,
+          // La ficha es una página completa que se imprime desde el navegador: se muestra tal cual.
+          envolver: async (cuerpo) => ({ html: cuerpo }),
+        };
+      },
+    });
+  }
+}
+
 @Module({
   controllers: [MuestreoController],
-  providers: [MuestreoService],
+  providers: [MuestreoService, MuestreoFichaFuentePrevia],
 })
 export class MuestreoModule {}

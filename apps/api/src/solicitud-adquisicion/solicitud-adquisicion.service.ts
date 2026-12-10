@@ -10,6 +10,8 @@
  *
  * Reglas puras (transiciones, validaciones, totales y PDF) en reglas-adquisicion.ts.
  */
+import { cuerpoFijo } from "../plantillas-fijas/version-fija";
+import { DEF_ADQ_SOLICITUD, contextoAdqSolicitud } from "../plantillas-fijas/docs/adq-solicitud";
 import { BadRequestException, ConflictException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
 import { createHash } from "node:crypto";
 import { PrismaService } from "../common/prisma.service";
@@ -29,6 +31,7 @@ import {
   errorTransicion,
   estadoTras,
   htmlSolicitud,
+  type VistaSolicitud,
   itemsParaIngresoBodega,
   totales,
   type AccionAdquisicion,
@@ -634,9 +637,10 @@ export class SolicitudAdquisicionService {
 
   /* -------------------------------------------------------------------- PDF --- */
 
-  async pdf(id: string, req: any): Promise<{ buffer: Buffer; nombre: string }> {
+  /** Datos del formulario (los mismos para el PDF y para la vista previa de la plantilla). */
+  async vista(id: string, req: any): Promise<{ d: any; vista: VistaSolicitud }> {
     const d = await this.detalle(id, req);
-    const cuerpo = htmlSolicitud({
+    const vista: VistaSolicitud = {
       numero: d.numero,
       estado: d.estado,
       fecha: d.fecha,
@@ -654,6 +658,16 @@ export class SolicitudAdquisicionService {
       vb: d.vb ? { nombre: d.vb.nombre, cargo: d.vb.cargo, fecha: fechaHoraChile(d.vb.at) } : null,
       sab: d.sab ? { numero: d.sab.numero, fecha: fechaChile(d.sab.at), nombre: d.sab.nombre } : null,
       oc: d.oc ? { numero: d.oc.numero, fecha: d.oc.fecha, proveedor: d.oc.proveedor, estado: d.oc.estado } : null,
+    };
+    return { d, vista };
+  }
+
+  async pdf(id: string, req: any): Promise<{ buffer: Buffer; nombre: string }> {
+    const { d, vista } = await this.vista(id, req);
+    // Cuerpo con la plantilla vigente SIS-ADQ-SOLICITUD (o el formato fijo); queda anotada la versión usada.
+    const { cuerpo } = await cuerpoFijo(this.prisma, req?.user?.tenantId, DEF_ADQ_SOLICITUD, () => contextoAdqSolicitud(vista), () => htmlSolicitud(vista), {
+      entidadId: id,
+      usuarioId: req?.user?.sub ?? null,
     });
     const hash = createHash("sha256").update(cuerpo, "utf8").digest("hex");
     const estadoDocumento = d.estado === "enviada" ? "en_firma" : d.estado === "devuelta" ? "devuelto" : d.estado === "anulada" ? "anulado" : "oficial";
