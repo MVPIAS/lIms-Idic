@@ -43,6 +43,37 @@ describe("tasa mensual · Excel (.xlsx)", () => {
   it("misma cabecera que el CSV y montos como números", () => {
     const f = filasXlsxTasa("2026-11", [{ internacion: "INT-1", ot: "OT-1", otId: "o", resolucion: "R", cliente: "C", centroCosto: null, calculadaAt: "", tasa: 1000.4, iva: 190, total: 1190, factura: null, estadoFactura: null, pagado: 0, estadoPago: "sin_facturar" }]);
     expect(f[0][0]).toBe("Mes");
-    expect(f[1]).toEqual(["2026-11", "INT-1", "OT-1", "R", "C", null, 1000, 190, 1190, null, "Sin facturar", 0]);
+    expect(f[1]).toEqual(["2026-11", "INT-1", "OT-1", "R", "C", null, 1000, 190, 1190, null, "Sin facturar", 0, 0, 0, 0]);
+  });
+});
+
+describe("tasa mensual · reparto 85/10/5 (COM-03)", () => {
+  const { repartoDelMes, csvTasa: csv, filasXlsxTasa: xlsx } = require("./tasa-mensual");
+  const reparto = (s: number, d: number, b: number) => [
+    { codigo: "sucursal", etiqueta: "Sucursal", pct: 85, monto: s },
+    { codigo: "dtcg", etiqueta: "DTCG", pct: 10, monto: d },
+    { codigo: "sdbpch", etiqueta: "SDBPCH", pct: 5, monto: b },
+  ];
+  it("la parte Sucursal va a la unidad que atendió y DTCG/SDBPCH se suman", () => {
+    const r = repartoDelMes([
+      fila({ unidad: "SSTGO", total: 150000, reparto: reparto(127500, 15000, 7500) }),
+      fila({ otId: "o2", unidad: "SANTOF", total: 1001, reparto: reparto(850, 101, 50) }),
+    ]);
+    expect(r).toEqual([
+      { centro: "Sucursal · SSTGO", total: 127500 },
+      { centro: "DTCG", total: 15101 },
+      { centro: "SDBPCH", total: 7550 },
+      { centro: "Sucursal · SANTOF", total: 850 },
+    ]);
+    expect(r.reduce((s: number, x: { total: number }) => s + x.total, 0)).toBe(151001);
+  });
+  it("un cálculo anterior sin reparto queda aparte (no se inventa)", () => {
+    expect(repartoDelMes([fila({ total: 1190, reparto: null })])).toEqual([{ centro: "Sin reparto (cálculo anterior)", total: 1190 }]);
+  });
+  it("el resumen trae el reparto y el CSV/Excel sus tres columnas", () => {
+    const f = fila({ unidad: "D11", total: 150000, tasa: 150000, iva: 0, reparto: reparto(127500, 15000, 7500) });
+    expect(resumenTasa([f]).porReparto[0]).toEqual({ centro: "Sucursal · D11", total: 127500 });
+    expect(csv("2026-12", [f])).toContain(";127500;15000;7500");
+    expect(xlsx("2026-12", [f])[1].slice(-3)).toEqual([127500, 15000, 7500]);
   });
 });

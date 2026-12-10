@@ -448,7 +448,7 @@ async function main() {
     C.cert1 = b1.certificado;
     // El documento lleva el arma, la vigencia de 4 años y el QR.
     const html = await exigir(200, U.d11Jefe, "GET", `/informes/${b1.certificado.id}/html`);
-    afirmar(String(html).includes("CERTIFICADO DE ARMA") && String(html).includes(S(1)) && String(html).includes("data:image/png;base64"), "el certificado no trae el arma o el QR");
+    afirmar(String(html).includes("CERTIFICADO DE CONTROL DE ARMAS DE FUEGO") && String(html).includes("IDIC-PG09-Anexo03-03 Rev02") && String(html).includes(S(1)) && String(html).includes("data:image/png;base64"), "el certificado no trae el arma o el QR");
     const vence = b1.certificado.vigenteHasta?.slice(0, 10);
     afirmar(vence && Number(vence.slice(0, 4)) === Number(hoyCl().slice(0, 4)) + 4, `vigencia ${vence}`);
     return `rango ${r.emision.desde}–${r.emision.hasta} (${r.emision.cantidad}) · vigente hasta ${vence}`;
@@ -495,6 +495,35 @@ async function main() {
     return `${r.entrega.numero} · 2 armas y 2 certificados entregados`;
   });
 
+  await paso("11.24 · Informe de incumplimiento de armas (IDIC-PG09 Anexo 06-03) desde la D11, firmado según la matriz", async () => {
+    const a3 = C.armas[2];
+    await exigir(403, U.armero, "POST", `/d11/ot/${C.otId}/incumplimiento`, {});
+    const c = await ok(U.d11Jefe, "POST", `/d11/ot/${C.otId}/incumplimiento/condiciones`, {});
+    afirmar(c.puedeEmitir, `faltantes: ${(c.faltantes ?? []).join(" | ")}`);
+    const r = await ok(U.d11Jefe, "POST", `/d11/ot/${C.otId}/incumplimiento`, {});
+    const id = r.certificado.id;
+    afirmar(r.expediente.incumplimientos.some((x) => x.id === id), "el expediente no muestra el informe");
+    const html = String(await exigir(200, U.d11Jefe, "GET", `/informes/${id}/html`));
+    afirmar(html.includes("IDIC-PG09-Anexo06-03") && html.includes(a3.muestra ?? C.otCodigo ?? ""), "el informe no trae el formato 06-03 o el arma");
+    // Formato oficial 06-03: una sola firma, la del Jefe D11 (align_internaciones_1012.sql); el armero no firma.
+    await exigir(403, U.armero, "POST", `/informes/${id}/firmar`, {});
+    await ok(U.d11Jefe, "POST", `/informes/${id}/firmar`, {});
+    const fin = await ok(U.d11Jefe, "GET", `/d11/ot/${C.otId}`);
+    const doc = fin.incumplimientos.find((x) => x.id === id);
+    afirmar(doc && ["oficial", "emitido"].includes(doc.estado), `estado del informe: ${doc?.estado}`);
+    afirmar(/^D11-INC-\d{4}\/\d{4}$/.test(doc.numero), `número ${doc.numero}`);
+    // Un segundo informe para las mismas armas no se emite.
+    await exigir(409, U.d11Jefe, "POST", `/d11/ot/${C.otId}/incumplimiento`, {}, /Ya existe el documento/);
+    // Se entrega a la DGMN y la Subdirección registra la notificación (EP-10 10.15): sin eso la OT no cierra.
+    await ok(U.bpch, "POST", `/informes/${id}/entregar`, { medio: "oficina_partes", destinatario: "DGMN · DCAE", observacion: "Copia al internador" });
+    const hoyCl = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Santiago", year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+    await exigir(403, U.ventas, "POST", `/bpch/notificacion-dgmn/ot/${C.otId}`, { certificadoId: id, medio: "oficina_partes", oficioNumero: "Of. PRUEBA", fechaEnvio: hoyCl, copiaInternador: true });
+    const n = await ok(U.bpch, "POST", `/bpch/notificacion-dgmn/ot/${C.otId}`, { certificadoId: id, medio: "oficina_partes", oficioNumero: "Of. PRUEBA", fechaEnvio: hoyCl, copiaInternador: true });
+    afirmar(n.aplica === true && n.incumplimientos[0].notificacion?.destinatarios?.length === 4, "la notificación no lleva los destinatarios fijos");
+    C.incArm = doc;
+    return `${doc.numero} · ${doc.estado} · entregado e informado a DGMN`;
+  });
+
   await paso("Cierre de la OT de armas: la prohibida queda con «no emitido» (informe a DGMN, 11.24)", async () => {
     const a3 = C.armas[2];
     const plant = lista(await ok(U.d11Jefe, "GET", "/plantillas?limit=200")).find((p) => p.repid === "CERTARMA");
@@ -513,12 +542,13 @@ async function main() {
   });
 
   /* --------------------------------------------- 10.15 · DGMN (estado) */
-  await paso("10.15 · Notificación a DGMN: una OT sin incumplimiento no la exige; Comercial no la registra", async () => {
+  await paso("10.15 · Notificación a DGMN: la del informe 06-03 queda registrada; Comercial no la registra; un certificado no se notifica", async () => {
+    // La OT tiene un arma prohibida con su informe 06-03 ya notificado (paso 11.24).
     const e = await ok(U.bpch, "GET", `/bpch/notificacion-dgmn/ot/${C.otId}`);
-    afirmar(e.aplica === false && e.destinatarios.length === 3, `estado ${JSON.stringify(e).slice(0, 200)}`);
+    afirmar(e.aplica === true && e.destinatarios.length === 4 && e.incumplimientos.every((x) => x.notificacion), `estado ${JSON.stringify(e).slice(0, 200)}`);
     await exigir(403, U.ventas, "POST", `/bpch/notificacion-dgmn/ot/${C.otId}`, { certificadoId: C.cert1.id, medio: "correo", fechaEnvio: hoyCl(), copiaInternador: true });
     await exigir(400, U.bpch, "POST", `/bpch/notificacion-dgmn/ot/${C.otId}`, { certificadoId: C.cert1.id, medio: "correo", fechaEnvio: hoyCl(), copiaInternador: true }, /no es un Informe de Incumplimiento/);
-    return "sin incumplimiento · 3 destinatarios fijos";
+    return "incumplimiento notificado · 4 destinatarios fijos";
   });
 
   /* --------------------------------------------- 11.40 · munición de prueba */
@@ -569,14 +599,16 @@ async function main() {
   });
 
   await paso("11.34 · Peritaje con tipo y adjunto (se valida el contenido: solo PDF, PNG o JPEG)", async () => {
-    await exigir(400, U.armero, "POST", `/evidencias/${C.ev.id}/peritaje`, { resultado: "concluyente", conclusiones: "x" }, /tipo de peritaje/);
-    const p = await ok(U.armero, "POST", `/evidencias/${C.ev.id}/peritaje`, { tipo: "balistico_comparativo", resultado: "concluyente", conclusiones: "Conclusión ficticia de verificación." });
+    // Desde el sexto envío (roles genéricos) el peritaje lo registran el Perito SAEC y las jefaturas, no el armero.
+    await exigir(403, U.armero, "POST", `/evidencias/${C.ev.id}/peritaje`, { tipo: "balistico_comparativo", resultado: "concluyente", conclusiones: "x" });
+    await exigir(400, U.d11Jefe, "POST", `/evidencias/${C.ev.id}/peritaje`, { resultado: "concluyente", conclusiones: "x" }, /tipo de peritaje/);
+    const p = await ok(U.d11Jefe, "POST", `/evidencias/${C.ev.id}/peritaje`, { tipo: "balistico_comparativo", resultado: "concluyente", conclusiones: "Conclusión ficticia de verificación." });
     const malo = new FormData();
     malo.append("archivo", new Blob(["<script>alert(1)</script>"], { type: "application/pdf" }), "informe.pdf");
-    await exigir(400, U.armero, "POST", `/evidencias/${C.ev.id}/peritajes/${p.id}/adjuntos`, malo, /PDF, PNG o JPEG/);
+    await exigir(400, U.d11Jefe, "POST", `/evidencias/${C.ev.id}/peritajes/${p.id}/adjuntos`, malo, /PDF, PNG o JPEG/);
     const bueno = new FormData();
     bueno.append("archivo", new Blob(["%PDF-1.4\n% informe ficticio\n"], { type: "application/pdf" }), "informe pericial.pdf");
-    const a = await ok(U.armero, "POST", `/evidencias/${C.ev.id}/peritajes/${p.id}/adjuntos`, bueno);
+    const a = await ok(U.d11Jefe, "POST", `/evidencias/${C.ev.id}/peritajes/${p.id}/adjuntos`, bueno);
     const d = await llamar(U.d11Jefe, "GET", `/evidencias/${C.ev.id}/adjuntos/${a.id}`);
     afirmar(d.status === 200 && d.tipo.startsWith("application/pdf"), `descarga ${d.status} ${d.tipo}`);
     await exigir(403, U.otroLab, "GET", `/evidencias/${C.ev.id}/adjuntos/${a.id}`);

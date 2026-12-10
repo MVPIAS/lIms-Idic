@@ -554,15 +554,40 @@ export function faltantesRemision(p: {
   tasaCalculada: boolean;
   documentoFinalOficial: boolean;
   yaRemitida: boolean;
+  /**
+   * Internación de armas (Delegación Nº 11): el documento final no es un
+   * Certificado de Conformidad sino un certificado por arma (o el informe de
+   * incumplimiento de armas); aquí llegan sus faltantes (faltantesDocumentoFinalArmas).
+   */
+  faltantesArmas?: string[] | null;
 }): string[] {
   const f: string[] = [];
   if (!p.sujetaTasa) return ["La internación no está sujeta a la tasa: no hay nada que facturar."];
   if (p.yaRemitida) f.push("La tasa ya fue remitida a facturación.");
   if (p.docAdmEstado !== "conforme") f.push(`La documentación administrativa debe estar conforme (ahora: ${p.docAdmEstado}).`);
   if (!p.tasaCalculada) f.push("Calcule la tasa antes de remitirla.");
-  if (!p.documentoFinalOficial)
+  if (p.faltantesArmas) f.push(...p.faltantesArmas);
+  else if (!p.documentoFinalOficial)
     f.push("Falta el documento final oficial de la inspección (Certificado de Conformidad o Informe de Incumplimiento).");
   return f;
+}
+
+/**
+ * Documento final de una internación de armas (Delegación Nº 11, EP-11): cada
+ * arma registrada en la OT debe tener su certificado por arma oficial o estar
+ * cubierta por un informe de incumplimiento de armas oficial (Anexo 06-03).
+ * Las armas pendientes de una nueva resolución (R12) no cuentan: esperan la
+ * nueva resolución. Sin armas registradas aún no hay documento final.
+ */
+export function faltantesDocumentoFinalArmas(armas: { muestra: string; pendiente: boolean; cubierta: boolean }[]): string[] {
+  if (!armas.length) return ["La Delegación Nº 11 aún no registra las armas de la OT: no hay certificados por arma que remitir."];
+  const activas = armas.filter((a) => !a.pendiente);
+  if (!activas.length) return ["Todas las armas de la OT están pendientes de una nueva resolución: no hay certificados por arma que remitir."];
+  const sin = activas.filter((a) => !a.cubierta).map((a) => a.muestra);
+  if (!sin.length) return [];
+  return [
+    `Faltan ${sin.length} arma(s) sin certificado por arma oficial ni informe de incumplimiento de armas oficial (${sin.slice(0, 5).join(", ")}${sin.length > 5 ? "…" : ""}): emítalos y fírmelos en BPCH · SAEC › Certificación de armas.`,
+  ];
 }
 
 /**
@@ -689,4 +714,39 @@ export function porcentajesTasaCambiados(
   if (pedido.tasaPct != null && pedido.tasaPct !== parametros.tasaPct) out.push(`tasa ${porcentajeChile(pedido.tasaPct)} (parámetro: ${parametros.tasaPct != null ? porcentajeChile(parametros.tasaPct) : "sin fijar"})`);
   if (pedido.ivaPct != null && pedido.ivaPct !== parametros.ivaPct) out.push(`IVA ${porcentajeChile(pedido.ivaPct)} (parámetro: ${parametros.ivaPct != null ? porcentajeChile(parametros.ivaPct) : "sin fijar"})`);
   return out;
+}
+
+/**
+ * ¿Cambió el expediente entre que se leyó y se bloqueó? Compara la marca
+ * updated_at de ambas lecturas (al milisegundo, que es lo que entrega el
+ * driver en las dos). Sin marca en alguna de las dos, no se puede afirmar que
+ * cambió.
+ */
+export function expedienteCambio(leido: Date | string | null | undefined, bloqueado: Date | string | null | undefined): boolean {
+  if (leido == null || bloqueado == null) return false;
+  const a = new Date(leido).getTime();
+  const b = new Date(bloqueado).getTime();
+  if (Number.isNaN(a) || Number.isNaN(b)) return false;
+  return a !== b;
+}
+
+/**
+ * Motivo del incumplimiento (Reporte de Incumplimiento, IDIC-PG09 Anexo 06-02,
+ * punto 5) cuando el expediente no trae uno escrito: las inspecciones que no
+ * cumplen, sin repetir, con su lote si la OT tiene más de uno.
+ */
+export function motivoIncumplimiento(fallas: { ensayo: string; lote?: string | null }[]): string {
+  if (!fallas.length) return "";
+  const lotes = new Set(fallas.map((f) => (f.lote ?? "").trim()).filter(Boolean));
+  const vistos = new Set<string>();
+  const partes: string[] = [];
+  for (const f of fallas) {
+    const nombre = (f.ensayo ?? "").replace(/\s+/g, " ").replace(/\(\s+/g, "(").replace(/\s+\)/g, ")").trim() || "Inspección";
+    const texto = lotes.size > 1 && f.lote?.trim() ? `${nombre} (lote ${f.lote.trim()})` : nombre;
+    if (vistos.has(texto)) continue;
+    vistos.add(texto);
+    partes.push(texto);
+  }
+  const lista = partes.length > 8 ? `${partes.slice(0, 8).join("; ")} y ${partes.length - 8} más` : partes.join("; ");
+  return `No cumple: ${lista}.`;
 }

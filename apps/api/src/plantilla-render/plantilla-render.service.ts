@@ -1,4 +1,5 @@
 import { leyendaReemision, type ModalidadReemision } from "../common/leyenda-reemision";
+import { MENSAJE_CERTIFICADO_ARMA_SOLO_D11, faltantesIncumplimientoArmas } from "../saec/d11/reglas-d11";
 import { feaPublica, pdfFeaParaCliente } from "../fea/fea.datos";
 import { portadaDesdeEncargo } from "../ot/encargo/reglas-encargo";
 import { nombreItemInspeccion } from "../especificacion-tecnica/reglas-et";
@@ -10,7 +11,7 @@ import { PrismaService } from "../common/prisma.service";
 import { nuevoCodigoVerificacion } from "../common/codigo-verificacion";
 import { esPlantillaPropia } from "../plantillas-fijas/motor-fijo";
 import { renderizar, tablaMuestras, tablaInspeccion, tablaControl, type FilaMuestra, type FilaInspeccion } from "./template.engine";
-import { condicionFinal, faltantesDocumentoFinal, TEXTO_CONDICION } from "../bpch/comun/reglas-bpch";
+import { condicionFinal, faltantesDocumentoFinal, motivoIncumplimiento, TEXTO_CONDICION } from "../bpch/comun/reglas-bpch";
 import { fmtFecha, fmtFechaHora } from "./html.util";
 import { atencionInforme } from "./atencion";
 import { antecedentesInforme, datosRecepcionInforme } from "./antecedentes-informe";
@@ -31,6 +32,8 @@ import {
   tipoDocumentoDePlantilla,
   firmaPorOrdenDelDirector,
   acreditacionInforme,
+  ordenResultadoInforme,
+  ordenResultadoBpch,
   type PasoNuevo,
 } from "./reglas-emision";
 import { configDelDocumento, configEfectiva, configPorTipo, type ConfigInforme } from "./config-informe";
@@ -155,6 +158,12 @@ export interface OpcionesEmision {
    * defecto), una muestra, un producto (sus muestras) o un laboratorio.
    */
   cobertura?: { cobertura?: string | null; muestraIds?: string[] | null; unidadId?: string | null } | null;
+  /**
+   * Emisión hecha por la Delegación Nº 11 (D11Service), que ya comprobó la
+   * clasificación, la acuñación, la resolución pendiente y la integración de
+   * cada arma. No llega desde el cuerpo HTTP: el endpoint general no la pasa.
+   */
+  desdeD11?: boolean;
 }
 
 /** Subconjunto de la OT que imprime un documento (null = todo). */
@@ -297,6 +306,10 @@ export class PlantillaRenderService {
       },
       orderBy: [{ fecha: "asc" }, { id: "asc" }],
     });
+    // Resultados capturados en un mismo lote comparten la fecha: sin esto salían en el
+    // orden del uuid (p. ej. «Velocidad (08), (06), (13)» en el Reporte 06-02).
+    todosResultados.sort(ordenResultadoInforme);
+    await this.ordenBateriaBpch(otId, todosResultados);
     const resultados = filtro?.resultadoIds ? todosResultados.filter((r) => filtro.resultadoIds!.has(r.id)) : todosResultados;
     const conResultado = new Set(resultados.map((r) => r.muestraId));
     const muestras = filtro?.muestraIds
@@ -388,6 +401,7 @@ export class PlantillaRenderService {
     });
 
     const bpch = await this.cabeceraBpch(otId, muestras);
+
     const identificacion = await this.identificacionMuestras(ot.tenantId, ot.unidadPrincipal, muestras, ot.clienteId);
     // «Atención»: el solicitante de la OT o, si no lo trae, el contacto principal del cliente (D02-30).
     const contactoPrincipal = ot.solicitante?.trim() || ot.cliente?.contactoNombre?.trim() || !ot.clienteId
@@ -526,6 +540,26 @@ export class PlantillaRenderService {
    * calculada con el veredicto de cada lote + Nº del Informe de Inspección.
    * Si la OT no es de un proceso BPCH (o la base no tiene la vista), null.
    */
+  /**
+   * Documentos BPCH: las filas en el orden de la batería del elemento
+   * (cat_panel.orden), no en el de creación de cada resultado.
+   */
+  private async ordenBateriaBpch(otId: string, resultados: { catMetodoId: string | null; fecha: Date }[]) {
+    const metodos = [...new Set(resultados.map((r) => r.catMetodoId).filter((x): x is string => Boolean(x)))];
+    if (!metodos.length) return;
+    const esBpch = await this.prisma
+      .$queryRawUnsafe<unknown[]>(`SELECT 1 FROM v_bpch_cabecera_ot WHERE ot_id = $1::uuid LIMIT 1`, otId)
+      .then((f) => f.length > 0)
+      .catch(() => false);
+    if (!esBpch) return;
+    const orden = await this.prisma.$queryRawUnsafe<{ metodo_id: string; orden: number }[]>(
+      `SELECT metodo_id, min(COALESCE(orden, 999999))::int AS orden FROM cat_panel
+        WHERE metodo_id = ANY($1::uuid[]) AND deleted_at IS NULL GROUP BY metodo_id`,
+      metodos,
+    );
+    resultados.sort(ordenResultadoBpch(new Map(orden.map((o) => [o.metodo_id, o.orden]))));
+  }
+
   private async cabeceraBpch(otId: string, muestras: { veredicto: string | null }[]) {
     try {
       const filas = await this.prisma.$queryRawUnsafe<Record<string, unknown>[]>(
@@ -565,6 +599,20 @@ export class PlantillaRenderService {
         ).catch(() => [] as any[]);
         const t = c ? tamanoCabeceraImpreso(c) : rei ? tamanoCabeceraImpreso(rei) : null;
         if (t) datos.tamano_lote_muestra = t;
+      }
+      // Reporte de Incumplimiento (Anexo 06-02, punto 5): la internación no guarda un
+      // motivo escrito; si falta, se arma con las inspecciones que no cumplen.
+      if (condicion === "no_cumple" && !datos.motivo?.trim()) {
+        const fallas = await this.prisma.$queryRawUnsafe<{ ensayo: string; lote: string | null }[]>(
+          `SELECT COALESCE(ca.nombre, an.nombre, 'Inspección') AS ensayo, m.numero_lote AS lote
+             FROM resultado r JOIN muestra m ON m.id = r.muestra_id AND m.deleted_at IS NULL
+             LEFT JOIN cat_analito ca ON ca.id = r.cat_analito_id
+             LEFT JOIN analito an ON an.id = r.analito_id
+            WHERE m.ot_id = $1::uuid AND r.deleted_at IS NULL AND r.veredicto = 'no_cumple'
+            ORDER BY m.codigo, ensayo`,
+          otId,
+        ).catch(() => [] as { ensayo: string; lote: string | null }[]);
+        datos.motivo = motivoIncumplimiento(fallas);
       }
       return {
         ...datos,
@@ -1534,6 +1582,26 @@ export class PlantillaRenderService {
           exigeInformePrevio: ot.origenTrabajo !== "PROTOTIPO",
         }),
       );
+    }
+
+    // 4b-bis. Documentos de armas de la Delegación Nº 11 (EP-11). El certificado por
+    // arma solo nace en Certificación de armas (que valida cada arma y registra su
+    // vigencia y su rango); el informe de incumplimiento de armas (Anexo 06-03)
+    // solo cubre armas prohibidas o que no cumplen.
+    if (!coberturaIncompleta && !opts.reemplazaId && !opts.desdeD11 && (tipoDocumento === "CERTIFICADO_ARMA" || (plantilla.repid ?? "").toUpperCase() === "CERTARMA"))
+      faltantes.push(MENSAJE_CERTIFICADO_ARMA_SOLO_D11);
+    if (!coberturaIncompleta && tipoDocumento === "INFORME_INCUMPLIMIENTO_ARMA") {
+      const ids = cober.cob.cobertura === "muestra" || cober.cob.cobertura === "producto" ? cober.cob.muestraIds : null;
+      const armas = await this.prisma
+        .$queryRawUnsafe<{ muestra: string; prohibida: boolean; veredicto: string | null }[]>(
+          `SELECT m.codigo AS muestra, (a.permisibilidad = 'prohibida') AS prohibida, m.veredicto
+             FROM d11_arma_ot a JOIN muestra m ON m.id = a.muestra_id AND m.deleted_at IS NULL
+            WHERE a.ot_id = $1::uuid AND ($2::uuid[] IS NULL OR a.muestra_id = ANY($2::uuid[])) ORDER BY a.orden`,
+          otId,
+          ids,
+        )
+        .catch(() => [] as { muestra: string; prohibida: boolean; veredicto: string | null }[]);
+      faltantes.push(...faltantesIncumplimientoArmas(armas));
     }
 
     // 4c. Condiciones de otros módulos (CRB / Informe de Rechazo del LRB: formularios/).

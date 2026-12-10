@@ -487,6 +487,8 @@ export const todoAprobado = (a: Pick<EstadoArma, "ensayos" | "aprobados">) => a.
 
 /** Por qué no se puede acuñar (vacío = se puede). */
 export function erroresAcunacion(a: EstadoArma, cfg: Pick<ConfigD11, "acunacionCip">): string[] {
+  // R12: el arma que espera una nueva resolución queda congelada (no se acuña hasta liberarla).
+  if (a.pendiente) return ["está pendiente de una nueva resolución"];
   if (a.acunada) return ["ya está acuñada"];
   if (!requiereAcunacion(a, cfg))
     return [a.permisibilidad === "prohibida" ? "es prohibida" : a.clase !== "arma" ? "no es un arma (accesorio o máquina)" : "su camino no lleva acuñación"];
@@ -716,4 +718,36 @@ export function erroresDevolucion(a: Pick<ArmaParaEspera, "entregada" | "certifi
   if (a.entregada || a.certificadoEntregado) e.push("El arma o su certificado ya se entregaron: la corrección va por anulación y reemisión del certificado.");
   if ((motivo ?? "").trim().length < 5) e.push("Indique el motivo técnico de la devolución (al menos 5 caracteres).");
   return e;
+}
+
+
+/* ======================================================================== */
+/* Documentos de armas fuera de Certificación de armas                        */
+/* ======================================================================== */
+
+/** El certificado por arma no se emite desde «Emitir informe»: solo desde la D11. */
+export const MENSAJE_CERTIFICADO_ARMA_SOLO_D11 =
+  "El certificado por arma se emite desde BPCH · SAEC › Certificación de armas de la OT (Delegación Nº 11), que comprueba la clasificación, los ensayos, la acuñación y la vigencia de cada arma.";
+
+/**
+ * Informe de incumplimiento de armas (IDIC-PG09 Anexo 06-03): cubre solo armas
+ * registradas por la D11 que son prohibidas o que no cumplen. Vacío = se puede.
+ */
+export function faltantesIncumplimientoArmas(armas: { muestra: string; prohibida: boolean; veredicto: string | null }[]): string[] {
+  if (!armas.length)
+    return ["El informe de incumplimiento de armas cubre armas registradas por la Delegación Nº 11: elija por muestra el arma o las armas que no cumplen."];
+  const buenas = armas.filter((a) => !a.prohibida && a.veredicto !== "no_cumple").map((a) => a.muestra);
+  if (!buenas.length) return [];
+  return [
+    `El informe de incumplimiento de armas solo cubre armas prohibidas o que no cumplen; ${buenas.length === 1 ? "el arma" : "las armas"} ${buenas.slice(0, 5).join(", ")}${buenas.length > 5 ? "…" : ""} ${buenas.length === 1 ? "es permitida y no tiene un «no cumple»" : "son permitidas y no tienen un «no cumple»"}. Elija por muestra solo las que corresponden.`,
+  ];
+}
+
+/**
+ * Prueba de fuego (IT04): ¿la munición de este intento ya se descontó? Sí si la
+ * prueba de fuego sigue pendiente (no se pudo capturar) y el arma ya tiene un
+ * movimiento de uso: fue un intento anterior que descontó y luego falló.
+ */
+export function usoYaDescontado(fuegoPendiente: boolean, usosPrevios: number): boolean {
+  return fuegoPendiente && usosPrevios > 0;
 }
