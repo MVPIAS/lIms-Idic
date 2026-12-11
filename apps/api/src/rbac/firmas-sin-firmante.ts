@@ -24,7 +24,7 @@
  * (cotizacion/circuito-cotizacion.ts › destinoEnvio).
  */
 import type { Arbol } from "./alcance";
-import { elegirReglas, resolverFirmas, type JefeUnidad, type ReglaFirma, type TenenciaRol, type UnidadRef } from "./firmas-resolver";
+import { elegirReglas, resolverFirmas, type JefeUnidad, type ReglaFirma, type Responsable, type TenenciaRol, type UnidadRef } from "./firmas-resolver";
 
 export const TEXTO_AVISO_SIN_FIRMANTE =
   "Pasos de firma sin firmante: los documentos quedarán detenidos en este paso hasta asignar el rol a un usuario activo.";
@@ -69,7 +69,7 @@ export interface PasoSinFirmante {
   nota?: string;
 }
 
-type EntradaSinFirmante = {
+export type EntradaSinFirmante = {
   reglas: ReglaFirma[];
   arbol: Arbol;
   jefes: JefeUnidad[];
@@ -92,11 +92,29 @@ export function pasosOpcionalesSinFirmante(p: EntradaSinFirmante): PasoSinFirman
   });
 }
 
+/** Paso revisado con quienes hoy pueden firmarlo (vacío = sin firmante). */
+export interface PasoRevisado extends PasoSinFirmante {
+  rol: { id: string; codigo: string; nombre: string };
+  responsables: Responsable[];
+}
+
+/**
+ * TODOS los pasos que revisa el aviso (mismas unidades y mismo resolver), con
+ * sus firmantes de hoy. Lo usa la planilla Excel de firmantes: una fila por paso.
+ */
+export function pasosRevisados(p: EntradaSinFirmante): PasoRevisado[] {
+  return recorrer(p, true);
+}
+
 function todosSinFirmante(p: EntradaSinFirmante): PasoSinFirmante[] {
+  return recorrer(p, false).map(({ responsables: _r, ...x }) => ({ ...x, rol: { codigo: x.rol.codigo, nombre: x.rol.nombre } }));
+}
+
+function recorrer(p: EntradaSinFirmante, conFirmante: boolean): PasoRevisado[] {
   const activas = p.reglas.filter((r) => r.activo);
   const tipos = [...new Set(activas.map((r) => r.tipoDocumento))].sort();
   const unidades = [...p.arbol.porId.values()].filter((u) => u.activa !== false);
-  const out: PasoSinFirmante[] = [];
+  const out: PasoRevisado[] = [];
   const vistos = new Set<string>();
 
   /** `pasos`: todos, solo los que no dependen de quién emite o solo los que sí (regla general, sin repetir los fijos). */
@@ -104,7 +122,7 @@ function todosSinFirmante(p: EntradaSinFirmante): PasoSinFirmante[] {
     const res = resolverFirmas({ tipoDocumento: tipo, unidadId, reglas: activas, arbol: p.arbol, jefes: p.jefes, tenencias: p.tenencias, ahora: p.ahora });
     if (res.origen === "SIN_REGLAS") return;
     for (const paso of res.pasos) {
-      if (paso.responsables.length) continue;
+      if (paso.responsables.length && !conFirmante) continue;
       const independiente = NIVELES_INDEPENDIENTES.has(paso.nivelUnidad);
       if ((pasos === "independientes" && !independiente) || (pasos === "dependientes" && independiente)) continue;
       const clave = `${tipo}|${unidadId ?? "-"}|${paso.id}`;
@@ -119,9 +137,10 @@ function todosSinFirmante(p: EntradaSinFirmante): PasoSinFirmante[] {
         orden: paso.orden,
         accion: paso.accion,
         obligatorio: paso.obligatorio,
-        rol: { codigo: paso.rol.codigo, nombre: paso.rol.nombre },
+        rol: { id: paso.rol.id, codigo: paso.rol.codigo, nombre: paso.rol.nombre },
         unidadPaso: paso.unidad,
-        motivo: paso.advertencia ?? `Nadie tiene el rol ${paso.rol.codigo}${paso.unidad ? ` en ${paso.unidad.codigo}` : ""}`,
+        motivo: paso.responsables.length ? "" : paso.advertencia ?? `Nadie tiene el rol ${paso.rol.codigo}${paso.unidad ? ` en ${paso.unidad.codigo}` : ""}`,
+        responsables: paso.responsables,
       });
     }
   };

@@ -29,6 +29,7 @@ import { CatalogoV2Module } from "./catalogo/catalogo-v2.module";
 import { ParametroModule } from "./catalogo/parametro.module";
 import { FlujoRealModule } from "./flujo-real/flujo-real.module";
 import { PlanillaCapturaModule } from "./planilla-captura/planilla-captura.module";
+import { PlanillasAdminModule } from "./planillas-admin/planillas-admin.module";
 import { SpcModule } from "./spc/spc.module";
 import { RbacModule } from "./rbac/rbac.module";
 import { AlcanceModule } from "./rbac/alcance.service";
@@ -145,6 +146,8 @@ function prettyTransport() {
     FlujoRealModule,
     // Planillas de captura en Excel (descargar, rellenar y subir con vista previa).
     PlanillaCapturaModule,
+    // Planillas Excel de usuarios y de firmantes por proceso (Administración).
+    PlanillasAdminModule,
     SpcModule,
     QcModule,
     ConsumiblesModule,

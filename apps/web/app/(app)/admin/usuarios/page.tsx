@@ -21,6 +21,7 @@ import {
   ALCANCE, NIVELES_ROL, NIVEL_ROL, adminApi, descendientes, fechaCorta, metaTipo, rolesAsignables, textoAlcance, vigente,
   type Asignacion, type Delegacion, type OrigenCopia, type PermisoCatalogo, type PermisoPuntual, type PlanCopia, type Rol, type Unidad, type Usuario,
 } from "@/lib/admin";
+import PlanillaAdminExcel from "@/components/admin/PlanillaAdminExcel";
 import {
   AdminGuard, CabeceraAdmin, Campo, Drawer, EstadoError, EstadoVacio, IconoUnidad, SkeletonLineas,
   copiar, useCarga, useConfirm, useToast,
@@ -68,6 +69,7 @@ function Usuarios() {
   const [selId, setSelId] = useState<string | null>(null);
   const [creando, setCreando] = useState(false);
   const [tabInicial, setTabInicial] = useState<Tab>("datos");
+  const [verPlanilla, setVerPlanilla] = useState(false);
 
   // ?unidad=<id> (enlace desde Estructura) · ?sinRol=1 y ?estado=bloqueado (tarjetas de Mi bandeja:
   // bloqueadas por el administrador o por intentos fallidos).
@@ -161,7 +163,16 @@ function Usuarios() {
           : "Cada persona puede tener varios roles, cada uno en una unidad (p. ej. «Analista · LCC»). El rol define qué puede hacer; la unidad, qué ve."}
         acciones={delegada
           ? <BuscarPersona onElegir={(u) => { setExterno(u); setCreando(false); setTabInicial("roles"); setSelId(u.id); }} />
-          : <button className="btn primary sm" onClick={() => { setCreando(true); setSelId(null); }} disabled={!!usuarios.error}>＋ Nuevo usuario</button>} />
+          : <>
+              <button className="btn outline sm" onClick={() => setVerPlanilla((v) => !v)} aria-expanded={verPlanilla}>📊 Planilla Excel de usuarios</button>
+              <button className="btn primary sm" onClick={() => { setCreando(true); setSelId(null); }} disabled={!!usuarios.error}>＋ Nuevo usuario</button>
+            </>} />
+
+      {verPlanilla && !delegada && (
+        <PlanillaAdminExcel tipo="usuarios" titulo="📊 Planilla Excel de usuarios"
+          onAplicado={recargarTodo}
+          explicacion={<>Descargue la planilla con las personas actuales, complétela (datos, estado y hasta 4 roles con su unidad por persona; las personas nuevas van en las filas vacías del final) y súbala. Verá qué se hará en cada fila antes de aplicar. Nadie se borra: <b>Inactivo</b> desactiva la cuenta. Los usuarios plantilla y los de sistema no van en la planilla.</>} />
+      )}
 
       {usuarios.error ? <EstadoError error={usuarios.error} onReintentar={() => usuarios.recargar()} recurso="la lista de usuarios (/usuarios)" /> : (
         <>
