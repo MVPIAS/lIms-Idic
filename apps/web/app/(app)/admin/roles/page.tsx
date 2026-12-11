@@ -125,7 +125,7 @@ function Roles() {
           {/* Ficha + matriz */}
           <div className="min-w-0">
             {!sel ? (
-              roles.cargando ? <Skeleton className="h-64" /> : <div className="card"><EstadoVacio icono="👈" titulo="Elige un rol de la lista" /></div>
+              roles.cargando ? <Skeleton className="h-64" /> : <div className="card"><EstadoVacio icono="👈" titulo="Elija un rol de la lista" /></div>
             ) : (
               <>
                 <FichaRol key={`ficha-${sel.id}`} rol={sel} onGuardado={() => roles.recargar(true)} />
@@ -476,7 +476,7 @@ function Comparar({ matriz, roles }: { matriz: MatrizPermisos; roles: Rol[] }) {
         </div>
       </div>
 
-      {cols.length === 0 ? <div className="card"><EstadoVacio icono="☝" titulo="Elige al menos un rol para comparar" /></div>
+      {cols.length === 0 ? <div className="card"><EstadoVacio icono="☝" titulo="Elija al menos un rol para comparar" /></div>
         : modulos.length === 0 ? <div className="card"><EstadoVacio icono="🟰" titulo="Sin diferencias" texto="Los roles elegidos tienen exactamente los mismos permisos en este filtro." /></div>
         : (
           <div className="card card--table overflow-x-auto">

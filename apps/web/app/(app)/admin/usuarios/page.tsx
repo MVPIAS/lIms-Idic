@@ -175,7 +175,7 @@ function Usuarios() {
                 <select value={fRol} onChange={(e) => setFRol(e.target.value)} aria-label="Filtrar por rol">
                   <option value="">Todos los roles</option>
                   {NIVELES_ROL.map((n) => {
-                    const rs = listaRoles.filter((r) => r.nivel === n.value);
+                    const rs = listaRoles.filter((r) => r.nivel === n.value && ((r as any).activo !== false || r.id === fRol)); // TR-02: solo roles vigentes
                     return rs.length ? (
                       <optgroup key={n.value} label={n.grupo}>
                         {rs.map((r) => <option key={r.id} value={r.id}>{r.nombre}</option>)}
@@ -241,7 +241,7 @@ function Usuarios() {
 
       <Drawer abierto={creando || !!sel} onClose={() => { setCreando(false); setSelId(null); }}
         titulo={creando ? "Nuevo usuario" : sel?.nombre ?? ""}
-        subtitulo={creando ? "Completa los datos básicos; luego podrás asignarle roles." : sel ? <><span className="codigo">{sel.username}</span>{sel.cargo ? ` · ${sel.cargo}` : ""}</> : null}>
+        subtitulo={creando ? "Complete los datos básicos; luego podrá asignarle roles." : sel ? <><span className="codigo">{sel.username}</span>{sel.cargo ? ` · ${sel.cargo}` : ""}</> : null}>
         {(creando || sel) && (
           <PanelUsuario key={creando ? "nuevo" : sel!.id} usuario={creando ? null : sel} roles={listaRoles} rolPorId={rolPorId}
             unidades={listaUnidades} onCambio={recargarTodo} tabInicial={tabInicial} delegada={delegada}
@@ -460,7 +460,7 @@ function TabRoles({ usuario, roles, rolPorId, unidades, onCambio, delegada = fal
   const unidadSel = unidadId ? unidades.find((u) => u.id === unidadId) ?? null : null;
 
   async function agregar() {
-    if (!rol) { toast.error("Elige un rol."); return; }
+    if (!rol) { toast.error("Elija un rol."); return; }
     if (!esGlobal && !unidadId) { toast.error(`El rol «${rol.nombre}» se ejerce en una unidad: elige cuál.`); return; }
     if (temporal && desde && hasta && hasta < desde) { toast.error("La fecha «hasta» no puede ser anterior a «desde»."); return; }
     if (temporal && !hasta) { toast.error("Para una asignación temporal indica al menos la fecha de término."); return; }

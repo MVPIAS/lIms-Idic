@@ -265,8 +265,10 @@ export default function EditorEnsayo({
   const tieneValor = (e.valorNumerico != null && e.valorNumerico !== "") || !!e.valorTexto;
   const esCorreccion = e.estado === "capturado" && tieneValor;
 
+  // D11-S12: un rango 0 – 0 del catálogo es un dato que falta: lo completa el analista.
+  const rangoCero = ["limiteInf", "limiteSup"].every((c) => !vacio(cat[c]) && Number(String(cat[c]).replace(",", ".")) === 0);
   const editable = (k: string) =>
-    puedeCapturar && (esJefatura || vacio(cat[k]) || (k === "tipoDato" && ["limiteInf", "nominal", "limiteSup", "requisito"].every((c) => vacio(cat[c]))));
+    puedeCapturar && (esJefatura || vacio(cat[k]) || (rangoCero && ["limiteInf", "nominal", "limiteSup"].includes(k)) || (k === "tipoDato" && ["limiteInf", "nominal", "limiteSup", "requisito"].every((c) => vacio(cat[c]))));
   // F084: un límite de la E.T. con coma («1,5») no es un cambio frente a «1.5».
   const cambiosEsp = useMemo(
     () => cambiosEspecificacion({ ...e, tipoDato: e.tipoDato, evaluacion: e.evaluacion ?? "con_condicion" }, esp,

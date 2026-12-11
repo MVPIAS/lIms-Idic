@@ -22,6 +22,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { PageHeader, EmptyState } from "@/components/ui/PageHeader";
 import RequierePermiso from "@/components/RequierePermiso";
 import { api } from "@/lib/api";
+import { listarTodo } from "@/lib/listar-todo";
 import { usePermisos } from "@/lib/permisos";
 import { toast } from "@/components/ui/feedback";
 import { enviarInforme } from "@/lib/informes";
@@ -90,7 +91,7 @@ function Contenido() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    api.list<Plantilla>("plantillas", { limit: 300 }).then((r) => setPlantillas(r.data)).catch((e) => { setError(e.message); setPlantillas([]); });
+    listarTodo<Plantilla>("plantillas").then((r) => setPlantillas(r)).catch((e) => { setError(e.message); setPlantillas([]); });
   }, []);
 
   const cargar = useCallback(async (id: string) => {
@@ -134,7 +135,7 @@ function Contenido() {
       </div>
       {hist ? (
         <Detalle key={hist.plantilla.id} hist={hist} gestiona={gestiona} aprueba={aprueba} recargar={() => cargar(sel)}
-          alDuplicar={(id) => { api.list<Plantilla>("plantillas", { limit: 300 }).then((r) => setPlantillas(r.data)); setSel(id); }} />
+          alDuplicar={(id) => { listarTodo<Plantilla>("plantillas").then((r) => setPlantillas(r)); setSel(id); }} />
       ) : (
         plantillas !== null && <EmptyState icono="🗂" titulo="Elija una plantilla" texto="Seleccione la plantilla cuyo cuerpo o historial quiere revisar." />
       )}

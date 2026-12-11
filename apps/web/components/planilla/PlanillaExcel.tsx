@@ -275,7 +275,7 @@ export default function PlanillaExcel({
                         <td>{r.etiqueta}</td>
                         <td>
                           {r.estado === "grabado"
-                            ? <span className="pill green">Grabado{r.veredicto ? ` · ${r.veredicto === "cumple" ? "Cumple" : r.veredicto === "no_cumple" ? "No cumple" : r.veredicto}` : ""}</span>
+                            ? <span className="pill green">Grabado{r.veredicto ? ` · ${r.veredicto === "cumple" ? "Cumple" : r.veredicto === "no_cumple" ? "No cumple" : r.veredicto === "informativo" ? "Informativo" : r.veredicto === "pendiente" ? "Pendiente" : r.veredicto}` : ""}</span>
                             : <><span className="pill red">No grabado</span> <span style={{ fontSize: 12.5 }}>{r.mensaje}</span></>}
                         </td>
                       </tr>

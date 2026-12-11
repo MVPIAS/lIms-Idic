@@ -166,8 +166,8 @@ export default function CustodiaPage() {
     // Validación: muestra y motivo obligatorios; en transferencias exige receptor;
     // temperatura/humedad numéricas y humedad 0–100.
     const v: Record<string, string> = {};
-    if (!f.muestraId) v.muestraId = "Selecciona la muestra.";
-    if (!f.motivo.trim()) v.motivo = "Indica el motivo del traspaso.";
+    if (!f.muestraId) v.muestraId = "Seleccione la muestra.";
+    if (!f.motivo.trim()) v.motivo = "Indique el motivo del traspaso.";
     if (f.evento === "transferencia" && usuarios.length > 0 && !f.aUsuarioId) {
       v.aUsuarioId = "Una transferencia requiere el responsable receptor.";
     }

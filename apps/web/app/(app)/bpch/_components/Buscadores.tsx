@@ -163,7 +163,7 @@ export function BuscadorElemento({ valor, onChange }: { valor: ElementoCatalogo 
     <div className="field">
       <label htmlFor={id}>Elemento del catálogo (panel de ensayos)</label>
       {valor ? (
-        <Elegido texto={`${valor.codigo} · ${valor.nombre}`} onCambiar={() => onChange(null)} />
+        <Elegido texto={[valor.codigo, valor.nombre].filter((x) => String(x ?? "").trim()).join(" · ")} onCambiar={() => onChange(null)} />
       ) : (
         <>
           <input id={id} value={b.q} onChange={(e) => b.setQ(e.target.value)} placeholder="Código o nombre del elemento" autoComplete="off" />

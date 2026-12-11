@@ -117,6 +117,11 @@ export default function CabeceraInspeccionOt({ otId }: { otId: string }) {
   async function guardar(e: React.FormEvent) {
     e.preventDefault();
     setError("");
+    // BPA-08: lo obligatorio se avisa antes de enviar y junto al botón; lo escrito no se pierde.
+    if (!f?.soloComplemento && !String(form.procedimiento ?? "").trim()) {
+      setError("No se guardó la cabecera: falta el procedimiento de control (p. ej. SAC-PG01-P01). Lo demás que escribió sigue en el formulario.");
+      return;
+    }
     setGuardando(true);
     try {
       const cuerpo: Record<string, any> = {};
@@ -137,7 +142,7 @@ export default function CabeceraInspeccionOt({ otId }: { otId: string }) {
       toast.ok(r.faltantesEmision?.length ? "Cabecera guardada. Aún falta para emitir el Informe de Inspección." : "Cabecera guardada: siga con el muestreo de los lotes.");
       avisarCambioOt(otId); // B-041: la ruta deja de decir «Cabecera · etapa actual».
     } catch (err: any) {
-      setError(err.message);
+      setError(`No se guardó la cabecera: ${err?.message || "error al guardar"} Lo que escribió sigue en el formulario.`);
     } finally {
       setGuardando(false);
     }
@@ -163,11 +168,11 @@ export default function CabeceraInspeccionOt({ otId }: { otId: string }) {
           <ul style={{ margin: "4px 0 0", paddingLeft: 18 }}>{f.faltantesEmision!.map((x) => <li key={x}>{x}</li>)}</ul>
         </div>
       ) : (
-        <div className="alert success" role="status">La cabecera tiene lo necesario para emitir el Informe de Inspección.</div>
+        <div className="alert success" role="status">La cabecera guardada tiene lo necesario para emitir el Informe de Inspección.</div>
       )}
-      {error && <div className="alert warn" role="alert">{error}</div>}
+      {error && !f.editable && <div className="alert warn" role="alert">{error}</div>}
 
-      <form onSubmit={guardar} aria-label="Cabecera de inspección">
+      <form onSubmit={guardar} aria-label="Cabecera de inspección" noValidate>
         <fieldset disabled={!f.editable} style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}>
           <div className="form-grid cols-2" style={{ minWidth: 0 }}>
             {campos.map((c) => {
@@ -242,7 +247,11 @@ export default function CabeceraInspeccionOt({ otId }: { otId: string }) {
           <div className="toolbar" style={{ margin: "10px 0 0" }}>
             <button type="submit" className="btn primary" disabled={guardando}>{guardando ? "Guardando…" : "Guardar cabecera → muestrear lotes"}</button>
           </div>
-        ) : (
+        ) : null}
+        {f.editable && error ? (
+          <div className="alert warn" role="alert" style={{ marginTop: 8 }}>{error}</div>
+        ) : null}
+        {f.editable ? null : (
           <p style={{ margin: "8px 0 0", fontSize: 12, color: "var(--muted)" }}>La registran la jefatura de la sucursal y sus inspectores mientras la OT está abierta.</p>
         )}
       </form>

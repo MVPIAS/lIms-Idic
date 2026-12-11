@@ -1012,7 +1012,16 @@ function Recursos({ meta, onCambio }: { meta: Meta; onCambio: () => void }) {
 }
 
 function FormularioRecurso({ inicial, verCostos, onListo, onCancelar }: { inicial?: Recurso; verCostos: boolean; onListo: () => void; onCancelar: () => void }) {
-  const unidades = useUnidades();
+  const todas = useUnidades();
+  // D11-S13: solo las unidades del alcance de quien registra; «Institucional» solo con perfil global.
+  const [alcance, setAlcance] = useState<{ esGlobal: boolean; ids: string[] } | null>(null);
+  useEffect(() => {
+    llamar<any>("GET", "/me/alcance")
+      .then((r) => setAlcance({ esGlobal: !!r?.esGlobal, ids: (r?.unidadesVisibles ?? []).map((x: any) => (typeof x === "string" ? x : x?.id)) }))
+      .catch(() => setAlcance(null));
+  }, []);
+  const unidades = !alcance || alcance.esGlobal ? todas : todas.filter((u) => alcance.ids.includes(u.id) || u.id === inicial?.unidadId);
+  const institucional = !alcance || alcance.esGlobal;
   const [v, setV] = useState({
     tipo: inicial?.tipo ?? "SALA",
     nombre: inicial?.nombre ?? "",
@@ -1079,7 +1088,7 @@ function FormularioRecurso({ inicial, verCostos, onListo, onCancelar }: { inicia
         <div className="field">
           <label htmlFor="re-unidad">Unidad</label>
           <select id="re-unidad" value={v.unidadId} onChange={(e) => set("unidadId", e.target.value)}>
-            <option value="">Institucional (todas)</option>
+            {(institucional || !v.unidadId) && <option value="" disabled={!institucional}>{institucional ? "Institucional (todas)" : "Elija una unidad de su alcance"}</option>}
             {unidades.map((u) => <option key={u.id} value={u.id}>{u.codigo} · {u.nombre}</option>)}
           </select>
         </div>

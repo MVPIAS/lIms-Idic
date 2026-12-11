@@ -312,7 +312,8 @@ export default function NuevaCalibracionPage() {
         migas={[{ label: "Calibraciones", href: "/metrologia" }, ...(origen ? [{ label: `OT ${origen.ot.codigo}`, href: `/ot/${origen.ot.id}` }] : []), { label: editId ? "Editar borrador" : "Hoja de control" }]}
         subtitulo={<>Complete los datos (en amarillo); los resultados (en azul) se calculan mientras escribe. La OT, el cliente, las fechas y el
           instrumento vienen de la OT y de su recepción. Al guardar, el servidor recalcula y la calibración queda como <b>borrador</b>. Al enviarla
-          usted la firma como metrólogo; después la firman el jefe del laboratorio y el jefe del departamento, que emite el certificado.</>}
+          usted la firma como metrólogo; después la revisa el Jefe del Laboratorio de Metrología y la firma y emite el Jefe del Departamento
+          (en el LNF, la firma y emite el Jefe del LNF). El circuito exacto es el de la matriz de firmas.</>}
       />
       {error && <div className="alert warn" role="alert">{error}</div>}
       {reemplaza && <div className="alert info">{textoReemision(reemplaza, modalidadReemision).aviso}</div>}

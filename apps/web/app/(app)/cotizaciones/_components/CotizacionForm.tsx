@@ -689,7 +689,7 @@ export default function CotizacionForm({ modo, inicial, onGuardado, onCancelar, 
             <>
               <div className="field">
                 <label htmlFor="cot-cli-buscar">Buscar cliente (razón social / RUT)</label>
-                <input id="cot-cli-buscar" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Escribe para buscar…" />
+                <input id="cot-cli-buscar" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Escriba para buscar…" />
               </div>
               <div className="field" style={{ gridColumn: "span 2" }}>
                 <label htmlFor="cot-cliente">Cliente <span className="req">*</span></label>

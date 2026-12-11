@@ -193,7 +193,7 @@ function SelectField({ campo, inputId, value, endpoint, onChange }: SelectFieldP
   const disabled = !endpoint;
   return (
     <select id={inputId} required={campo.requerido} disabled={disabled} value={value} onChange={(e) => onChange(e.target.value)}>
-      <option value="">{disabled ? "Selecciona antes el nivel superior…" : "—"}</option>
+      <option value="">{disabled ? "Seleccione antes el nivel superior…" : "—"}</option>
       {opciones.map((o) => (
         <option key={o.value} value={o.value}>{o.label}</option>
       ))}

@@ -121,6 +121,22 @@ export default function FichaCalibracionPage() {
     });
     if (ok) accion("enviar", undefined, `${c.codigo} enviada a revisión técnica.`);
   }
+  // MET-02: el borrador de una reemisión que no se enviará se descarta (el certificado vigente no cambia).
+  async function descartarReemision() {
+    const ok = await confirmar({
+      titulo: `¿Descartar el borrador ${c.codigo}?`,
+      mensaje: `La reemisión no se envía y el certificado N° ${c.reemplaza_numero ?? ""} sigue vigente sin cambios. Queda anotado en su historial.`,
+      confirmarTexto: "Descartar borrador",
+    });
+    if (!ok) return;
+    setOcupado(true);
+    try {
+      const r = await llamar("POST", `/metrologia/calibraciones/${id}/descartar-reemision`, { motivo: "Borrador de reemisión descartado desde la ficha" });
+      toast.ok(`Borrador ${c.codigo} descartado.`);
+      window.location.href = r?.data?.original ? `/metrologia/${r.data.original}` : "/metrologia";
+    } catch (e: any) { toast.error(e.message); }
+    finally { setOcupado(false); }
+  }
   async function verPdf() {
     try {
       const res = await fetch(`${API}/metrologia/calibraciones/${id}/pdf`, { headers: { Authorization: `Bearer ${localStorage.getItem("lims_token")}` } });
@@ -335,6 +351,9 @@ export default function FichaCalibracionPage() {
                 <button className="btn outline" disabled={ocupado} title="Corregir el certificado sin cerrar la OT: conserva el número con la versión siguiente y dice «modificado»"
                   onClick={() => setDialogo("modificar")}>Modificar…</button>
               )}
+              {c.estado === "borrador" && c.reemplaza_id && (
+                <button className="btn outline" disabled={ocupado} onClick={descartarReemision}>Descartar reemisión…</button>
+              )}
               {a.includes("REEMITIR") && <button className="btn outline" disabled={ocupado} title="Certificado de reemplazo con número nuevo: dice «reemplaza al certificado N°»" onClick={() => setDialogo("reemitir")}>Reemplazar…</button>}
               {/* B-082: la reemisión sigue disponible tras la entrega, pero solo para quien firma y emite. */}
               {c.estado === "emitida" && !a.includes("REEMITIR") && (
@@ -364,7 +383,7 @@ export default function FichaCalibracionPage() {
           {!["emitida", "reemplazada"].includes(c.estado) && (
             <section className={s.bloque}>
               <h2>Presentación del certificado</h2>
-              <PresentacionCertificado id={id} magnitud={c.magnitud_nombre ?? c.magnitud ?? ""} onGuardado={() => { setDoc(""); cargar(); }} />
+              <PresentacionCertificado id={id} magnitud={c.magnitud_nombre ?? c.magnitud ?? ""} lnf={String(c.laboratorio ?? "").toUpperCase() === "LNF"} onGuardado={() => { setDoc(""); cargar(); }} />
             </section>
           )}
           <section className={s.bloque}>

@@ -494,7 +494,7 @@ function Exportador({ desde, hasta, setDesde, setHasta }: { desde: string; hasta
   async function previsualizar() {
     setError("");
     setAviso("");
-    if (!seleccionadas.length) { setError("Selecciona al menos una columna."); return; }
+    if (!seleccionadas.length) { setError("Seleccione al menos una columna."); return; }
     setLoading(true);
     try {
       const p = new URLSearchParams(queryBase("json"));
@@ -511,8 +511,8 @@ function Exportador({ desde, hasta, setDesde, setHasta }: { desde: string; hasta
 
   async function descargar(formato: "csv" | "xlsx") {
     setError("");
-    if (!seleccionadas.length) { setError("Selecciona al menos una columna."); return; }
-    if (formato === "xlsx" && resumenActivo && resumen.agregado !== "conteo" && !resumen.valor) { setError("Elige el campo de valor del resumen."); return; }
+    if (!seleccionadas.length) { setError("Seleccione al menos una columna."); return; }
+    if (formato === "xlsx" && resumenActivo && resumen.agregado !== "conteo" && !resumen.valor) { setError("Elija el campo de valor del resumen."); return; }
     setAviso("");
     try {
       // Antes de descargar: cuántas filas cumplen los filtros (la descarga se corta en el tope).
@@ -569,7 +569,7 @@ function Exportador({ desde, hasta, setDesde, setHasta }: { desde: string; hasta
     const actual = plantillas.find((x) => x.id === plantillaId);
     const nombre = comoNueva || !actual ? prompt("Nombre de la plantilla de exportación:", titulo || "") : actual.nombre;
     if (!nombre?.trim()) return;
-    const diasTxt = prompt("Rango de fechas: deja vacío para guardar el rango actual, o escribe N para «últimos N días» al usarla.", actual?.filtros?.ultimosDias ? String(actual.filtros.ultimosDias) : "");
+    const diasTxt = prompt("Rango de fechas: deje vacío para guardar el rango actual, o escriba N para «últimos N días» al usarla.", actual?.filtros?.ultimosDias ? String(actual.filtros.ultimosDias) : "");
     if (diasTxt === null) return;
     // «abc» o «x» no es un número: antes se guardaba como «Sin rango de fechas» sin avisar.
     const dias = diasTxt.trim();
