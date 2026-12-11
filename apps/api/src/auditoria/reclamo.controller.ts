@@ -26,7 +26,7 @@ export const ROLES_RESPONSABLES = ["JEFE_LAB", "JEFE_DEPTO", "COMERCIAL", "PLANI
 export const ETIQUETA_ROL_RESPONSABLE: Record<(typeof ROLES_RESPONSABLES)[number], string> = {
   JEFE_LAB: "Jefe de Laboratorio",
   JEFE_DEPTO: "Jefe de Departamento (Jefe DCO o técnico)",
-  COMERCIAL: "Ejecutivo de Ventas (SVT)",
+  COMERCIAL: "Analista de Ventas (SVT)",
   PLANIFICACION: "Planificación y Control (SPC)",
   CALIDAD: "Calidad",
   DIRECTOR: "Dirección",

@@ -38,7 +38,7 @@ export function revisarBateria(
       excepcion: false,
     };
   if (!excepcion.permitido)
-    return { faltan, error: `Quitar ensayos de la batería (${lista}) es una excepción que solo autoriza la jefatura de la Sección Certificación de la Conformidad o del Banco de Pruebas; pídale que registre el lote.`, excepcion: false };
+    return { faltan, error: `Quitar ensayos de la batería (${lista}) es una excepción que solo autoriza el Jefe de la sucursal (en su unidad) o la jefatura de la Sección Certificación de la Conformidad o del Banco de Pruebas; pídale que registre el lote.`, excepcion: false };
   if ((excepcion.motivo ?? "").trim().length < 5) return { faltan, error: "Indique el motivo de la excepción (al menos 5 caracteres).", excepcion: false };
   return { faltan, error: null, excepcion: true };
 }
@@ -51,5 +51,31 @@ export function revisarBateria(
  */
 export function errorQuitarDeBateria(h: { esBpch: boolean; enBateria: boolean; permitido: boolean; ensayo?: string | null }): string | null {
   if (!h.esBpch || !h.enBateria || h.permitido) return null;
-  return `${h.ensayo ? `«${h.ensayo}» es` : "El ensayo es"} parte de la batería de ensayos del procedimiento de calidad: solo lo quita, como excepción y con motivo, la jefatura de la Sección Certificación de la Conformidad o del Banco de Pruebas.`;
+  return `${h.ensayo ? `«${h.ensayo}» es` : "El ensayo es"} parte de la batería de ensayos del procedimiento de calidad: solo lo quita, como excepción y con motivo, el Jefe de la sucursal (en su unidad) o la jefatura de la Sección Certificación de la Conformidad o del Banco de Pruebas.`;
+}
+
+/**
+ * Decisión del usuario (11-12-2026): la excepción a la batería la registran el Jefe
+ * de sucursal (en su unidad) y la jefatura de la SCC o del BPCH. El permiso
+ * bpch.bateria.excepcion se concede a JEFE_LAB, JEFE_SECCION y JEFE_DEPTO, y vale
+ * solo si la unidad de la OT o del expediente está en el alcance del rol que lo da.
+ * `visibles` null = alcance global para el permiso.
+ */
+export function permiteExcepcionBateria(h: { superadmin: boolean; tienePermiso: boolean; visibles: string[] | null; unidadId: string | null }): boolean {
+  if (h.superadmin) return true;
+  if (!h.tienePermiso) return false;
+  if (h.visibles === null) return true;
+  return !!h.unidadId && h.visibles.includes(h.unidadId);
+}
+
+/** Igual que permiteExcepcionBateria, leyendo el alcance del usuario (AlcanceService). */
+export async function puedeExcepcionBateria(
+  alcance: { filtroUnidades(req: any, permiso?: string | null): Promise<string[] | null> },
+  req: any,
+  unidadId: string | null,
+): Promise<boolean> {
+  const superadmin = (req?.user?.roles ?? []).includes("SUPERADMIN");
+  const tienePermiso = (req?.user?.permisos ?? []).includes("bpch.bateria.excepcion");
+  if (superadmin || !tienePermiso) return superadmin;
+  return permiteExcepcionBateria({ superadmin, tienePermiso, visibles: await alcance.filtroUnidades(req, "bpch.bateria.excepcion"), unidadId });
 }

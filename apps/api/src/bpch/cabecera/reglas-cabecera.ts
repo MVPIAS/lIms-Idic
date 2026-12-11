@@ -191,12 +191,32 @@ export function erroresCabecera(d: CabeceraDto, opts: { soloComplemento?: boolea
  * (EP-10 10.11 «cabecera F1 completa»): lugar y fecha de inspección (en
  * Producción Nacional, si no se registraron, los del programa).
  */
-export function faltantesParaEmitirInspeccion(vista: { lugar_inspeccion?: string | null; fecha_inspeccion?: string | null } | null): string[] {
+export function faltantesParaEmitirInspeccion(
+  vista: {
+    proceso?: string | null;
+    lugar_inspeccion?: string | null;
+    fecha_inspeccion?: string | null;
+    procedimiento?: string | null;
+    inspectores?: string | null;
+    tamano_lote_muestra?: string | null;
+  } | null,
+  opts: { registrada?: boolean } = {},
+): string[] {
   if (!vista)
     return ["Registre la cabecera de inspección de la OT (lugar y fecha de inspección): ficha de la OT › «Cabecera» › «Cabecera de inspección»."];
   const f: string[] = [];
+  // BPA-08: en una OT directa o de Producción Nacional la cabecera se guarda en
+  // la OT; lo precargado del programa no basta (procedimiento, inspectores y tamaños).
+  const enLaOt = !(PROCESOS_CON_EXPEDIENTE as readonly string[]).includes(String(vista.proceso ?? ""));
+  const dondeCompletar = enLaOt ? "ficha de la OT › «Cabecera de inspección»" : "expediente de la internación o reinspección";
+  if (enLaOt && opts.registrada === false)
+    f.push(`La cabecera de inspección no está guardada: complétela y pulse «Guardar cabecera» (${dondeCompletar}).`);
   if (vacio(vista.lugar_inspeccion)) f.push("La cabecera de inspección no tiene el lugar de inspección.");
   if (vacio(vista.fecha_inspeccion)) f.push("La cabecera de inspección no tiene la fecha de inspección.");
+  if ("procedimiento" in vista && vacio(vista.procedimiento)) f.push(`La cabecera de inspección no tiene el procedimiento de control (${dondeCompletar}).`);
+  if ("inspectores" in vista && vacio(vista.inspectores)) f.push(`La cabecera de inspección no tiene los inspectores (${dondeCompletar}).`);
+  if ("tamano_lote_muestra" in vista && (vacio(vista.tamano_lote_muestra) || /^[\s—/·-]*$/.test(String(vista.tamano_lote_muestra))))
+    f.push(`La cabecera de inspección no tiene el tamaño del lote y de la muestra (${dondeCompletar}).`);
   return f;
 }
 
@@ -417,4 +437,51 @@ export function tamanoCabeceraImpreso(c: {
   if (!c.unidadLote && !c.unidadMuestra) return null;
   if ((c.tamanoLote ?? "") === "" && (c.tamanoMuestra ?? "") === "") return null;
   return `${cantidadCl(c.tamanoLote, c.unidadLote)} / ${cantidadCl(c.tamanoMuestra, c.unidadMuestra)}`;
+}
+
+/**
+ * BPA-01 (recorrido v6): Dirección, Comuna y Contacto del Informe de Inspección
+ * y del Certificado de Conformidad. Lo registrado en la cabecera de la OT manda;
+ * si está vacío, se usan los de la ficha del cliente (como la Comunicación
+ * Breve): su dirección y comuna, y el contacto de la ficha o el contacto
+ * principal, con su teléfono.
+ */
+export function complementoDesdeCliente(
+  cabecera: { direccion?: string | null; comuna?: string | null; contacto?: string | null },
+  cliente: { direccion?: string | null; comuna?: string | null; contactoNombre?: string | null; contactoTelefono?: string | null; telefono?: string | null } | null | undefined,
+  contactoPrincipal?: { nombre?: string | null; telefono?: string | null } | null,
+): { direccion: string; comuna: string; contacto: string } {
+  const t = (v: unknown) => String(v ?? "").trim();
+  const nombre = t(cliente?.contactoNombre) || t(contactoPrincipal?.nombre);
+  const fono = t(cliente?.contactoNombre) ? t(cliente?.contactoTelefono) || t(cliente?.telefono) : t(contactoPrincipal?.telefono) || t(cliente?.telefono);
+  return {
+    direccion: t(cabecera.direccion) || t(cliente?.direccion),
+    comuna: t(cabecera.comuna) || t(cliente?.comuna),
+    contacto: t(cabecera.contacto) || [nombre, nombre ? fono : ""].filter(Boolean).join(" · "),
+  };
+}
+
+/**
+ * BPA-03 · Cabecera impresa de una internación con varios elementos: si todos
+ * son del mismo producto, genérico, específico, CNC y clase salen una sola vez
+ * (la vista los junta con « / »), y los tamaños llevan separador de miles
+ * («1482 / 36 · 900 / 32» → «1.482 / 36 · 900 / 32»).
+ */
+export const CAMPOS_PRODUCTO_IMPRESOS = ["elemento_generico", "elemento_especifico", "cnc_dgmn", "clase_un"] as const;
+
+export function depurarCabeceraImpresa(datos: Record<string, string>): Record<string, string> {
+  const out = { ...datos };
+  for (const k of CAMPOS_PRODUCTO_IMPRESOS) {
+    const v = out[k];
+    if (!v || !v.includes(" / ")) continue;
+    const partes = v.split(" / ").map((x) => x.trim());
+    if (new Set(partes).size === 1) out[k] = partes[0];
+  }
+  if (out.tamano_lote_muestra)
+    out.tamano_lote_muestra = out.tamano_lote_muestra.replace(/\d+(?:[.,]\d+)?/g, (n) => {
+      if (/^\d{1,3}(\.\d{3})+$/.test(n)) return n; // ya con miles
+      const [ent, dec] = n.replace(",", ".").split(".");
+      return ent.replace(/\B(?=(\d{3})+(?!\d))/g, ".") + (dec ? `,${dec}` : "");
+    });
+  return out;
 }

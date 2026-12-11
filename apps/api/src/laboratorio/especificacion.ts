@@ -97,6 +97,10 @@ export function planEdicion(
   const cambios: Especificacion = {};
   const campos: CampoEspec[] = [];
   let requiereJefatura = false;
+  // D11-S12: un rango 0 – 0 del catálogo es un dato que falta (lo completa el analista).
+  const cero = (v: unknown) => !vacio(v as string | null | undefined) && esNumeroTexto(String(v).trim()) && Number(String(v).trim().replace(",", ".")) === 0;
+  const rangoCero = cero(catalogo.limiteInf) && cero(catalogo.limiteSup);
+  if (rangoCero) catalogo = { ...catalogo, limiteInf: null, nominal: cero(catalogo.nominal) ? null : catalogo.nominal, limiteSup: null };
   const catalogoTraeEspec = (["limiteInf", "nominal", "limiteSup", "requisito"] as CampoEspec[]).some((k) => !vacio(catalogo[k]));
   for (const c of CAMPOS_ESPEC) {
     if (!(c in pedido)) continue;

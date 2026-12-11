@@ -63,3 +63,15 @@ describe("especificación · planEdicion (de la orden)", () => {
     expect(planEdicion(catalogoLleno, catalogoLleno, { limiteInf: "" })).toMatchObject({ requiereJefatura: true, cambios: { limiteInf: null } });
   });
 });
+
+describe("D11-S12 · rango 0 – 0 del catálogo", () => {
+  const { planEdicion } = require("./especificacion");
+  it("el analista completa Mín y Máx sin jefatura", () => {
+    const p = planEdicion({ limiteInf: "0", limiteSup: "0" }, { limiteInf: "0", limiteSup: "0", unidad: "Obs." }, { limiteInf: "1,5", limiteSup: "3" });
+    expect(p.requiereJefatura).toBe(false);
+    expect(p.campos).toEqual(["limiteInf", "limiteSup"]);
+  });
+  it("un rango real del catálogo sigue pidiendo jefatura", () => {
+    expect(planEdicion({ limiteInf: "1", limiteSup: "2" }, { limiteInf: "1", limiteSup: "2" }, { limiteInf: "1,5" }).requiereJefatura).toBe(true);
+  });
+});

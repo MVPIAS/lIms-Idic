@@ -31,7 +31,7 @@ import { RequierePermiso } from "../auth/permisos.decorator";
 import { AlcanceService } from "../rbac/alcance.service";
 import { FacturaService } from "../facturacion/facturacion.module";
 import { borradorSinImporte } from "../facturacion/reglas-factura";
-import { pasosActuales, esOficial } from "../plantilla-render/reglas-emision";
+import { pasosActuales, esOficial, NOMBRE_TIPO_DOCUMENTO } from "../plantilla-render/reglas-emision";
 import {
   OT_ESTADOS_TERMINADOS,
   UMBRAL_POR_VENCER_DIAS,
@@ -43,6 +43,7 @@ import {
   semaforoPlazo,
   sumarDias,
   validarFechaCompromiso,
+  nombreTipoSiRepetido,
 } from "./plazos";
 import { diasPorVencerDe } from "./dias-por-vencer";
 import { hechosCobertura } from "../plantilla-render/cobertura-ot";
@@ -82,6 +83,12 @@ function tienePermiso(req: any, codigo: string): boolean {
  * tocar las rutas de `ot.controller.ts`. Se registra ANTES que OtController en
  * OtModule para que GET /ot/plazos no lo capture la ruta GET /ot/:id.
  */
+/** BPA-05: nombre del tipo de documento solo si otro vigente de la OT tiene el mismo número. */
+const nombreTipoRepetido = (
+  docs: { numero: string | null; estado: string; tipoDocumento?: string | null }[],
+  d: { numero: string | null; tipoDocumento?: string | null },
+) => nombreTipoSiRepetido(docs, d, NOMBRE_TIPO_DOCUMENTO);
+
 @Injectable()
 export class OtCierreService {
   constructor(
@@ -107,7 +114,7 @@ export class OtCierreService {
       `SELECT o.fecha_compromiso_origen AS origen, o.fecha_compromiso_at AS "fijadaAt",
               u.nombre_completo AS "fijadaPor", o.cerrada_por AS "cerradaPor",
               c.codigo AS "cotizacionCodigo", c.plazo_entrega_dias AS "plazoDias", c.estado AS "cotizacionEstado",
-              to_char(o.vigencia_resolucion_hasta, 'YYYY-MM-DD') AS "vigenciaResolucion"
+              to_char(o.vigencia_resolucion_hasta, 'YYYY-MM-DD') AS "vigenciaResolucion", o.origen_trabajo AS "origenTrabajo"
          FROM orden_trabajo o
          LEFT JOIN usuario u ON u.id = o.fecha_compromiso_por
          LEFT JOIN cotizacion c ON c.id = o.cotizacion_id
@@ -141,6 +148,7 @@ export class OtCierreService {
         version: true,
         estado: true,
         tipo: true,
+        tipoDocumento: true,
         fecha: true,
         oficialAt: true,
         entregadoAt: true,
@@ -194,7 +202,7 @@ export class OtCierreService {
       ...faltantesParaCerrar({
         estado: ot.estado,
         documentos: [
-          ...documentos.map((d) => ({ numero: d.numero, estado: d.estado, entregadoAt: d.entregadoAt, pendienteDe: d.pendienteDe })),
+          ...documentos.map((d) => ({ numero: d.numero, estado: d.estado, entregadoAt: d.entregadoAt, pendienteDe: d.pendienteDe, tipoNombre: nombreTipoRepetido(documentos, d) })),
           ...documentosDeMetrologia(metro.cals, metro.docsNoCalibrables),
         ],
         resultadosNoAprobados: totalRes - aprobados - noEjecutados,
@@ -240,6 +248,8 @@ export class OtCierreService {
         cotizacionCodigo: extras.cotizacionCodigo ?? null,
         // F009: OT del BPCH o la D11: la fecha no pasa la vigencia de la resolución.
         vigenciaResolucion: extras.vigenciaResolucion ?? null,
+        // BPA-07: en Producción Nacional no hay resolución: es el plazo máximo de la OT (desde su ingreso).
+        vigenciaRotulo: extras.origenTrabajo === "PRODUCCION_NACIONAL" ? "plazo máximo de la OT (Producción Nacional, desde su ingreso)" : "vigencia de la resolución",
         // COM-23: umbral del parámetro avisos.dias_por_vencer y medición con la recepción en el DCO.
         ...semaforoPlazo(ot.fechaCompromiso, ot.estado, new Date(), {
           diasPorVencer: await diasPorVencerDe(this.prisma, ot.tenantId),
@@ -507,7 +517,7 @@ export class OtCierreService {
       const estado = filas[0]?.estado ?? ot.estado;
       const docs = await tx.certificado.findMany({
         where: { otId: id, deletedAt: null },
-        select: { numero: true, codigo: true, estado: true, entregadoAt: true },
+        select: { numero: true, codigo: true, estado: true, entregadoAt: true, tipoDocumento: true },
       });
       // Lote 4: «No ejecutado» (cierre por incumplimiento) tampoco deja nada pendiente.
       const noAprobados = await tx.resultado.count({ where: { otId: id, deletedAt: null, estado: { notIn: ["aprobado", "no_ejecutado"] } } });
@@ -516,7 +526,7 @@ export class OtCierreService {
         ...faltantesParaCerrar({
           estado,
           documentos: [
-            ...docs.map((d) => ({ numero: d.numero ?? d.codigo, estado: d.estado, entregadoAt: d.entregadoAt })),
+            ...docs.map((d) => ({ numero: d.numero ?? d.codigo, estado: d.estado, entregadoAt: d.entregadoAt, tipoNombre: nombreTipoRepetido(docs.map((x) => ({ ...x, numero: x.numero ?? x.codigo })), { ...d, numero: d.numero ?? d.codigo }) })),
             ...documentosDeMetrologia(metro.cals, metro.docsNoCalibrables),
           ],
           resultadosNoAprobados: noAprobados,

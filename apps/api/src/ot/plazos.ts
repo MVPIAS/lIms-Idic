@@ -140,6 +140,8 @@ export interface DocumentoCierre {
   estado: string; // en_firma | oficial | emitido | devuelto | anulado | borrador (calibración en elaboración)
   entregadoAt: Date | string | null;
   pendienteDe?: string | null;
+  /** BPA-05: nombre del tipo de documento («Certificado de conformidad»…), para distinguir dos con el mismo número. */
+  tipoNombre?: string | null;
 }
 
 /**
@@ -167,13 +169,14 @@ export function faltantesParaCerrar(p: {
   if (!vivos.some((d) => d.estado !== "devuelto" && d.estado !== "borrador"))
     f.push("La OT no tiene informes ni certificados emitidos.");
   for (const d of vivos) {
+    const doc = `El documento ${d.numero}${d.tipoNombre ? `, ${d.tipoNombre},` : ""}`;
     if (d.estado === "en_firma")
-      f.push(`El documento ${d.numero} está en firma${d.pendienteDe ? ` (pendiente de ${d.pendienteDe})` : ""}.`);
+      f.push(`${doc} está en firma${d.pendienteDe ? ` (pendiente de ${d.pendienteDe})` : ""}.`);
     else if (d.estado === "devuelto")
-      f.push(`El documento ${d.numero} fue devuelto sin firmar: reemítalo o anúlelo.`);
+      f.push(`${doc} fue devuelto sin firmar: reemítalo o anúlelo.`);
     else if (d.estado === "borrador")
       f.push(`El certificado ${d.numero} está en elaboración (borrador): falta enviarlo a revisión y emitirlo.`);
-    else if (!d.entregadoAt) f.push(`El documento ${d.numero} es oficial pero falta registrar su entrega al cliente.`);
+    else if (!d.entregadoAt) f.push(`${doc} es oficial pero falta registrar su entrega al cliente.`);
   }
   f.push(...(p.coberturaPendiente ?? []));
   return f;
@@ -220,4 +223,19 @@ export function caminoEstadosOt(desde: string, destino = "cerrada"): string[] | 
     }
   }
   return null;
+}
+
+/**
+ * BPA-05 (recorrido v6): el nombre del tipo solo hace falta cuando dos documentos
+ * vigentes de la OT comparten número (el Informe de Inspección y el Certificado
+ * de Conformidad de una internación llevan el mismo). `nombres`: tipo → nombre.
+ */
+export function nombreTipoSiRepetido(
+  docs: { numero: string | null; estado: string; tipoDocumento?: string | null }[],
+  d: { numero: string | null; tipoDocumento?: string | null },
+  nombres: Record<string, string>,
+): string | null {
+  if (!d.tipoDocumento) return null;
+  const mismos = docs.filter((x) => x.estado !== "anulado" && x.numero === d.numero);
+  return mismos.length > 1 ? nombres[d.tipoDocumento] ?? null : null;
 }

@@ -1,5 +1,5 @@
 import { leyendaReemision, type ModalidadReemision } from "../common/leyenda-reemision";
-import { MENSAJE_CERTIFICADO_ARMA_SOLO_D11, faltantesIncumplimientoArmas } from "../saec/d11/reglas-d11";
+import { MENSAJE_CERTIFICADO_ARMA_SOLO_D11, certificaArmaFueraDeD11, faltantesIncumplimientoArmas } from "../saec/d11/reglas-d11";
 import { feaPublica, pdfFeaParaCliente } from "../fea/fea.datos";
 import { portadaDesdeEncargo } from "../ot/encargo/reglas-encargo";
 import { nombreItemInspeccion } from "../especificacion-tecnica/reglas-et";
@@ -48,11 +48,12 @@ import {
   type CoberturaDoc,
 } from "./cobertura-documento";
 import { etiquetaDe, hechosCobertura, resultadosCubiertos } from "./cobertura-ot";
-import { otEsBpch, vistaCabecera } from "../bpch/cabecera/cabecera-ot";
-import { camposLotesImpresos, faltantesParaEmitirInspeccion, tamanoCabeceraImpreso, type LoteImpreso } from "../bpch/cabecera/reglas-cabecera";
+import { otEsBpch, ramaDeUnidad, vistaCabecera } from "../bpch/cabecera/cabecera-ot";
+import { camposLotesImpresos, complementoDesdeCliente, depurarCabeceraImpresa, faltantesParaEmitirInspeccion, tamanoCabeceraImpreso, type LoteImpreso } from "../bpch/cabecera/reglas-cabecera";
 import { escapeHtml } from "./html.util";
 import { camposDeLaboratorio } from "../recepcion/reglas-recepcion";
 import { elegirPlantillaSugerida } from "./plantilla-sugerida";
+import { esCertificadoControl, esPlantillaBpch, plantillasAplicables, type PlantillaFila } from "../bpch/comun/plantillas-aplicables";
 import {
   armarInforme,
   filaInspeccion,
@@ -412,9 +413,23 @@ export class PlantillaRenderService {
           orderBy: { createdAt: "asc" },
         });
     const atencion = atencionInforme({ solicitanteOt: ot.solicitante, fichaCliente: ot.cliente, contactoPrincipal });
+    // BPA-01 (recorrido v6): Dirección, Comuna y Contacto del Informe de Inspección y del Certificado
+    // de Conformidad: si la cabecera no los trae, los de la ficha del cliente.
+    if (bpch) {
+      const vacio = ["direccion", "comuna", "contacto"].some((k) => !String((bpch as any)[k] ?? "").trim());
+      const principal = vacio && ot.clienteId && !ot.cliente?.contactoNombre?.trim()
+        ? await this.prisma.contacto.findFirst({
+            where: { clienteId: ot.clienteId, deletedAt: null, principal: true },
+            select: { nombre: true, telefono: true },
+            orderBy: { createdAt: "asc" },
+          }).catch(() => null)
+        : null;
+      if (vacio) Object.assign(bpch, complementoDesdeCliente(bpch as any, ot.cliente as any, principal));
+    }
     const organigrama = await this.organigramaDe(ot.unidadPrincipal);
     // Punto 1 del Informe de Ensayos (Alimentos, Anexo 02-02): muestreo, recepción, análisis, temperatura.
-    const antecedentes = antecedentesInforme(muestras, resultados.map((r) => r.fechaEnsayo), ot, ot.cliente);
+    // MET-01: las condiciones de la medición salen de los resultados que cubre el documento.
+    const antecedentes = antecedentesInforme(muestras, resultados.map((r) => r.fechaEnsayo), ot, ot.cliente, resultados as any[]);
     return { ot, cliente: ot.cliente, muestras, resultados, limitePorAnalito, paraInforme, bpch, identificacion, cobertura: filtro?.etiqueta ?? null, atencion, organigrama, antecedentes };
   }
 
@@ -600,6 +615,8 @@ export class PlantillaRenderService {
         const t = c ? tamanoCabeceraImpreso(c) : rei ? tamanoCabeceraImpreso(rei) : null;
         if (t) datos.tamano_lote_muestra = t;
       }
+      // BPA-03: producto común una sola vez y tamaños con separador de miles.
+      Object.assign(datos, depurarCabeceraImpresa(datos));
       // Reporte de Incumplimiento (Anexo 06-02, punto 5): la internación no guarda un
       // motivo escrito; si falta, se arma con las inspecciones que no cumplen.
       if (condicion === "no_cumple" && !datos.motivo?.trim()) {
@@ -1484,7 +1501,9 @@ export class PlantillaRenderService {
 
     // Una OT cerrada solo admite el REEMPLAZO de un documento oficial (R9: número nuevo,
     // leyenda y anulación del anterior), p. ej. el certificado por arma al llegar IBIS (F039).
-    const reemplazoEnCerrada = ot.estado === "cerrada" && opts.reemision?.modalidad === "reemplazo" && !!opts.reemplazaId;
+    // D11-S03: la versión con IBIS del certificado por arma (desde la D11) se emite como modificación.
+    const reemplazoEnCerrada =
+      ot.estado === "cerrada" && !!opts.reemplazaId && (opts.reemision?.modalidad === "reemplazo" || (!!opts.desdeD11 && !!opts.reemision));
     if (ot.estado === "anulada" || (ot.estado === "cerrada" && !reemplazoEnCerrada))
       faltantes.push(`La OT ${ot.codigo} está ${ot.estado}: no admite nuevos documentos.`);
     faltantes.push(...cober.errores);
@@ -1558,8 +1577,18 @@ export class PlantillaRenderService {
     // 4a. Informe de Inspección del BPCH (EP-10 10.11): la cabecera de inspección
     // con lugar y fecha (registrada en la OT o en su expediente; en Producción
     // Nacional, la del programa). La Delegación Nº 11 tiene su propio proceso.
-    if (tipoDocumento === "INFORME_INSPECCION" && (await otEsBpch(this.prisma, ot.unidadPrincipal)))
-      faltantes.push(...faltantesParaEmitirInspeccion(await vistaCabecera(this.prisma, otId)));
+    // BPA-08: además procedimiento, inspectores y tamaños, y en la OT directa o de Producción
+    // Nacional la cabecera guardada (lo precargado del programa no basta). Vale también para
+    // el certificado de control con el formato de las sucursales (tipo CERTIFICADO, PL-07).
+    const esCertControl = esCertificadoControl({ id: plantilla.id, repid: plantilla.repid, nombre: plantilla.nombre, tipo: plantilla.tipo });
+    // D11-S11: una OT de peritaje del SAEC no tiene expediente BPCH: no lleva Informe de Inspección.
+    // D11-S09: la munición que inspecciona la D11 sí, con la misma cabecera completa.
+    if ((tipoDocumento === "INFORME_INSPECCION" || esCertControl) && ot.origenTrabajo === "SAEC") {
+      faltantes.push("Esta OT es de un peritaje del SAEC y no tiene expediente de inspección BPCH: el Informe de Inspección y el certificado de control no aplican. Elija el informe pericial o el informe de ensayo de la Delegación.");
+    } else if ((tipoDocumento === "INFORME_INSPECCION" || esCertControl) && (await ramaDeUnidad(this.prisma, ot.unidadPrincipal))) {
+      const [reg] = await this.prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM bpch_cabecera_ot WHERE ot_id = $1::uuid`, otId);
+      faltantes.push(...faltantesParaEmitirInspeccion(await vistaCabecera(this.prisma, otId), { registrada: (reg?.n ?? 0) > 0 }));
+    }
 
     // 4b. Documento final de una inspección BPCH: el Certificado de Conformidad
     // solo si la condición final es CUMPLE, el Informe de Incumplimiento solo
@@ -1588,8 +1617,16 @@ export class PlantillaRenderService {
     // arma solo nace en Certificación de armas (que valida cada arma y registra su
     // vigencia y su rango); el informe de incumplimiento de armas (Anexo 06-03)
     // solo cubre armas prohibidas o que no cumplen.
-    if (!coberturaIncompleta && !opts.reemplazaId && !opts.desdeD11 && (tipoDocumento === "CERTIFICADO_ARMA" || (plantilla.repid ?? "").toUpperCase() === "CERTARMA"))
-      faltantes.push(MENSAJE_CERTIFICADO_ARMA_SOLO_D11);
+    if (!coberturaIncompleta && !opts.reemplazaId && !opts.desdeD11) {
+      // D11-S01: en una OT con armas, ningún documento de «Emitir informe» certifica un arma.
+      const armas = await this.prisma
+        .$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM d11_arma_ot WHERE ot_id = $1::uuid`, otId)
+        .then((f) => Number(f[0]?.n ?? 0))
+        .catch(() => 0);
+      const motivo = certificaArmaFueraDeD11({ otTieneArmas: armas > 0, tipoDocumento, tipoPlantilla: plantilla.tipo, repid: plantilla.repid });
+      if (motivo) faltantes.push(motivo);
+      else if (tipoDocumento === "CERTIFICADO_ARMA" || (plantilla.repid ?? "").toUpperCase() === "CERTARMA") faltantes.push(MENSAJE_CERTIFICADO_ARMA_SOLO_D11);
+    }
     if (!coberturaIncompleta && tipoDocumento === "INFORME_INCUMPLIMIENTO_ARMA") {
       const ids = cober.cob.cobertura === "muestra" || cober.cob.cobertura === "producto" ? cober.cob.muestraIds : null;
       const armas = await this.prisma
@@ -1682,9 +1719,57 @@ export class PlantillaRenderService {
     return { formato, ...this.sugerencias(ctx, formato, encargo), cobertura: await this.coberturaSugerida(ctx.ot.unidadPrincipal) };
   }
 
+  /**
+   * BPCHB-02: plantillas que se ofrecen para una OT del BPCH (la propuesta primero) o null
+   * (sin filtro) en el resto (bpch/comun/plantillas-aplicables.ts).
+   */
+  async plantillasAplicables(tenantId: string | undefined, unidadId: string | null) {
+    const rama = await ramaDeUnidad(this.prisma, unidadId);
+    if (rama !== "bpch") return null;
+    const filas = await this.prisma.$queryRawUnsafe<PlantillaFila[]>(
+      `SELECT p.id, p.repid, p.nombre, p.tipo, p.tipo_documento AS "tipoDocumento",
+              (SELECT count(*) FROM certificado c WHERE c.plantilla_id = p.id AND c.deleted_at IS NULL)::int AS usos
+         FROM plantilla_informe p
+        WHERE p.deleted_at IS NULL AND p.activo AND p.tipo NOT IN ('COTIZACION', 'DOCUMENTO_SISTEMA')
+          AND ($1::uuid IS NULL OR p.tenant_id = $1::uuid)`,
+      tenantId ?? null,
+    );
+    return plantillasAplicables(rama, filas);
+  }
+
+  /**
+   * D11-S10/S11: OT de una evidencia del SAEC. Se ofrecen todas las plantillas salvo el
+   * certificado por arma (CERTARMA) y las del BPCH; se propone la más usada de la unidad
+   * entre esas (o ninguna).
+   */
+  async sugerenciaPeritajeSaec(tenantId: string | undefined, unidadId: string | null) {
+    const filas = await this.prisma.$queryRawUnsafe<(PlantillaFila & { usos: number })[]>(
+      `SELECT p.id, p.repid, p.nombre, p.tipo, p.tipo_documento AS "tipoDocumento",
+              (SELECT count(*) FROM certificado c JOIN orden_trabajo o ON o.id = c.ot_id
+                WHERE c.plantilla_id = p.id AND c.deleted_at IS NULL
+                  AND ($2::uuid IS NULL OR COALESCE(c.unidad_id, o.unidad_principal) = $2::uuid))::int AS usos
+         FROM plantilla_informe p
+        WHERE p.deleted_at IS NULL AND p.activo AND p.tipo NOT IN ('COTIZACION', 'DOCUMENTO_SISTEMA')
+          AND ($1::uuid IS NULL OR p.tenant_id = $1::uuid)`,
+      tenantId ?? null,
+      unidadId,
+    );
+    // Fuera: los documentos del circuito de armas (certificado por arma, 06-03, certificado de armas) y los del BPCH.
+    const deArmas = (p: PlantillaFila) =>
+      ["CERTARMA", "D11-INCARM"].includes(String(p.repid ?? "").trim().toUpperCase()) ||
+      ["CERTIFICADO_ARMA", "INFORME_INCUMPLIMIENTO_ARMA"].includes(String(p.tipoDocumento ?? "").toUpperCase()) ||
+      /certificado de armas/i.test(String(p.nombre ?? ""));
+    const validas = filas.filter((p) => !deArmas(p) && !esPlantillaBpch(p) && !esCertificadoControl(p));
+    const mas = [...validas].filter((p) => p.usos > 0).sort((a, b) => b.usos - a.usos)[0];
+    return { sugerida: mas ? { plantillaId: mas.id, motivo: "uso" as const } : null, aplicables: validas.map((p) => p.id) };
+  }
+
   /** Plantilla que se propone para el documento del laboratorio indicado (F063, plantilla-sugerida.ts). */
   async plantillaSugerida(tenantId: string | undefined, unidadId: string | null) {
     if (!unidadId) return null;
+    // BPCHB-02: en el BPCH se propone el certificado de control con el formato de las sucursales (PL-07).
+    const bpch = await this.plantillasAplicables(tenantId, unidadId);
+    if (bpch?.propuesta) return { plantillaId: bpch.propuesta, motivo: "codigo" as const };
     const [u] = await this.prisma.$queryRawUnsafe<{ codigo: string }[]>(`SELECT codigo FROM unidad WHERE id = $1::uuid`, unidadId);
     const plantillas = await this.prisma.$queryRawUnsafe<{ id: string; repid: string; activo: boolean }[]>(
       `SELECT id, repid, activo FROM plantilla_informe

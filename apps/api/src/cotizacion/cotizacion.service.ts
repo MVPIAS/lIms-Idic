@@ -1,4 +1,5 @@
 import { avisarGestor } from "../common/eventos";
+import { SQL_COTIZACIONES_DE_UNIDADES } from "./alcance-cotizacion";
 import {
   BadRequestException,
   ConflictException,
@@ -52,8 +53,10 @@ import {
   errorCerrarReapertura,
   errorResolverReapertura,
   errorSolicitarReapertura,
+  diferenciaReapertura,
   facturaTomaValorFinal,
   fotoCotizacion,
+  netoDeDiferencia,
   requiereNuevaFirma,
   siguienteVersion as siguienteVersionReapertura,
 } from "./reapertura";
@@ -325,7 +328,7 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
    *   sinOt    · 1 = aceptadas a las que aún no se les generó OT
    *   porVencer· 1 = abiertas que vencen en los próximos 7 días (fecha de Chile)
    */
-  async listar(tenantId?: string, f: { q?: string; search?: string; estado?: string; sinOt?: string; porVencer?: string; firma?: string; enviada?: string; tipoDocumento?: string; proyectoId?: string; page?: string; limit?: string } = {}) {
+  async listar(tenantId?: string, f: { q?: string; search?: string; estado?: string; sinOt?: string; porVencer?: string; firma?: string; enviada?: string; tipoDocumento?: string; proyectoId?: string; page?: string; limit?: string } = {}, unidadesLectura: string[] | null = null) {
     await this.vencerFueraDeValidez(tenantId ?? null);
     const { page, limit, skip } = paginacion(f.page, f.limit);
     const base: Prisma.CotizacionWhereInput = tenantId ? { tenantId } : {};
@@ -334,6 +337,11 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
     if (texto) {
       const c = { contains: texto, mode: "insensitive" as const };
       and.push({ OR: [{ codigo: c }, { referencia: c }, { cliente: { razonSocial: c } }] });
+    }
+    // VD-01: lectura limitada a las cotizaciones con trabajo de las unidades del usuario.
+    if (unidadesLectura) {
+      const ids: { id: string }[] = await this.prisma.$queryRawUnsafe(SQL_COTIZACIONES_DE_UNIDADES, tenantId ?? null, unidadesLectura);
+      and.push({ id: { in: ids.map((x) => x.id) } });
     }
     const conBusqueda: Prisma.CotizacionWhereInput = { AND: [...and] };
 
@@ -415,6 +423,12 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
     // No es un estado: el chip «Por vencer (7 días)» de la lista.
     conteos.porVencer = nPorVencer;
     conteos.enFirma = nEnFirma;
+    // COM-12: chip «En revisión» (revisión del Jefe de Ventas pendiente).
+    const enRev: { id: string }[] = await this.prisma.$queryRawUnsafe(
+      `SELECT id FROM cotizacion WHERE ($1::uuid IS NULL OR tenant_id = $1::uuid) AND estado IN ('abierta', 'aceptada') AND firma_estado = 'revision'`,
+      tenantId ?? null,
+    );
+    conteos.enRevision = enRev.length ? await this.prisma.cotizacion.count({ where: { AND: [conBusqueda, { id: { in: enRev.map((x) => x.id) } }] } }) : 0;
     conteos.precotizaciones = precots.length ? await this.prisma.cotizacion.count({ where: { AND: [conBusqueda, { id: { in: precots.map((x) => x.id) } }] } }) : 0;
     return {
       data: cots.map((c) => ({
@@ -1679,6 +1693,8 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
         );
       let facturaNumero: string | null = null;
       let facturaEmitida: string | null = null;
+      let complementaria: string | null = null;
+      let diferencia: (ReturnType<typeof diferenciaReapertura> & { facturaEmitidaId: string }) | null = null;
       if (ot) {
         // La OT conserva su número y toma el valor final (EP-00 4.2: valor inicial → valor final).
         await tx.$executeRawUnsafe(
@@ -1697,13 +1713,76 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
         );
         const facturas = await tx.factura.findMany({
           where: { otId: ot.id, deletedAt: null, NOT: { estado: "anulada" } },
-          select: { id: true, numero: true, estado: true, ivaPct: true },
+          select: { id: true, numero: true, estado: true, ivaPct: true, total: true, notasCredito: { select: { monto: true } } },
         });
-        for (const f of facturas) {
-          if (!facturaTomaValorFinal(f.estado)) {
-            facturaEmitida = f.numero;
-            continue;
+        const emitidas = facturas.filter((f) => !facturaTomaValorFinal(f.estado));
+        // COM-14 (recorrido v6): con una factura ya emitida, la diferencia no se deja como un aviso.
+        // A favor del IDIC nace (o se ajusta) una factura complementaria «Pendiente de facturar» por
+        // la diferencia; a favor del cliente se indica la nota de crédito y su monto.
+        if (emitidas.length) {
+          facturaEmitida = emitidas.map((f) => f.numero).join(", ");
+          const d = diferenciaReapertura(
+            total,
+            emitidas.map((f) => ({ total: Number(f.total), notasCredito: f.notasCredito.reduce((a, n) => a + Number(n.monto), 0) })),
+            cot.moneda,
+          );
+          diferencia = { ...d, facturaEmitidaId: emitidas[0].id };
+          const pendiente = facturas.find((f) => facturaTomaValorFinal(f.estado)) ?? null;
+          if (d.accion === "complementaria") {
+            const ivaPct = cot.ivaPct != null ? Number(cot.ivaPct) : Number(emitidas[0].ivaPct);
+            const neto = netoDeDiferencia(d.diferencia, ivaPct, cot.moneda);
+            const lineas = [{
+              descripcion: `Diferencia por la reapertura v${viva!.version} de la cotización ${cot.codigo} (ya facturado ${facturaEmitida})`.slice(0, 500),
+              cantidad: 1,
+              precioUnitario: neto,
+              subtotal: neto,
+            }];
+            const t = totalesFactura(lineas, ivaPct, cot.moneda);
+            const datos = {
+              moneda: cot.moneda,
+              ivaPct,
+              neto: t.neto,
+              ivaMonto: t.ivaMonto,
+              total: t.total,
+              observaciones: `Factura complementaria: diferencia entre el valor final de la cotización ${cot.codigo} (reapertura v${viva!.version}) y lo ya facturado en ${facturaEmitida}.`,
+            };
+            if (pendiente) {
+              await tx.lineaFactura.deleteMany({ where: { facturaId: pendiente.id } });
+              await tx.factura.update({ where: { id: pendiente.id }, data: { ...datos, lineas: { create: lineas } } });
+              facturaNumero = pendiente.numero;
+            } else {
+              let numero = `PEND-${ot.codigo}-R${viva!.version}`.slice(0, 30);
+              for (let i = 2; await tx.factura.findFirst({ where: { tenantId: cot.tenantId, numero }, select: { id: true } }); i++)
+                numero = `PEND-${ot.codigo}-R${viva!.version}-${i}`.slice(0, 30);
+              const nueva = await tx.factura.create({
+                data: {
+                  tenantId: cot.tenantId,
+                  numero,
+                  clienteId: cot.clienteId,
+                  otId: ot.id,
+                  cotizacionId: cot.id,
+                  centroCostoId: (cot as any).centroCostoId ?? null,
+                  estado: "pendiente",
+                  origen: "reapertura",
+                  creadaPor: usuarioId ?? null,
+                  ...datos,
+                  lineas: { create: lineas },
+                },
+                select: { id: true, numero: true },
+              });
+              facturaNumero = nueva.numero;
+            }
+            complementaria = facturaNumero;
+          } else if (pendiente) {
+            // Ya no hay nada que cobrar de más: la complementaria de una reapertura anterior se anula.
+            await tx.factura.update({
+              where: { id: pendiente.id },
+              data: { estado: "anulada", observaciones: `Anulada: el valor final de la reapertura v${viva!.version} ya no deja diferencia por cobrar.` },
+            });
           }
+        }
+        for (const f of emitidas.length ? [] : facturas) {
+          if (!facturaTomaValorFinal(f.estado)) continue;
           const lineas = lineasDesdeCotizacion(cot as any);
           // Igual que el borrador del cierre: IVA de la cotización (crearBorradorDesdeOt).
           const ivaPct = cot.ivaPct != null ? Number(cot.ivaPct) : Number(f.ivaPct);
@@ -1744,7 +1823,7 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
         facturaNumero,
         firmaAnterior ? JSON.stringify(firmaAnterior) : null,
       );
-      return { facturaNumero, facturaEmitida, refirmar, firmaAnterior };
+      return { facturaNumero, facturaEmitida, complementaria, diferencia, refirmar, firmaAnterior };
     });
     await this.hito(cot.tenantId, id, "reapertura_cerrada", usuarioId, null, {
       version: viva!.version,
@@ -1758,9 +1837,22 @@ export class CotizacionService implements OnModuleInit, OnModuleDestroy {
     if (r.refirmar)
       partes.push(`La versión ${viva!.version} queda pendiente de firma del Jefe DCO (la firma anterior se conserva en el historial); no se envía al cliente hasta firmarla.`);
     if (ot) partes.push(`La OT ${ot.codigo} conserva su número y toma el valor final.`);
-    if (r.facturaNumero) partes.push(`La factura pendiente ${r.facturaNumero} se actualizó con el valor final.`);
-    if (r.facturaEmitida) partes.push(`La factura ${r.facturaEmitida} ya estaba emitida: corrija la diferencia con una nota de crédito o débito.`);
-    return { ok: true, mensaje: partes.join(" ") };
+    const fmt = (v: number) => `${cot.moneda === "CLP" || !cot.moneda ? "$" : cot.moneda} ${Math.abs(v).toLocaleString("es-CL", { maximumFractionDigits: 2 })}`;
+    if (r.complementaria && r.diferencia)
+      partes.push(
+        `La factura ${r.facturaEmitida} ya estaba emitida por ${fmt(r.diferencia.facturado)}: la diferencia de ${fmt(r.diferencia.diferencia)} queda en la factura complementaria ${r.complementaria}, en Facturación › Facturas › «Pendiente de facturar», para que Facturación la emita con su folio.`,
+      );
+    else if (r.facturaNumero) partes.push(`La factura pendiente ${r.facturaNumero} se actualizó con el valor final.`);
+    if (r.diferencia?.accion === "nota_credito")
+      partes.push(
+        `La factura ${r.facturaEmitida} ya estaba emitida por ${fmt(r.diferencia.facturado)}, ${fmt(r.diferencia.diferencia)} más que el valor final: Facturación debe registrar una nota de crédito por esa diferencia en Facturación › Notas de crédito.`,
+      );
+    if (r.diferencia?.accion === "ninguna") partes.push(`La factura ${r.facturaEmitida} ya cubre el valor final: no hay diferencia que corregir.`);
+    return {
+      ok: true,
+      mensaje: partes.join(" "),
+      ...(r.diferencia ? { diferencia: { accion: r.diferencia.accion, monto: r.diferencia.diferencia, facturaComplementaria: r.complementaria, facturaEmitidaId: r.diferencia.facturaEmitidaId } } : {}),
+    };
   }
 
   /** Hito de la cotización (bitácora `cotizacion_evento`). */

@@ -76,7 +76,7 @@ export interface TextosCartaTasa {
 
 /** dd-mm-aaaa de una fecha de calendario (sin moverla de día). */
 export const diaTasa = (f: string | null | undefined) => (f ? fechaCorta(new Date(`${String(f).slice(0, 10)}T00:00:00.000Z`)) : "—");
-export const usdTasa = (v: number) => `US$ ${Number(v || 0).toLocaleString("es-CL", { maximumFractionDigits: 2 })}`;
+export const usdTasa = (v: number) => `US$ ${Number(v || 0).toLocaleString("es-CL", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 export const tcTasa = (v: number) => Number(v || 0).toLocaleString("es-CL", { maximumFractionDigits: 4 });
 const txt = (v: string | null | undefined) => (String(v ?? "").trim() ? esc(v) : "—");
 const dia = diaTasa;

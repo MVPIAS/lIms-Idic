@@ -147,7 +147,7 @@ const COLUMNAS = `
   cl.id AS "clienteId", cl.razon_social AS cliente, u.id AS "unidadId", u.codigo AS "unidadCodigo", u.nombre AS "unidadNombre",
   c.codigo AS "cotizacionCodigo", e.tipo_codigo AS tipo, et.nombre AS "tipoNombre", et.formulario,
   e.referencia, e.cliente_texto AS "clienteTexto", et.medio_defecto AS "medioDefecto",
-  o.opi_numero AS opi, oe.proyecto,
+  o.opi_numero AS opi, o.oc_numero AS oc, oe.proyecto,
   COALESCE(NULLIF(btrim(oe.descripcion_tecnica), ''), NULLIF(btrim(o.descripcion_trabajo), ''), NULLIF(btrim(c.descripcion_tecnica), '')) AS "descripcionServicio"`;
 
 @Injectable()

@@ -1,4 +1,4 @@
-import { cambiaInspeccion, diferencias, erroresCabecera, erroresInspectores, exigeInspectores, heredarCabecera, faltantesParaEmitirInspeccion, iniciales, loteEnUnidades, camposLotesImpresos, tamanoCabeceraImpreso } from "./reglas-cabecera";
+import { cambiaInspeccion, diferencias, erroresCabecera, erroresInspectores, exigeInspectores, heredarCabecera, faltantesParaEmitirInspeccion, iniciales, loteEnUnidades, camposLotesImpresos, tamanoCabeceraImpreso, complementoDesdeCliente } from "./reglas-cabecera";
 import { muestraSuperaLote } from "../comun/reglas-bpch";
 
 describe("BPCH · cabecera de inspección de la OT (EP-10 10.3)", () => {
@@ -128,5 +128,51 @@ describe("BPCH-48 · cuándo se exigen modalidad e inspectores (auditoría 17-11
     expect(cambiaInspeccion({ modalidad: "TERRENO", inspectorIds: ["a", "b"] }, { inspectorIds: ["b", "a"] })).toBe(false);
     expect(cambiaInspeccion({ modalidad: "TERRENO", inspectorIds: ["a"] }, { modalidad: "ADMINISTRATIVO" })).toBe(true);
     expect(cambiaInspeccion(null, { modalidad: null, inspectorIds: null })).toBe(false);
+  });
+});
+
+describe("BPA-01 · dirección, comuna y contacto desde la ficha del cliente", () => {
+  const cliente = { direccion: "Camino PRUEBA 100", comuna: "Lampa", contactoNombre: "R. S. (PRUEBA)", contactoTelefono: "+56 2 0000 0000" };
+  it("con la cabecera vacía toma la ficha del cliente", () => {
+    expect(complementoDesdeCliente({}, cliente)).toEqual({ direccion: "Camino PRUEBA 100", comuna: "Lampa", contacto: "R. S. (PRUEBA) · +56 2 0000 0000" });
+  });
+  it("lo registrado en la cabecera manda", () => {
+    expect(complementoDesdeCliente({ direccion: "Bodega 3", comuna: " ", contacto: "J. P." }, cliente)).toEqual({ direccion: "Bodega 3", comuna: "Lampa", contacto: "J. P." });
+  });
+  it("sin contacto en la ficha usa el contacto principal; sin nada, queda vacío", () => {
+    expect(complementoDesdeCliente({}, { direccion: null }, { nombre: "A. B.", telefono: "123" }).contacto).toBe("A. B. · 123");
+    expect(complementoDesdeCliente({}, null)).toEqual({ direccion: "", comuna: "", contacto: "" });
+  });
+});
+
+describe("BPA-08 · cabecera completa para emitir el certificado de control", () => {
+  const completa = { proceso: "PRODUCCION_NACIONAL", lugar_inspeccion: "PRUEBA · Planta", fecha_inspeccion: "11-12-2026", procedimiento: "SAC-PG01-P01", inspectores: "I. S. · I. S.", tamano_lote_muestra: "500 / 13" };
+  it("completa y guardada: nada falta", () => {
+    expect(faltantesParaEmitirInspeccion(completa, { registrada: true })).toEqual([]);
+  });
+  it("Producción Nacional sin cabecera guardada y sin procedimiento, inspectores ni tamaños: lo dice", () => {
+    const f = faltantesParaEmitirInspeccion({ ...completa, procedimiento: "", inspectores: null, tamano_lote_muestra: "— / —" }, { registrada: false }).join(" ");
+    expect(f).toMatch(/no está guardada/);
+    expect(f).toMatch(/procedimiento de control/);
+    expect(f).toMatch(/inspectores/);
+    expect(f).toMatch(/tamaño del lote/);
+  });
+  it("internación: la cabecera vive en el expediente (no se exige fila en la OT)", () => {
+    expect(faltantesParaEmitirInspeccion({ ...completa, proceso: "INTERNACION" }, { registrada: false })).toEqual([]);
+    expect(faltantesParaEmitirInspeccion({ ...completa, proceso: "INTERNACION", procedimiento: null }, { registrada: false }).join(" ")).toMatch(/expediente/);
+  });
+});
+
+describe("BPA-03 · cabecera impresa con dos lotes del mismo producto", () => {
+  const { depurarCabeceraImpresa } = require("./reglas-cabecera");
+  it("producto común una vez y miles con punto", () => {
+    const d = depurarCabeceraImpresa({ elemento_generico: "Explosivo encartuchado / Explosivo encartuchado", cnc_dgmn: "E-I/1 / E-I/1", elemento_especifico: "A / B", tamano_lote_muestra: "1482 / 36 · 900 / 32" });
+    expect(d.elemento_generico).toBe("Explosivo encartuchado");
+    expect(d.cnc_dgmn).toBe("E-I/1");
+    expect(d.elemento_especifico).toBe("A / B");
+    expect(d.tamano_lote_muestra).toBe("1.482 / 36 · 900 / 32");
+  });
+  it("no toca lo ya formateado", () => {
+    expect(depurarCabeceraImpresa({ tamano_lote_muestra: "1.482 Unidades / 2,5 Kilos" }).tamano_lote_muestra).toBe("1.482 Unidades / 2,5 Kilos");
   });
 });

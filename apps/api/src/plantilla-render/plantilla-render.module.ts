@@ -259,7 +259,11 @@ export class PlantillaRenderController {
           break;
         }
     }
-    return { sugerida: await this.svc.plantillaSugerida(req?.user?.tenantId, unidad) };
+    // BPCHB-02: con una OT del BPCH, solo las plantillas que le aplican (null = todas).
+    // D11-S10: la OT de una evidencia del SAEC es un peritaje: ni certificado por arma ni plantillas del BPCH.
+    if ((ctx.ot as any).origenTrabajo === "SAEC") return this.svc.sugerenciaPeritajeSaec(req?.user?.tenantId, unidad);
+    const aplicables = await this.svc.plantillasAplicables(req?.user?.tenantId, unidad);
+    return { sugerida: await this.svc.plantillaSugerida(req?.user?.tenantId, unidad), aplicables: aplicables?.ids ?? null };
   }
 
   @Get("ot/:otId/cobertura")

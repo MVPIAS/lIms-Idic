@@ -3,7 +3,15 @@
  * Las columnas vienen de align_q4_cierre_ot.sql (fuera del modelo Prisma): si
  * la BD aún no lo tiene, todo se lee como «sin registrar» y nada se bloquea.
  */
-import { CATEGORIA_CIERRE_OT, configCierreOt, laboratorioEn, type ConfigCierreOt, type EtapaCierre } from "./reglas-cierre-q4";
+import {
+  CATEGORIA_CIERRE_OT,
+  configCierreOt,
+  faltantesPlanillaCostos,
+  faltantesTresCierres,
+  laboratorioEn,
+  type ConfigCierreOt,
+  type EtapaCierre,
+} from "./reglas-cierre-q4";
 import { SQL_OT_TERMINADA_EL } from "./lista-cierre";
 
 type Db = { $queryRawUnsafe<T = unknown>(sql: string, ...args: unknown[]): Promise<T> };
@@ -133,4 +141,18 @@ export function hechasDe(h: HechosCierreQ4): Record<EtapaCierre, boolean> {
 
 export function exigePlanilla(cfg: ConfigCierreOt, laboratorio: string | null): boolean {
   return laboratorioEn(cfg.planillaCostosLabs, laboratorio);
+}
+
+/**
+ * COM-03 (recorrido v6): lo que el cierre exige además de documentos y
+ * resultados (planilla de costos reales cerrada y los tres cierres), con los
+ * mismos textos que «Informe y cierre». Lo usa la ruta de la OT para no decir
+ * «Lista para cerrar» cuando el cierre está bloqueado.
+ */
+export async function faltantesCierreQ4De(db: Db, otId: string, tenantId: string): Promise<string[]> {
+  const [cfg, h] = await Promise.all([configCierreDe(db, tenantId), hechosCierreQ4(db, otId)]);
+  return [
+    ...faltantesPlanillaCostos({ exige: exigePlanilla(cfg, h.laboratorio), laboratorio: h.laboratorio, estadoPlanilla: h.estadoPlanilla }),
+    ...faltantesTresCierres(cfg.exigeTresCierres, hechasDe(h)),
+  ];
 }

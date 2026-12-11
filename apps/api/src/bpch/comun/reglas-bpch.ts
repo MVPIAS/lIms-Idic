@@ -65,6 +65,29 @@ export function errorCambioEstadoCodificacion(
 }
 
 /**
+ * BPCHB-05 · El certificado con que se reactiva un producto en receso debe ser
+ * de ESE producto: el código (CNC) de la OT del certificado (cabecera BPCH,
+ * ítem de internación o reinspección) tiene que coincidir con el del producto,
+ * o la OT tiene que estar ligada a la codificación. Si el certificado no es
+ * del LIMS (número externo) no se puede comprobar y se acepta, como hasta ahora.
+ */
+export function errorCertificadoDeOtroProducto(d: {
+  certificado: string;
+  cncProducto: string | null | undefined;
+  enLims: boolean;
+  ligadoACodificacion: boolean;
+  cncsDelCertificado: (string | null | undefined)[];
+}): string | null {
+  if (!d.enLims || d.ligadoACodificacion) return null;
+  const propio = normalizarCnc(String(d.cncProducto ?? ""));
+  const otros = [...new Set(d.cncsDelCertificado.map((c) => String(c ?? "").trim()).filter(Boolean))];
+  if (propio && otros.some((c) => normalizarCnc(c) === propio)) return null;
+  return otros.length
+    ? `El certificado ${d.certificado} es de otro producto (${otros.join(", ")}): la reactivación exige un certificado de este producto.`
+    : `El certificado ${d.certificado} no está ligado a este producto (su OT no lleva el código ${d.cncProducto ?? ""}): la reactivación exige un certificado de este producto.`;
+}
+
+/**
  * Datos obligatorios de una inscripción. Fuente: maqueta BPCH validada y
  * Excel de paridad (F6): fabricante, producto, código y listado; para
  * explosivos, además Clase/División UN y Nº UN («al dar de alta un explosivo,
@@ -749,4 +772,23 @@ export function motivoIncumplimiento(fallas: { ensayo: string; lote?: string | n
   }
   const lista = partes.length > 8 ? `${partes.slice(0, 8).join("; ")} y ${partes.length - 8} más` : partes.join("; ");
   return `No cumple: ${lista}.`;
+}
+
+/**
+ * D11-S09 · ¿La internación sigue el circuito de ARMAS de la Delegación Nº 11
+ * (certificado por arma + informe 06-03)? Lo decide el TIPO DE PRODUCTO, no la
+ * unidad que inspecciona: la D11 también inspecciona munición, cartuchos y
+ * explosivos, y esas internaciones siguen el circuito BPCH normal (Informe de
+ * Inspección + Certificado de Conformidad o, si no cumple, 06-02), firmado por
+ * la jefatura de la D11 según la matriz de firmas.
+ * Regla: es de armas si tiene listado de armas o si algún elemento es un arma
+ * (no munición ni cartuchos). POR CONFIRMAR con el IDIC.
+ */
+export function esInternacionDeArmas(nArmas: number, elementos: (string | null | undefined)[] = []): boolean {
+  if (nArmas > 0) return true;
+  const n = (x: string) => x.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  return elementos.some((e) => {
+    const t = n(String(e ?? ""));
+    return /\barmas?\b/.test(t) && !/municion|cartucho|proyectil|explosiv/.test(t);
+  });
 }

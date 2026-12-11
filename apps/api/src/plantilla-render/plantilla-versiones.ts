@@ -69,8 +69,12 @@ export function esCampoInterno(k: string): boolean {
  * Las hojas son escalares, fechas o arrays (no se recorren). Profundidad máxima
  * 4; ignora claves vetadas del motor.
  */
+/** TR-04: un decimal de Prisma (Decimal.js: campos internos s, e, d) es un valor, no un objeto con variables. */
+const esDecimal = (o: unknown) =>
+  !!o && typeof o === "object" && "s" in (o as any) && "e" in (o as any) && "d" in (o as any) && Array.isArray((o as any).d);
+
 export function aplanarVariables(obj: unknown, prefijo = "", profundidad = 0, salida: string[] = []): string[] {
-  if (obj === null || obj === undefined || typeof obj !== "object" || Array.isArray(obj) || obj instanceof Date) {
+  if (obj === null || obj === undefined || typeof obj !== "object" || Array.isArray(obj) || obj instanceof Date || esDecimal(obj)) {
     if (prefijo) salida.push(prefijo);
     return salida;
   }

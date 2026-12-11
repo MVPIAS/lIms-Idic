@@ -53,6 +53,7 @@ import {
   type AnalisisPlanilla,
   type DefinicionPlanilla,
 } from "./planilla-captura";
+import { leerReglas } from "../laboratorio/reglas-aceptacion";
 import { definicionResultadosOt, entradaDeFila, metaDe, validadorResultados, type EquipoPlanilla, type ResultadoDeOt } from "./resultados-ot";
 import { aplicarPuntos, datosPuntosDe, definicionPuntos } from "./metrologia-puntos";
 
@@ -101,6 +102,15 @@ export class PlanillaCapturaService {
       .then((x: any) => (x?.equipos ?? []).map((e: any) => ({ id: e.id, codigo: e.codigo, nombre: e.nombre, unidadId: e.unidadId ?? null, apto: !!e.apto })))
       .catch(() => [] as EquipoPlanilla[]);
     const resultados: ResultadoDeOt[] = datos.resultados ?? [];
+    // QA-01: métodos que exigen duplicado (reglas de captura «duplicados»): la planilla lleva la columna X′.
+    if (resultados.length) {
+      const reglas = await this.prisma.$queryRawUnsafe<{ id: string; reglas: unknown }[]>(
+        `SELECT r.id, m.reglas_captura AS reglas FROM resultado r JOIN cat_metodo m ON m.id = r.cat_metodo_id WHERE r.id = ANY($1::uuid[])`,
+        resultados.map((r) => r.id),
+      ).catch(() => [] as { id: string; reglas: unknown }[]);
+      const conDuplicado = new Set(reglas.filter((x) => leerReglas(x.reglas).some((g) => g.tipo === "duplicados")).map((x) => x.id));
+      for (const r of resultados) r.duplicado = conDuplicado.has(r.id);
+    }
     // Formulario especializado, preparación de la muestra o trabajo del DSA pendiente: lo dice el mismo servicio que bloquea la captura.
     const especiales = new Map<string, string | null>();
     for (const r of resultados) {

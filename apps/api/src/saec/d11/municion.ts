@@ -96,3 +96,13 @@ export const UsoFuegoBody = z.object({ loteId: z.string().uuid("Elija el lote de
 
 /** El calibre del lote y el pedido deben coincidir (sin distinguir mayúsculas ni espacios). */
 export const mismoCalibre = (a: string, b: string) => a.replace(/\s+/g, "").toUpperCase() === b.replace(/\s+/g, "").toUpperCase();
+
+/**
+ * D11-S02 (recorrido v6): la prueba de fuego usa munición del calibre del arma,
+ * como la entrega de munición a los laboratorios. Sin calibre registrado en el
+ * arma no se puede comprobar y se deja pasar. Devuelve el error o null.
+ */
+export function errorCalibreFuego(lote: { lote: string; calibre: string | null }, calibreArma: string | null | undefined): string | null {
+  if (!calibreArma?.trim() || !lote.calibre?.trim() || mismoCalibre(lote.calibre, calibreArma)) return null;
+  return `El lote ${lote.lote} es de calibre ${lote.calibre} y el arma es ${calibreArma}: elija un lote de munición del calibre del arma.`;
+}

@@ -26,6 +26,7 @@ import {
   transicionDocAdm,
   lineaBitacoraDocAdm,
   expedienteCambio,
+  esInternacionDeArmas,
 } from "../comun/reglas-bpch";
 import { importesTasaInternacion, numeroBorrador } from "../../facturacion/reglas-factura";
 import { ListadoArmaBody, erroresListadoArmas, guardarListadoArmas, leerListadoArmas } from "../../saec/d11/listado-armas";
@@ -439,7 +440,9 @@ export class InternacionBpchService {
       tasa,
       estadoOt,
       // B-020 (recorrido MP-11, D11-03): la internación de armas la certifica la D11 arma por arma.
-      fases: this.fases(exp, items, tasa, estadoOt, armas.length > 0 || exp.unidad?.codigo === "D11"),
+      // D11-S09: el circuito de armas lo decide el producto, no la unidad D11 (POR CONFIRMAR con el IDIC).
+      deArmas: esInternacionDeArmas(armas.length, items.map((x: any) => x.catElementoNombre ?? x.elementoGenerico ?? null)),
+      fases: this.fases(exp, items, tasa, estadoOt, esInternacionDeArmas(armas.length, items.map((x: any) => x.catElementoNombre ?? x.elementoGenerico ?? null))),
     };
   }
 
@@ -903,7 +906,7 @@ export class InternacionBpchService {
     }
     // R4: la batería de ensayos del elemento (panel del catálogo) es fija; quitar un ensayo es una excepción controlada.
     const excepciones: { lote: number; faltan: string[]; motivo: string }[] = [];
-    const permitido = (req?.user?.roles ?? []).includes("SUPERADMIN") || (req?.user?.permisos ?? []).includes("bpch.bateria.excepcion");
+    const permitido = await this.comun.puedeExcepcionBateria(req, i.unidad_inspeccion_id);
     for (const it of dto.items) {
       const actual = porId.get(it.id);
       if (!actual?.catElementoId) continue;
@@ -1070,7 +1073,8 @@ export class InternacionBpchService {
     const [tasa, e, armasRes] = await Promise.all([this.tasa(id), this.comun.estadoOt(i.ot_id), leerListadoArmas(this.prisma, id)]);
     const final = e?.condicion === "no_cumple" ? e?.incumplimiento : e?.certificado;
     // Internación de armas: el documento final son los certificados por arma de la D11 (no hay Certificado de Conformidad).
-    const conArmas = armasRes.length > 0 || i.unidad_codigo === "D11";
+    // D11-S09: lo decide el listado de armas, no la unidad (POR CONFIRMAR con el IDIC).
+    const conArmas = esInternacionDeArmas(armasRes.length);
     const armas = conArmas && i.ot_id ? await this.documentosArmas(i.ot_id) : null;
     const faltan = faltantesRemision({
       sujetaTasa: i.sujeta_tasa,

@@ -26,7 +26,7 @@ describe("Batería de ensayos fija del BPCH (R4)", () => {
     expect(r.error).toMatch(/EMB-01/);
   });
   it("la excepción exige el permiso y un motivo", () => {
-    expect(revisarBateria(bateria, ["1"], { motivo: "Sin embalaje en la partida", permitido: false }).error).toMatch(/solo autoriza la jefatura/);
+    expect(revisarBateria(bateria, ["1"], { motivo: "Sin embalaje en la partida", permitido: false }).error).toMatch(/solo autoriza el Jefe de la sucursal \(en su unidad\) o la jefatura/);
     // F002: el mensaje no muestra el código técnico del permiso.
     expect(revisarBateria(bateria, ["1"], { motivo: "Sin embalaje en la partida", permitido: false }).error).not.toMatch(/bpch\.bateria/);
     expect(revisarBateria(bateria, ["1"], { motivo: "abc", permitido: true }).error).toMatch(/motivo/);
@@ -52,5 +52,22 @@ describe("Entrega del documento final del BPCH por Comercial (R4)", () => {
     expect(errorEntregaBpch({ ...base, tipoDocumento: "INFORME_INSPECCION" })).toBeNull();
     expect(errorEntregaBpch({ ...base, esBpch: false })).toBeNull();
     expect(errorEntregaBpch({ ...base, origen: "PROTOTIPO" })).toBeNull();
+  });
+});
+
+describe("Excepción a la batería · Jefe de sucursal y jefatura SCC/BPCH (decisión 11-12-2026)", () => {
+  const { permiteExcepcionBateria } = require("./bateria");
+  const SSTGO = "sstgo", SANTOF = "santof";
+  it("el Jefe de sucursal la registra en su unidad", () => {
+    expect(permiteExcepcionBateria({ superadmin: false, tienePermiso: true, visibles: [SSTGO], unidadId: SSTGO })).toBe(true);
+  });
+  it("el Jefe de sucursal no la registra en otra sucursal", () => {
+    expect(permiteExcepcionBateria({ superadmin: false, tienePermiso: true, visibles: [SSTGO], unidadId: SANTOF })).toBe(false);
+  });
+  it("la jefatura de la SCC o del BPCH (alcance de toda la rama) la registra en cualquier sucursal", () => {
+    expect(permiteExcepcionBateria({ superadmin: false, tienePermiso: true, visibles: [SSTGO, SANTOF, "scc", "bpch"], unidadId: SANTOF })).toBe(true);
+  });
+  it("sin el permiso, no", () => {
+    expect(permiteExcepcionBateria({ superadmin: false, tienePermiso: false, visibles: null, unidadId: SSTGO })).toBe(false);
   });
 });

@@ -1,4 +1,5 @@
 import { Controller, Get, Injectable, NotFoundException, Param, ParseUUIDPipe, Req, UseGuards } from "@nestjs/common";
+import { esInternacionDeArmas } from "../bpch/comun/reglas-bpch";
 import { AlcanceResultadoService } from "../rbac/alcance-resultado.service";
 import { AuthGuard } from "@nestjs/passport";
 import { ApiBearerAuth, ApiOperation, ApiTags } from "@nestjs/swagger";
@@ -19,6 +20,7 @@ import { metrologiaParaCierre } from "../metrologia/metrologia-ot.datos";
 import { trabajoDsaDe } from "../formularios/trabajo-avance";
 import { avanceArmasDeOt } from "../saec/d11/datos-d11";
 import { ensayosConLaboratorio, esDelResponsable } from "./laboratorio-ensayo";
+import { faltantesCierreQ4De } from "./cierre-q4.datos";
 
 /** Laboratorios de la Sección Metrología (los mismos que usa el módulo de Metrología). */
 const LABS_METROLOGIA = ["LMT", "LMTE", "LNF", "LCAD"];
@@ -102,7 +104,11 @@ export class AvanceOtService {
                 (SELECT count(it.muestra_id)::int FROM bpch_internacion_item it WHERE it.internacion_id = i.id) AS "lotesRegistrados",
                 (SELECT array_agg(c.certificado_id ORDER BY it.orden) FROM bpch_internacion_item it
                    LEFT JOIN bpch_codificacion c ON c.id = it.codificacion_id AND c.deleted_at IS NULL
-                  WHERE it.internacion_id = i.id) AS "codificacionCertificados"
+                  WHERE it.internacion_id = i.id) AS "codificacionCertificados",
+                (SELECT count(*)::int FROM d11_resolucion_arma a WHERE a.internacion_id = i.id) AS "nArmas",
+                (SELECT array_agg(COALESCE(ce.nombre, it.elemento_generico)) FROM bpch_internacion_item it
+                   LEFT JOIN cat_elemento ce ON ce.id = it.cat_elemento_id
+                  WHERE it.internacion_id = i.id) AS "elementos"
            FROM bpch_internacion i LEFT JOIN unidad u ON u.id = i.unidad_inspeccion_id
           WHERE i.ot_id = $1::uuid AND i.estado <> 'anulada'
           ORDER BY i.created_at DESC LIMIT 1`,
@@ -200,6 +206,10 @@ export class AvanceOtService {
       documentosNoCalibrables: calibraciones?.docsNoCalibrables ?? [],
       exigeDevolucion: calibraciones?.exigeDevolucion ?? true,
       noAptoExigeDocumento: calibraciones?.noAptoExigeDocumento ?? false,
+      // COM-03: planilla de costos reales y tres cierres (los mismos faltantes que «Informe y cierre»).
+      faltantesCierreQ4: ["cerrada", "anulada"].includes(ot.estado)
+        ? []
+        : await faltantesCierreQ4De(this.prisma, ot.id, ot.tenantId).catch(() => []),
       // Muestreo de la OT (align_r2b_muestreo.sql): el que aún no recibe el laboratorio guía la recepción.
       muestreos: await this.prisma
         .$queryRawUnsafe<any[]>(
@@ -215,7 +225,13 @@ export class AvanceOtService {
       coberturaPendiente: await hechosCobertura(this.prisma, ot.id, ot.tenantId).then((x) => x.pendientes).catch(() => []),
       // OT directa o de Producción Nacional del BPCH (internación y reinspección tienen su ruta propia).
       rama,
-      cabeceraBpch: !i && !r && rama === "bpch" ? faltantesParaEmitirInspeccion(await vistaCabecera(this.prisma, ot.id)) : [],
+      // BPA-08: la ruta mira lo mismo que la emisión (cabecera guardada y completa).
+      cabeceraBpch:
+        !i && !r && rama === "bpch"
+          ? faltantesParaEmitirInspeccion(await vistaCabecera(this.prisma, ot.id), {
+              registrada: Number((await this.prisma.$queryRawUnsafe<{ n: number }[]>(`SELECT count(*)::int AS n FROM bpch_cabecera_ot WHERE ot_id = $1::uuid`, ot.id))[0]?.n ?? 0) > 0,
+            })
+          : [],
       ordenesInternas: ordenesInternas.map((o: any) => ({
         id: o.id,
         numero: o.numero,
@@ -240,7 +256,9 @@ export class AvanceOtService {
         : null,
       // Toda OT de la D11 que no sea del SAEC sigue la ruta de armas desde que nace,
       // aunque aún no tenga expediente ni armas registradas (antes caía en la ruta general).
-      armas: rama === "d11" && ot.origenTrabajo !== "SAEC"
+      // D11-S09: una internación de munición o explosivos que inspecciona la D11 sigue la ruta
+      // de internación (lotes, Informe de Inspección, Certificado de Conformidad). POR CONFIRMAR con el IDIC.
+      armas: rama === "d11" && ot.origenTrabajo !== "SAEC" && (!i || esInternacionDeArmas(Number(i.nArmas ?? 0), i.elementos ?? []))
         ? await avanceArmasDeOt(this.prisma, ot.id, ot.tenantId, true).catch(() => null)
         : null,
       reinspeccion: r

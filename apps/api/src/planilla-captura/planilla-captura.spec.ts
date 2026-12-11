@@ -264,3 +264,42 @@ describe("planilla de captura · puntos de calibración (metrología)", () => {
     expect(() => analizarPlanilla(d, leerPlanilla(generarPlanilla(otra, SECRETO)), SECRETO)).toThrow(/3 series/);
   });
 });
+
+describe("QA-01 · métodos con duplicado en la planilla de la OT", () => {
+  const { definicionResultadosOt, validadorResultados, metaDe, entradaDeFila, fusionarDuplicado, coma } = require("./resultados-ot");
+  const r = { id: "r1", estado: "pendiente", tipoDato: "numerico", formulaAplicable: "C1*C2", nCampos: 2, duplicado: true, limiteInf: "15.0", catAnalito: { nombre: "Proteína cruda PRUEBA" } };
+  const def = definicionResultadosOt({ ot: { id: "o", codigo: "OT-PRUEBA" }, resultados: [r] }, []);
+  const meta = new Map([["r1", metaDe(r)]]);
+  const fila = def.filas[0];
+  it("la planilla trae columnas X′ y el Mín. con coma", () => {
+    const claves = def.columnas.map((c: any) => c.clave);
+    expect(claves).toEqual(expect.arrayContaining(["valor2", "C1x", "C2x"]));
+    expect(fila.editables).toEqual(expect.arrayContaining(["valor2", "C1x", "C2x"]));
+    expect(fila.valores.min).toBe("15,0");
+    expect(coma("0.0001")).toBe("0,0001");
+  });
+  it("con una sola determinación la vista previa dice «No se grabará»", () => {
+    const err = validadorResultados(meta, [])(fila, { C1: "1,2", C2: "3" });
+    expect(err.join(" ")).toMatch(/No se grabará: el método pide duplicado/);
+  });
+  it("con X y X′ se graban dos lecturas", () => {
+    const v = { C1: "1,2", C2: "3", C1x: "1,3", C2x: "3,1" };
+    expect(validadorResultados(meta, [])(fila, v)).toEqual([]);
+    const e = entradaDeFila(fila, v, meta.get("r1"), [], { archivo: "x.xlsx" });
+    expect(e.lecturas).toEqual([{ C1: 1.2, C2: 3 }, { C1: 1.3, C2: 3.1 }]);
+  });
+  it("Resultado + Resultado X′ pasan a réplicas", () => {
+    expect(fusionarDuplicado({ valor: "12,3", valor2: "12,5" }, 0)).toEqual({ replicas: "12,3; 12,5" });
+  });
+});
+
+describe("VD-02 · réplicas con texto", () => {
+  const { definicionResultadosOt, validadorResultados, metaDe } = require("./resultados-ot");
+  it("«1,11;uno;1,12» es error", () => {
+    const r = { id: "r2", estado: "pendiente", tipoDato: "numerico", catAnalito: { nombre: "PRUEBA" } };
+    const def = definicionResultadosOt({ ot: { id: "o", codigo: "OT-PRUEBA" }, resultados: [r] }, []);
+    const err = validadorResultados(new Map([["r2", metaDe(r)]]), [])(def.filas[0], { replicas: "1,11;uno;1,12" });
+    expect(err.join(" ")).toMatch(/«uno» no es un número/);
+    expect(validadorResultados(new Map([["r2", metaDe(r)]]), [])(def.filas[0], { replicas: "1,11; 1,12" })).toEqual([]);
+  });
+});

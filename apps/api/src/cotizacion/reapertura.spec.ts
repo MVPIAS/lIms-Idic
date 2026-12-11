@@ -2,7 +2,9 @@ import {
   errorCerrarReapertura,
   errorResolverReapertura,
   errorSolicitarReapertura,
+  diferenciaReapertura,
   facturaTomaValorFinal,
+  netoDeDiferencia,
   fotoCotizacion,
   requiereNuevaFirma,
   siguienteVersion,
@@ -72,5 +74,23 @@ describe("COM-02 · Reabrir cotización", () => {
     expect(f).toMatchObject({ total: 119000, neto: 100000, lineas: [{ ensayoCodigo: "EN001", subtotal: 100000 }] });
     expect(facturaTomaValorFinal("pendiente")).toBe(true);
     expect(facturaTomaValorFinal("emitida")).toBe(false);
+  });
+});
+
+describe("COM-14 · diferencia de la reapertura con lo ya facturado", () => {
+  it("valor final mayor que la factura emitida: factura complementaria por la diferencia", () => {
+    expect(diferenciaReapertura(7140, [{ total: 5640, notasCredito: 0 }], "CLP")).toEqual({ facturado: 5640, diferencia: 1500, accion: "complementaria" });
+  });
+  it("valor final menor: nota de crédito", () => {
+    expect(diferenciaReapertura(5000, [{ total: 5640, notasCredito: 0 }], "CLP")).toMatchObject({ diferencia: -640, accion: "nota_credito" });
+  });
+  it("cuenta las notas de crédito ya emitidas y no corrige diferencias de redondeo", () => {
+    expect(diferenciaReapertura(5000, [{ total: 5640, notasCredito: 640 }], "CLP").accion).toBe("ninguna");
+    expect(diferenciaReapertura(100.004, [{ total: 100, notasCredito: 0 }], "USD").accion).toBe("ninguna");
+  });
+  it("neto de la línea complementaria a partir de la diferencia con IVA", () => {
+    expect(netoDeDiferencia(1190, 19, "CLP")).toBe(1000);
+    expect(netoDeDiferencia(1500, 19, "CLP")).toBe(1261);
+    expect(netoDeDiferencia(1500, 0, "CLP")).toBe(1500);
   });
 });

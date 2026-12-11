@@ -13,6 +13,7 @@ import {
   NOMBRE_MOVIMIENTO,
   SolicitudBody,
   UsoFuegoBody,
+  errorCalibreFuego,
   erroresCierre,
   erroresSalida,
   mismoCalibre,
@@ -162,10 +163,12 @@ export class MunicionService {
   }
 
   /** 11.17 · cartuchos gastados en la prueba de fuego de un arma (lo llama D11Service al guardar ensayos). */
-  async usarEnPrueba(tx: Tx, req: any, p: { otId: string; armaOtId: string; muestra: string }, body: unknown) {
+  async usarEnPrueba(tx: Tx, req: any, p: { otId: string; armaOtId: string; muestra: string; calibre?: string | null }, body: unknown) {
     const tenantId = tenantDe(req);
     const d = UsoFuegoBody.parse(body);
     const l = await this.lote(tx, tenantId, d.loteId, true);
+    const ec = errorCalibreFuego(l, p.calibre);
+    if (ec) throw new BadRequestException(ec);
     const e = erroresSalida(l, d.cartuchos);
     if (e.length) throw new BadRequestException(e.join(" "));
     await this.mover(tx, {

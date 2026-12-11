@@ -36,6 +36,29 @@ export interface Antecedentes {
   formulario: string;
   /** Teléfono de contacto: el del contacto principal del cliente o el del cliente. */
   contacto: string;
+  /**
+   * MET-01: condiciones ambientales de la MEDICIÓN registradas en los resultados
+   * («21,5 °C / 50 % HR»; si varían, el rango). No son las de recepción.
+   */
+  condiciones: string;
+}
+
+const vacio = (v: unknown) => v === null || v === undefined || v === "" || !Number.isFinite(Number(String(v)));
+
+/** Valor único o rango «mín – máx» de una lista de números, con la unidad. */
+function valorORango(valores: unknown[], decimales: number, unidad: string): string {
+  const n = valores.filter((v) => !vacio(v)).map((v) => Number(String(v)));
+  if (!n.length) return "";
+  const min = Math.min(...n);
+  const max = Math.max(...n);
+  return min === max ? `${fmtNum(min, decimales)} ${unidad}` : `${fmtNum(min, decimales)} – ${fmtNum(max, decimales)} ${unidad}`;
+}
+
+/** MET-01: temperatura y humedad relativa de la medición, tomadas de los resultados. */
+export function condicionesMedicion(resultados: { temperatura?: unknown; humedad?: unknown }[]): string {
+  const t = valorORango(resultados.map((r) => r.temperatura), 1, "°C");
+  const h = valorORango(resultados.map((r) => r.humedad), 1, "% HR");
+  return [t, h].filter(Boolean).join(" / ") || NO_APLICA;
 }
 
 const instante = (v: Date | string | null | undefined): number | null => {
@@ -61,6 +84,7 @@ export function antecedentesInforme(
   fechasEnsayo: (Date | string | null | undefined)[],
   ot: { fechaRecepcion?: Date | string | null } = {},
   cliente: { contactoTelefono?: string | null; telefono?: string | null } | null = null,
+  medicion: { temperatura?: unknown; humedad?: unknown }[] = [],
 ): Antecedentes {
   const recep = muestras.map((m) => m.recepcionadaAt);
   const temperaturas = muestras
@@ -72,6 +96,7 @@ export function antecedentesInforme(
     temperatura: distintos(temperaturas),
     formulario: distintos(muestras.map((m) => m.formularioMuestreo ?? "")),
     contacto: cliente?.contactoTelefono?.trim() || cliente?.telefono?.trim() || NO_APLICA,
+    condiciones: condicionesMedicion(medicion),
   };
 }
 

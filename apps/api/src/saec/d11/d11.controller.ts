@@ -177,6 +177,13 @@ export class D11Controller {
     return this.svc.reemitirConIbis(req, id);
   }
 
+  @Post("certificados/:id/entregar")
+  @RequierePermiso("certificado.entregar")
+  @ApiOperation({ summary: "D11-S03 · Registra la entrega al importador del certificado de un arma ya entregada (p. ej. la versión con IBIS)" })
+  entregarCertificado(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    return this.svc.entregarCertificado(req, id, body);
+  }
+
   /** Sin @RequierePermiso de firma: autoriza la matriz (solo el responsable del paso actual firma). */
   @Post("emisiones/:id/firmar")
   @RequierePermiso("arma.ver")

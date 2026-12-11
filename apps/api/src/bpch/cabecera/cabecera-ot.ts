@@ -305,7 +305,7 @@ export class CabeceraOtService {
       editable: puedeEditar && abierta,
       cabecera,
       vista,
-      faltantesEmision: faltantesParaEmitirInspeccion(vista),
+      faltantesEmision: faltantesParaEmitirInspeccion(vista, { registrada: !!cabecera }),
       sugeridos: { inspectores: asignados.map((a) => iniciales(a.nombre)).join(" · "), procedimientos: PROCEDIMIENTOS_CONTROL },
       // BPCH-48: personas elegibles y el texto libre de registros anteriores (solo lectura).
       inspectoresDisponibles: [

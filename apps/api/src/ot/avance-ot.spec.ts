@@ -182,6 +182,17 @@ describe("Ruta de la OT · laboratorio (recorrido estándar)", () => {
     expect(a.siguiente?.accion).toMatchObject({ pestana: "informe", permisos: ["ot.cerrar"] });
   });
 
+  it("COM-03: entregada pero con la planilla de costos reales sin cerrar: no dice «Lista para cerrar» y le toca al laboratorio", () => {
+    const falta = "Falta la planilla de costos reales de LQC: complétela y ciérrela en «Resultados» › «Planilla de costos reales» de la OT.";
+    const a = calcularAvance(base({
+      ...conMuestra, resultados: res({ aprobados: 3 }), documentos: [doc({ estado: "oficial", entregadoAt: "2026-10-20" })],
+      faltantesCierreQ4: [falta],
+    }));
+    expect(a.etapas.find((e) => e.clave === "cierre")?.detalle).not.toBe("Lista para cerrar");
+    expect(a.siguiente?.texto).toBe(`Antes de cerrar: ${falta}`);
+    expect(a.siguiente?.leToca?.rol).toBe("Jefe de Laboratorio");
+  });
+
   const entregada = { ...conMuestra, resultados: res({ aprobados: 3 }), documentos: [doc({ estado: "oficial", entregadoAt: "2026-10-20" })] };
 
   it("cerrada con factura pendiente: Factura (Finanzas) y línea de cierre", () => {
