@@ -265,7 +265,7 @@ export function passwordTemporal(username = ""): string {
   }
 }
 
-async function hashArgon2(password: string): Promise<string> {
+export async function hashArgon2(password: string): Promise<string> {
   try {
     // import diferido: si el binario nativo de argon2 no carga en este entorno,
     // falla SOLO esta operación (500 explícito) y no el arranque de la API.
