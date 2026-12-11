@@ -155,6 +155,13 @@ export const EntregaBody = z.object({
   entregarCertificados: z.boolean().optional(),
   observaciones: opcional(2000),
 });
+/** D11-S03: entrega del certificado de un arma ya entregada (nueva versión con IBIS). */
+export const EntregaCertificadoBody = z.object({
+  receptorNombre: texto(200).min(2, "Indique quién recibe el certificado."),
+  fecha: fechaDia,
+  medio: opcional(30),
+  observaciones: opcional(500),
+});
 /** Fichero que entrega multer (FileInterceptor, en memoria). */
 export type ArchivoSubido = { buffer: Buffer; originalname?: string; size?: number; mimetype?: string };
 export const CatalogoMarcaBody = z.object({ nombre: texto(160).min(2), pais: opcional(80) });
@@ -1107,7 +1114,7 @@ export class D11Service implements OnModuleInit {
     const ot = await this.otD11(req, a.ot_id);
     this.otAbierta(ot);
     if (a.pendiente_motivo)
-      throw new ConflictException("El arma está pendiente de una nueva resolución (R12): libérela con la nueva resolución antes de registrar ensayos.");
+      throw new ConflictException("El arma está pendiente de una nueva resolución: libérela con la nueva resolución (paso de clasificación del expediente) antes de registrar sus ensayos.");
     if (!a.clase) throw new ConflictException("Primero clasifique el arma y elija su camino (paso 5).");
     const d = EnsayosBody.parse(body ?? {});
     const ensayos = await this.ensayosDe(a.muestra_id);
@@ -1131,8 +1138,13 @@ export class D11Service implements OnModuleInit {
             armaOtId,
           )
         : [{ n: 0 }];
-      if (!usoYaDescontado(fuegoNuevo, Number(previo?.n ?? 0)))
-        await this.prisma.$transaction((tx) => this.municion.usarEnPrueba(tx, req, { otId: a.ot_id, armaOtId, muestra: a.ot_codigo }, d.municion));
+      if (!usoYaDescontado(fuegoNuevo, Number(previo?.n ?? 0))) {
+        // D11-S02: el lote debe ser del calibre del arma.
+        const [info] = await this.armas(a.ot_id, this.prisma, [armaOtId]);
+        await this.prisma.$transaction((tx) =>
+          this.municion.usarEnPrueba(tx, req, { otId: a.ot_id, armaOtId, muestra: a.ot_codigo, calibre: info?.calibre ?? null }, d.municion),
+        );
+      }
     }
     let capturados = 0;
     for (const v of d.valores) {
@@ -1355,7 +1367,11 @@ export class D11Service implements OnModuleInit {
       throw new ConflictException(`El certificado ${c.numero} no está «Pendiente de IBIS» con un registro de IBIS ya asociado: no hay nada que incorporar.`);
     if (c.estado === "en_firma")
       throw new ConflictException(`El certificado ${c.numero} aún está en firma: devuélvalo desde «Ver certificado» y emítalo de nuevo para incorporar el registro de IBIS.`);
-    const modalidad = OT_CERRADA.includes(ot.estado) ? "reemplazo" : "modificacion";
+    if (ot.estado === "anulada") throw new ConflictException(`La OT ${ot.codigo} está anulada: no admite nuevos documentos.`);
+    // D11-S03 (recorrido v6): siempre como modificación, también con la OT cerrada: la nueva versión
+    // conserva el número con su sufijo (000003-1), dentro del rango de la emisión, en vez de tomar
+    // un correlativo nuevo fuera de él.
+    const modalidad = "modificacion" as const;
     const r = await this.render.emitir(c.ot_id, await this.plantillaCertificado(tenantId), tenantId, usuarioDe(req) ?? undefined, {
       reemplazaId: c.id,
       reemision: { modalidad, motivo: "Se incorpora el registro balístico de IBIS, que llegó después de emitir el certificado." },
@@ -1375,6 +1391,44 @@ export class D11Service implements OnModuleInit {
       );
     await this.historial(c.ot_id, tenantId, "d11_reemision_ibis", { anterior: c.numero, nuevo: r.numero, modalidad }, usuarioDe(req));
     return { numero: r.numero, certificadoId: r.certificado.id, expediente: await this.expediente(req, c.ot_id) };
+  }
+
+  /**
+   * D11-S03 (recorrido v6): entrega al importador del certificado de un arma ya
+   * entregada (p. ej. la nueva versión que incorpora IBIS). Va al circuito
+   * general de entrega (certificado.entregar), también con la OT cerrada, y
+   * queda en el historial de la OT y en el del arma.
+   */
+  async entregarCertificado(req: any, certificadoId: string, body: unknown) {
+    const tenantId = tenantDe(req);
+    const d = EntregaCertificadoBody.parse(body ?? {});
+    if (d.fecha > hoyChile()) throw new BadRequestException("La fecha de entrega no puede ser futura.");
+    const [c] = await this.prisma.$queryRawUnsafe<any[]>(
+      `SELECT c.id, c.ot_id, COALESCE(c.numero, c.codigo) AS numero, ca.arma_ot_id, ao.entrega_id, en.numero AS guia
+         FROM certificado c
+         JOIN d11_certificado_arma ca ON ca.certificado_id = c.id
+         JOIN d11_arma_ot ao ON ao.id = ca.arma_ot_id
+         LEFT JOIN d11_entrega en ON en.id = ao.entrega_id
+        WHERE c.id = $1::uuid AND c.tenant_id = $2::uuid AND c.deleted_at IS NULL AND c.tipo_documento = 'CERTIFICADO_ARMA'`,
+      certificadoId,
+      tenantId,
+    );
+    if (!c) throw new NotFoundException("Certificado por arma no encontrado.");
+    await this.otD11(req, c.ot_id);
+    if (!c.entrega_id)
+      throw new ConflictException(`El arma del certificado ${c.numero} aún no se entrega: el certificado se entrega junto con el arma en «Entrega al importador».`);
+    await this.firmas.entregar(
+      c.id,
+      {
+        fecha: new Date(`${d.fecha}T00:00:00Z`),
+        medio: d.medio ?? "mano",
+        destinatario: d.receptorNombre,
+        observacion: d.observaciones?.trim() || `Arma entregada con la guía ${c.guia ?? "—"}`,
+      },
+      req,
+    );
+    await this.historial(c.ot_id, tenantId, "d11_entrega_certificado", { certificado: c.numero, guia: c.guia ?? null }, usuarioDe(req));
+    return { numero: c.numero, expediente: await this.expediente(req, c.ot_id) };
   }
 
   /** F039: certificados por arma que deben reemitirse porque llegó su registro de IBIS (bandeja y aviso al adjuntar). */

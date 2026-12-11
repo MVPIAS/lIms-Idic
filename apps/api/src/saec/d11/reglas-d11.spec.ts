@@ -1,5 +1,6 @@
 import {
   CONFIG_D11_DEFECTO,
+  certificaArmaFueraDeD11,
   avanceD11,
   caminoDe,
   configD11,
@@ -319,5 +320,17 @@ describe("estado del arma y avance del expediente", () => {
     expect(faltantesCierreD11([{ muestra: "M1", entregada: true, prohibida: false }])).toEqual([]);
     expect(faltantesCierreD11([{ muestra: "M2", entregada: false, prohibida: true }])).toEqual([]);
     expect(faltantesCierreD11([{ muestra: "M3", entregada: false, prohibida: false }])[0]).toMatch(/1 arma\(s\).*M3/);
+  });
+});
+
+describe("D11-S01 · «Emitir informe» no certifica armas de la D11", () => {
+  it("bloquea ASTEC (certificado) y el certificado de control en una OT con armas", () => {
+    expect(certificaArmaFueraDeD11({ otTieneArmas: true, tipoDocumento: "INFORME_INSPECCION", tipoPlantilla: "CERTIFICADO", repid: "ASTEC" })).toMatch(/Certificación de armas/);
+    expect(certificaArmaFueraDeD11({ otTieneArmas: true, tipoDocumento: "CERTIFICADO_CONFORMIDAD", repid: "SCCCC" })).toMatch(/Delegación Nº 11/);
+  });
+  it("deja el informe de incumplimiento de armas y las OT sin armas", () => {
+    expect(certificaArmaFueraDeD11({ otTieneArmas: true, tipoDocumento: "INFORME_INCUMPLIMIENTO_ARMA", repid: "D11-INCARM" })).toBeNull();
+    expect(certificaArmaFueraDeD11({ otTieneArmas: false, tipoDocumento: "INFORME_INSPECCION", tipoPlantilla: "CERTIFICADO", repid: "ASTEC" })).toBeNull();
+    expect(certificaArmaFueraDeD11({ otTieneArmas: true, tipoDocumento: "INFORME_TECNICO", tipoPlantilla: "I.TECNICO", repid: "IT" })).toBeNull();
   });
 });

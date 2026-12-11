@@ -13,6 +13,7 @@ import {
   ESTADOS_CODIFICACION,
   LISTADOS_CODIFICACION,
   errorCambioEstadoCodificacion,
+  errorCertificadoDeOtroProducto,
   erroresInscripcion,
   normalizarCnc,
 } from "../comun/reglas-bpch";
@@ -541,9 +542,9 @@ export class CodificacionService {
     let certificadoId: string | null = null;
     const certNumero = dto.certificadoNumero?.trim() || null;
     if (reactiva && certNumero) {
-      const c = await this.prisma.$queryRawUnsafe<{ id: string; estado: string; clienteId: string | null }[]>(
+      const c = await this.prisma.$queryRawUnsafe<{ id: string; estado: string; clienteId: string | null; otId: string | null }[]>(
         // BPCH-19: el informe de inspección y el de incumplimiento pueden repetir el número del certificado.
-        `SELECT id, estado, (SELECT o.cliente_id FROM orden_trabajo o WHERE o.id = certificado.ot_id) AS "clienteId"
+        `SELECT id, estado, ot_id AS "otId", (SELECT o.cliente_id FROM orden_trabajo o WHERE o.id = certificado.ot_id) AS "clienteId"
            FROM certificado WHERE tenant_id = $1::uuid AND (numero = $2 OR codigo = $2) AND deleted_at IS NULL
             AND COALESCE(tipo_documento, '') NOT IN ('INFORME_INSPECCION', 'INFORME_INCUMPLIMIENTO')
           ORDER BY (estado IN ('oficial','emitido')) DESC, created_at DESC LIMIT 1`,
@@ -554,6 +555,30 @@ export class CodificacionService {
         throw new ConflictException(`El certificado ${certNumero} está ${c[0].estado}: la reactivación exige un certificado vigente.`);
       if (c[0]?.clienteId && actual.clienteId && c[0].clienteId !== actual.clienteId)
         throw new ConflictException(`El certificado ${certNumero} es de otro cliente: la reactivación exige un certificado del titular de este producto.`);
+      // BPCHB-05: el certificado debe ser de este producto (mismo código o OT ligada a la codificación).
+      if (c[0]) {
+        const otId = c[0].otId;
+        const [enlace] = otId
+          ? await this.prisma.$queryRawUnsafe<{ ligado: boolean; cncs: string[] | null }[]>(
+              `SELECT (EXISTS (SELECT 1 FROM bpch_internacion_item i JOIN bpch_internacion n ON n.id = i.internacion_id
+                                WHERE n.ot_id = $1::uuid AND i.codificacion_id = $2::uuid)
+                       OR EXISTS (SELECT 1 FROM bpch_reinspeccion r WHERE r.ot_id = $1::uuid AND r.codificacion_id = $2::uuid)) AS ligado,
+                      ARRAY(SELECT cnc_dgmn FROM bpch_cabecera_ot WHERE ot_id = $1::uuid
+                            UNION SELECT i.cnc_dgmn FROM bpch_internacion_item i JOIN bpch_internacion n ON n.id = i.internacion_id WHERE n.ot_id = $1::uuid
+                            UNION SELECT r.cnc_dgmn FROM bpch_reinspeccion r WHERE r.ot_id = $1::uuid) AS cncs`,
+              otId,
+              id,
+            )
+          : [{ ligado: false, cncs: [] }];
+        const otro = errorCertificadoDeOtroProducto({
+          certificado: certNumero,
+          cncProducto: actual.cnc,
+          enLims: true,
+          ligadoACodificacion: !!enlace?.ligado,
+          cncsDelCertificado: enlace?.cncs ?? [],
+        });
+        if (otro) throw new ConflictException(otro);
+      }
       certificadoId = c[0]?.id ?? null;
     }
     await this.prisma.$transaction(async (tx) => {

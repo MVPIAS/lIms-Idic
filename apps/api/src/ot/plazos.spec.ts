@@ -2,6 +2,7 @@ import {
   caminoEstadosOt,
   diaDe,
   faltantesParaCerrar,
+  nombreTipoSiRepetido,
   fechaCompromisoHabil,
   fechaCompromisoDesdePlazo,
   hoyCl,
@@ -138,5 +139,29 @@ describe("faltantesParaCerrar · certificado de calibración en borrador (Metrol
     const f = faltantesParaCerrar({ estado: "en_analisis", documentos: [{ numero: "CAL-2026-0001", estado: "borrador", entregadoAt: null }], resultadosNoAprobados: 0 });
     expect(f).toContain("La OT no tiene informes ni certificados emitidos.");
     expect(f.join(" ")).toMatch(/CAL-2026-0001 está en elaboración/);
+  });
+});
+
+describe("BPA-05 · dos documentos con el mismo número", () => {
+  const nombres = { INFORME_INSPECCION: "Certificado de control (informe de inspección)", CERTIFICADO_CONFORMIDAD: "Certificado de conformidad" };
+  const docs = [
+    { numero: "3000/P66/00009/000001", estado: "oficial", tipoDocumento: "INFORME_INSPECCION" },
+    { numero: "3000/P66/00009/000001", estado: "oficial", tipoDocumento: "CERTIFICADO_CONFORMIDAD" },
+    { numero: "IE-1", estado: "oficial", tipoDocumento: "INFORME_ENSAYO" },
+  ];
+  it("nombra el tipo solo si el número se repite", () => {
+    expect(nombreTipoSiRepetido(docs, docs[1], nombres)).toBe("Certificado de conformidad");
+    expect(nombreTipoSiRepetido(docs, docs[2], nombres)).toBeNull();
+  });
+  it("cada línea de «falta registrar su entrega» dice el tipo", () => {
+    const f = faltantesParaCerrar({
+      estado: "finalizada",
+      resultadosNoAprobados: 0,
+      documentos: docs.slice(0, 2).map((d) => ({ ...d, entregadoAt: null, tipoNombre: nombreTipoSiRepetido(docs, d, nombres) })),
+    });
+    expect(f).toEqual([
+      "El documento 3000/P66/00009/000001, Certificado de control (informe de inspección), es oficial pero falta registrar su entrega al cliente.",
+      "El documento 3000/P66/00009/000001, Certificado de conformidad, es oficial pero falta registrar su entrega al cliente.",
+    ]);
   });
 });

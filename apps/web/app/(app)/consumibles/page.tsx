@@ -397,9 +397,9 @@ export default function ConsumiblesPage() {
     if (!detalle) return;
     const v: Record<string, string> = {};
     if (String(mf.cantidad).trim() === "" || !esNumero(String(mf.cantidad)) || Number(mf.cantidad) === 0) {
-      v.cantidad = "Indica una cantidad numérica distinta de 0.";
+      v.cantidad = "Indique una cantidad numérica distinta de 0.";
     }
-    if (mf.tipo !== "consumo" && !mf.loteId) v.loteId = "Selecciona el lote para entradas y ajustes.";
+    if (mf.tipo !== "consumo" && !mf.loteId) v.loteId = "Seleccione el lote para entradas y ajustes.";
     setErrsMov(v);
     if (Object.keys(v).length) return;
     try {

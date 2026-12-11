@@ -1303,9 +1303,32 @@ export class MetrologiaController implements OnModuleInit {
     return this.firmar(id, req);
   }
 
+  /**
+   * MET-02: descarta el borrador de una reemisión que no se va a enviar (p. ej. creado por
+   * quien no puede enviarlo). Solo borrador de reemisión, por su autor o quien emite; queda
+   * anotado en la calibración original y el certificado vigente no cambia.
+   */
+  @Post("calibraciones/:id/descartar-reemision")
+  @RequierePermiso("metrologia.crear")
+  async descartarReemision(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
+    const { motivo } = MotivoSchema.parse(body ?? {});
+    const cal = await this.detalleCtx(id, req);
+    if (estadoDe(cal.estado) !== "borrador" || !cal.reemplaza_id)
+      throw new ConflictException("Solo se descarta el borrador de una reemisión (modificación o reemplazo) que no se ha enviado.");
+    if (!(cal.es_mio || tiene(req, "metrologia.emitir")))
+      throw new ForbiddenException("Solo quien elaboró la reemisión o quien emite certificados puede descartarla.");
+    await prisma.$transaction(async (tx) => {
+      await tx.$executeRawUnsafe(`UPDATE met_calibracion SET deleted_at = now() WHERE id = $1::uuid AND deleted_at IS NULL`, id);
+      await this.evento(tx, id, "DESCARTE", "borrador", "borrador", req, `Reemisión descartada: ${motivo}`);
+      await this.evento(tx, cal.reemplaza_id, "REEMISION", "emitida", "emitida", req, `Reemisión ${cal.codigo} descartada: ${motivo}`);
+    });
+    return { ok: true, original: cal.reemplaza_id };
+  }
+
   /** Reemite un certificado emitido: crea un borrador nuevo que, al emitirse, lo reemplaza (C3). */
   @Post("calibraciones/:id/reemitir")
-  @RequierePermiso("metrologia.emitir")
+  // MET-02: la elabora quien firma «Elabora» en la matriz (metrólogo) o quien emite; lo decide motivoRechazo.
+  @RequierePermiso("metrologia.crear")
   async reemitir(@Param("id", ParseUUIDPipe) id: string, @Body() body: unknown, @Req() req: any) {
     const { motivo, modalidad } = ReemisionSchema.parse(body ?? {});
     const t = tenantId(req);
@@ -1689,6 +1712,7 @@ export class MetrologiaController implements OnModuleInit {
         ultimoPaso: c.pasos ? c.ultimo : true,
         habilitacion: e === "borrador" && yo ? motivoHabilitacion(registro, yo, cal.laboratorio ?? null, cal.magnitud) : null,
         reemisionEnCurso: !!cal.reemision_en_curso,
+        elaboraPaso: !!c.pasos?.some((p) => p.accion === "ELABORA" && p.responsables.some((r) => r.usuarioId === yo)),
         tienePatron: cal.patrones === undefined ? undefined : Array.isArray(cal.patrones) && cal.patrones.length > 0,
       };
       out.push({

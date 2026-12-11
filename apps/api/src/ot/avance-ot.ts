@@ -19,7 +19,8 @@
  * la asignación y el análisis va la etapa «Preparación del trabajo» (frente r2a).
  */
 import { generoDocumentoTrabajo } from "../formularios/trabajo";
-import { faltantesParaCerrar } from "./plazos";
+import { faltantesParaCerrar, nombreTipoSiRepetido } from "./plazos";
+import { NOMBRE_TIPO_DOCUMENTO } from "../plantilla-render/reglas-emision";
 import { condicionFinal, TEXTO_CONDICION } from "../bpch/comun/reglas-bpch";
 import { pasosTerreno } from "../terreno/reglas-terreno";
 import {
@@ -191,6 +192,8 @@ export interface HechosOt {
   exigeDevolucion?: boolean;
   /** metrologia_ficha.no_apto_exige_documento (D04-31: lo exigen el cierre técnico y el final). */
   noAptoExigeDocumento?: boolean;
+  /** COM-03: planilla de costos reales y tres cierres que exige el cierre (cierre-q4.datos › faltantesCierreQ4De). */
+  faltantesCierreQ4?: string[];
   internacion?: {
     id: string;
     numero: string;
@@ -489,7 +492,10 @@ function etapaCierre(h: HechosOt): { etapa: Etapa; paso: Omit<SiguientePaso, "et
         ...faltantesParaCerrar({
           estado: h.estado,
           documentos: [
-            ...h.documentos.map((d) => ({ numero: d.numero, estado: d.estado, entregadoAt: d.entregadoAt })),
+            ...h.documentos.map((d) => ({
+              numero: d.numero, estado: d.estado, entregadoAt: d.entregadoAt,
+              tipoNombre: nombreTipoSiRepetido(h.documentos, d, NOMBRE_TIPO_DOCUMENTO),
+            })),
             ...documentosDeMetrologia(calsOt(h), h.documentosNoCalibrables ?? []),
           ],
           resultadosNoAprobados: h.resultados.total - h.resultados.aprobados,
@@ -499,12 +505,17 @@ function etapaCierre(h: HechosOt): { etapa: Etapa; paso: Omit<SiguientePaso, "et
         ...faltantesMetrologia(h.instrumentos ?? [], calsOt(h), h.documentosNoCalibrables ?? [], {
           exigeDevolucion: h.exigeDevolucion ?? true, noAptoExigeDocumento: h.noAptoExigeDocumento ?? false,
         }),
+        // COM-03: lo mismo que bloquea «Cerrar OT» en «Informe y cierre».
+        ...(h.faltantesCierreQ4 ?? []),
       ];
+  const soloPlanilla = faltan.length > 0 && faltan.every((f) => /planilla de costos reales/i.test(f));
   return {
     etapa: etapa("cierre", "Cierre de la OT", cerrada ? "hecho" : "pendiente", cerrada ? "Cerrada" : faltan.length ? null : "Lista para cerrar"),
     paso: {
       texto: faltan.length ? `Antes de cerrar: ${faltan.join(" ")}` : "Cerrar la OT: todo está aprobado, oficial y entregado",
-      leToca: { rol: "Planificación y Control", unidad: null, personas: [] },
+      leToca: soloPlanilla
+        ? { rol: "Jefe de Laboratorio", unidad: lab(h), personas: [] }
+        : { rol: "Planificación y Control", unidad: null, personas: [] },
       accion: { texto: "Ir a Informe y cierre", pestana: "informe", permisos: ["ot.cerrar"] },
     },
   };
@@ -534,12 +545,12 @@ function pasoFactura(h: HechosOt, clave: string): Omit<SiguientePaso, "etapa"> {
   if (clave === "factura")
     return {
       texto: f ? `Emitir la factura ${f.numero} con su folio` : "Crear la factura de la OT cerrada",
-      leToca: { rol: "Finanzas", unidad: null, personas: [] },
+      leToca: { rol: "Facturación", unidad: null, personas: [] },
       accion: { texto: "Ir a Facturas", ruta: "/facturas", permisos: ["factura.emitir"] },
     };
   return {
     texto: `Registrar el pago de la factura ${f?.numero ?? ""}`.trim(),
-    leToca: { rol: "Finanzas", unidad: null, personas: [] },
+    leToca: { rol: "Facturación", unidad: null, personas: [] },
     accion: { texto: "Ir a Facturas", ruta: "/facturas", permisos: ["factura.cobrar"] },
   };
 }

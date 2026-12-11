@@ -23,7 +23,7 @@ import { pedir, ESTADOS_VIGENTES, porVencer } from "./_components/comercial";
 import { EstadoChip, FirmaChip, accionesDe } from "./_components/Detalle";
 import { DialogoAceptacion, DialogoAnulacion } from "./_components/Dialogos";
 
-type Filtro = "todas" | "abierta" | "porVencer" | "enFirma" | "aceptada" | "anulada" | "expirada" | "historico" | "precot";
+type Filtro = "todas" | "abierta" | "porVencer" | "enFirma" | "enRevision" | "aceptada" | "anulada" | "expirada" | "historico" | "precot";
 const FILTROS_URL: Filtro[] = ["abierta", "aceptada", "anulada", "expirada", "historico"];
 const FIRMAS = ["revision", "pendiente", "firmada", "devuelta", "sin_firma"];
 const TEXTO_FIRMA: Record<string, string> = {
@@ -71,6 +71,8 @@ export default function CotizacionesPage() {
       if (q.trim()) p.set("q", q.trim());
       if (filtro === "porVencer") p.set("porVencer", "1");
       else if (filtro === "enFirma") { p.set("estado", "abierta"); p.set("firma", "pendiente"); }
+      // COM-12: en revisión del Jefe de Ventas.
+      else if (filtro === "enRevision") p.set("firma", "revision");
       // Reunión 10: pre-cotizaciones (valores referenciales, sin ensayos ni OT).
       else if (filtro === "precot") p.set("tipoDocumento", "precotizacion");
       else if (filtro !== "todas") p.set("estado", filtro);
@@ -127,17 +129,19 @@ export default function CotizacionesPage() {
 
   const conteo = (f: Filtro) => {
     // porVencer y enFirma no son estados: no suman en «Todas» ni en «Histórico».
-    const todos = Object.entries(conteos).filter(([e]) => e !== "porVencer" && e !== "enFirma" && e !== "precotizaciones");
+    const todos = Object.entries(conteos).filter(([e]) => e !== "porVencer" && e !== "enFirma" && e !== "enRevision" && e !== "precotizaciones");
     if (f === "precot") return conteos.precotizaciones ?? null;
     if (f === "todas") return todos.reduce((a, [, n]) => a + n, 0);
     if (f === "historico") return todos.filter(([e]) => esHistorico(e)).reduce((a, [, n]) => a + n, 0);
     if (f === "enFirma") return conteos.enFirma ?? null;
+    if (f === "enRevision") return conteos.enRevision ?? null;
     return conteos[f] ?? 0;
   };
 
   const chips: { f: Filtro; l: string }[] = [
     { f: "todas", l: "Todas" },
     { f: "abierta", l: "Abiertas" },
+    { f: "enRevision", l: "En revisión" },
     { f: "enFirma", l: "En firma" },
     { f: "porVencer", l: "Por vencer (7 días)" },
     { f: "aceptada", l: "Aceptadas" },

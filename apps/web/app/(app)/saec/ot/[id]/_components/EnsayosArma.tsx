@@ -16,8 +16,13 @@ import { EVENTO_CUSTODIA, PILL_ETAPA, pedir, type EnsayoFicha, type ExpedienteD1
 
 type Valor = { valor?: string; atributo?: "cumple" | "no_cumple" };
 
+/** Mismo criterio que la API (saec/d11/municion.ts): sin distinguir mayúsculas ni espacios. */
+const mismoCalibre = (a: string, b: string) => String(a ?? "").replace(/\s+/g, "").toUpperCase() === String(b ?? "").replace(/\s+/g, "").toUpperCase();
+
 export default function EnsayosArma({ d, onCambio }: { d: ExpedienteD11; onCambio: () => void }) {
-  const conEnsayos = d.armas.filter((a) => a.clase && a.ensayos > 0);
+  // D11-S06: el arma pendiente de una nueva resolución no se ofrece para ensayos hasta liberarla.
+  const conEnsayos = d.armas.filter((a) => a.clase && a.ensayos > 0 && !a.pendiente);
+  const enEspera = d.armas.filter((a) => a.clase && a.ensayos > 0 && a.pendiente);
   const [armaId, setArmaId] = useState<string>(() => (conEnsayos.find((a) => a.pendientes > 0) ?? conEnsayos[0])?.id ?? "");
   const [f, setF] = useState<FichaArma | null>(null);
   const [vals, setVals] = useState<Record<string, Valor>>({});
@@ -41,8 +46,12 @@ export default function EnsayosArma({ d, onCambio }: { d: ExpedienteD11; onCambi
     cargar();
   }, [cargar]);
   useEffect(() => {
-    if (f?.fuego?.requiere) pedir<any[]>("GET", "/d11/municion/lotes").then((l) => setLotes(l.filter((x) => x.activo && x.saldo > 0))).catch(() => setLotes([]));
-  }, [f?.fuego?.requiere]);
+    // D11-S02: solo lotes del calibre del arma (la API rechaza otro calibre).
+    if (f?.fuego?.requiere)
+      pedir<any[]>("GET", "/d11/municion/lotes")
+        .then((l) => setLotes(l.filter((x) => x.activo && x.saldo > 0 && (!f.calibre || mismoCalibre(x.calibre, f.calibre)))))
+        .catch(() => setLotes([]));
+  }, [f?.fuego?.requiere, f?.calibre]);
 
   const grupos = useMemo(() => {
     const m = new Map<string, EnsayoFicha[]>();
@@ -50,7 +59,14 @@ export default function EnsayosArma({ d, onCambio }: { d: ExpedienteD11; onCambi
     return [...m.entries()];
   }, [f]);
 
-  if (!conEnsayos.length) return <div className="alert info">Primero clasifique las armas y elija su camino (paso 5): ahí se cargan sus ensayos.</div>;
+  if (!conEnsayos.length)
+    return (
+      <div className="alert info">
+        {enEspera.length
+          ? `Las armas con ensayos están pendientes de una nueva resolución (${enEspera.map((a) => a.muestra).join(", ")}): libérelas con la nueva resolución para registrar sus ensayos.`
+          : "Primero clasifique las armas y elija su camino (paso 5): ahí se cargan sus ensayos."}
+      </div>
+    );
 
   const tocado = (e: EnsayoFicha) => {
     const v = vals[e.resultadoId];
@@ -195,6 +211,7 @@ export default function EnsayosArma({ d, onCambio }: { d: ExpedienteD11; onCambi
                       <option value="">Elija…</option>
                       {lotes.map((l) => <option key={l.id} value={l.id}>{l.lote} · {l.calibre} ({l.saldo} disponibles)</option>)}
                     </select>
+                    {f.calibre && !lotes.length && <small className="hint">No hay lotes activos con saldo del calibre {f.calibre}: regístrelo en «Munición de prueba».</small>}
                   </div>
                   <div className="field">
                     <label htmlFor="en-cart">Cartuchos usados <span className="req">*</span></label>

@@ -66,7 +66,7 @@ describe("Revisión de la cotización · ruta y siguiente paso", () => {
     expect(r.etapas.map((e) => e.clave)).toEqual(["elaboracion", "costeo", "vb", "revision", "firma", "envio", "aceptacion"]);
     expect(r.etapaActual).toBe("revision");
     expect(r.siguiente?.texto).toMatch(/enviar a revisión del Jefe de Ventas/);
-    expect(r.siguiente?.leToca?.rol).toBe("Ejecutivo de Ventas");
+    expect(r.siguiente?.leToca?.rol).toBe("Analista de Ventas");
   });
 
   it("en revisión le toca al Jefe de Ventas: «Revisar la cotización»", () => {

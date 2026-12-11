@@ -72,6 +72,7 @@ export class FacturaService extends BaseCrudService {
         estado: dto.estado ?? "emitida",
         origen: dto.origen ?? "sistema",
         tipoDocumento: dto.tipoDocumento ?? "factura",
+        ...(dto.fechaEmision ? { fechaEmision: new Date(`${dto.fechaEmision}T00:00:00Z`) } : {}),
         lineas: { create: lineas },
       },
       include: { lineas: true },
@@ -427,6 +428,14 @@ const FacturaCreate = z.object({
   origen: z.string().max(20).optional(),
   // COM-30: factura o boleta (asistencia técnica de la Delegación 11).
   tipoDocumento: z.enum(TIPOS_DOCUMENTO).default("factura"),
+  // COM-06 (recorrido v6): fecha de emisión real de una factura emitida antes (p. ej. deudas que se
+  // traspasan). Sin ella, la del día. La mora se cuenta desde esta fecha.
+  fechaEmision: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "La fecha de emisión va como AAAA-MM-DD")
+    .refine((f) => !Number.isNaN(Date.parse(`${f}T00:00:00Z`)), "La fecha de emisión no es válida")
+    .refine((f) => f <= hoyChile(), "La fecha de emisión no puede ser posterior a hoy")
+    .optional(),
   lineas: z.array(LineaFacturaDto).min(1).refine(totalDentroDeRango, { message: MENSAJE_MONTO_MAXIMO }),
 });
 const FacturaEmitir = z.object({

@@ -1,10 +1,12 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from "@nestjs/common";
+import { puedeExcepcionBateria } from "./bateria";
 import { PrismaService } from "../../common/prisma.service";
 import { DEV_TENANT } from "../../common/base-crud.service";
 import { AlcanceService } from "../../rbac/alcance.service";
 import { descendientes } from "../../rbac/alcance";
 import { RegistroMuestrasService } from "../../flujo-real/flujo-real.module";
 import { CENTROS_REPARTO_TASA, condicionFinal, REPARTO_TASA_POR_DEFECTO, TEXTO_CONDICION, type CentroRepartoTasa } from "./reglas-bpch";
+import { REPIDS_CERTIFICADO_CONTROL, certificadoControlCanonico, type PlantillaFila } from "./plantillas-aplicables";
 import { cambiaInspeccion, erroresInspectores, exigeInspectores, iniciales, SQL_INSPECTORES_UNIDAD, type PrevioInspeccion } from "../cabecera/reglas-cabecera";
 
 /** Cliente con el que se escribe: el servicio o la transacción en curso. */
@@ -46,6 +48,11 @@ export class BpchComunService {
     private readonly alcance: AlcanceService,
     private readonly registro: RegistroMuestrasService,
   ) {}
+
+  /** Excepción a la batería: Jefe de sucursal en su unidad o jefatura SCC/BPCH (bateria.ts). */
+  puedeExcepcionBateria(req: any, unidadId: string | null) {
+    return puedeExcepcionBateria(this.alcance, req, unidadId);
+  }
 
   /** Parámetros BPCH (Administración › Parámetros del sistema). */
   async parametros(tenantId: string) {
@@ -252,6 +259,19 @@ export class BpchComunService {
     const out: Record<string, { id: string; repid: string; nombre: string }[]> = {};
     for (const [tipo, lista] of Object.entries(PLANTILLAS_BPCH))
       out[tipo] = (lista as readonly string[]).flatMap((r) => filas.filter((f) => f.repid === r));
+    // BPCHB-02: el certificado de control con el formato de las sucursales (PL-07) va primero
+    // (una sola de sus variantes, todas con el mismo formato); el Anexo 04-02 (SCCII) sigue disponible.
+    const cc = certificadoControlCanonico(
+      await this.prisma.$queryRawUnsafe<PlantillaFila[]>(
+        `SELECT p.id, p.repid, p.nombre, p.tipo,
+                (SELECT count(*) FROM certificado c WHERE c.plantilla_id = p.id AND c.deleted_at IS NULL)::int AS usos
+           FROM plantilla_informe p
+          WHERE p.tenant_id = $1::uuid AND p.deleted_at IS NULL AND p.activo AND p.tipo = 'CERTIFICADO' AND p.repid = ANY($2::text[])`,
+        tenantId,
+        [...REPIDS_CERTIFICADO_CONTROL],
+      ),
+    );
+    if (cc) out.INFORME_INSPECCION = [{ id: cc.id, repid: String(cc.repid ?? ""), nombre: `Certificado de control (formato de las sucursales) · ${cc.nombre ?? cc.repid}` }, ...out.INFORME_INSPECCION];
     return out;
   }
 

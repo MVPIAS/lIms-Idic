@@ -349,7 +349,7 @@ export interface RutaCotizacion {
 }
 
 const et = (clave: string, titulo: string, estado: EstadoEtapa, detalle?: string | null): Etapa => ({ clave, titulo, estado, detalle: detalle ?? null });
-const EJECUTIVO: LeToca = { rol: "Ejecutivo de Ventas", unidad: "SVT", personas: [] };
+const EJECUTIVO: LeToca = { rol: "Analista de Ventas", unidad: "SVT", personas: [] };
 
 export function calcularRutaCotizacion(h: HechosCotizacion, cfg: ConfigCircuito): RutaCotizacion {
   const avisos: string[] = [];
@@ -393,7 +393,7 @@ export function calcularRutaCotizacion(h: HechosCotizacion, cfg: ConfigCircuito)
   // 4a · Revisión del Jefe de Ventas (paso REVISA de la matriz)
   const devueltaRevision = h.firmaEstado === "devuelta" && h.devueltaEn === "revision";
   const conRevision = !historica && (!!h.revision || h.firmaEstado === "revision" || !!h.revisionResultado || devueltaRevision);
-  const TIT_REV = "Revisión del Jefe de Sección Ventas";
+  const TIT_REV = "Revisión del Jefe de Ventas";
   const revision: Etapa | null = !conRevision
     ? null
     : h.firmaEstado === "revision"

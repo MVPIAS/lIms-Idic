@@ -39,6 +39,12 @@ const PESTANAS: [PestanaCot, string][] = [
   ["bitacora", "Bitácora"],
 ];
 
+/** COM-04: el motivo con un solo punto final (el usuario a veces ya lo escribe con punto). */
+const conPunto = (t: string | null | undefined) => {
+  const x = String(t ?? "").trim();
+  return x ? (/[.!?…]$/.test(x) ? x : `${x}.`) : "";
+};
+
 export default function FichaCotizacionPage() {
   const { id } = useParams<{ id: string }>();
   const sp = useSearchParams();
@@ -248,7 +254,7 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
     : k.revisionResultado === "sin_revisor" && k.firmaEstado ? <>sin revisor asignado · pasó directo a firma</>
     : !revisores.length ? <>sin revisor asignado en la matriz · pasará directo a firma</>
     : <>pendiente de envío · {revisores.join(", ")}</>;
-  const textoEnviar = revisores.length ? "Enviar a revisión → Jefe Sección Ventas" : "Enviar a firma → Jefe DCO";
+  const textoEnviar = revisores.length ? "Enviar a revisión → Jefe de Ventas" : "Enviar a firma → Jefe DCO";
   const pasoFirma = k.firmaEstado === "firmada"
     ? <>✓ {k.firmadaPorNombre} · {fechaHora(k.firmadaAt)}</>
     : k.firmaEstado === "pendiente" ? <>en firma · {c.firmantes.join(", ") || "sin Jefe DCO asignado"}</>
@@ -260,7 +266,7 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
     <div>
       {!historica && (
         <ol aria-label="Circuito de firmas (matriz COTIZACION)" style={{ listStyle: "none", padding: 0, margin: "0 0 10px", display: "flex", gap: 18, flexWrap: "wrap", fontSize: 13 }}>
-          <li><b>1 · Elabora</b> (Ejecutivo de Ventas): ✓ {k.ejecutivoNombre ?? "—"}</li>
+          <li><b>1 · Elabora</b> (Analista de Ventas): ✓ {k.ejecutivoNombre ?? "—"}</li>
           {conRevision && <li><b>2 · Revisa</b> (Jefe de Ventas): {pasoRevision}</li>}
           <li><b>{conRevision ? 3 : 2} · Firma</b> (Jefe del Departamento Comercial): {pasoFirma}</li>
         </ol>
@@ -278,8 +284,8 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
         <div className="alert info" role="status"><b>Revisar la cotización.</b> Revise la vista previa: si está conforme, apruebe la revisión y pasa a firma del Jefe DCO; si no, devuélvala al ejecutivo con sus observaciones.</div>
       )}
       {k.revisionComentario && k.revisionResultado === "aprobada" && <div className="alert info">Observaciones de la revisión: {k.revisionComentario}</div>}
-      {devueltaRevision && <div className="alert warn">Devuelta por el Jefe de Ventas: {k.firmaDevueltaMotivo}. Corrija en «Datos» y vuelva a enviarla a revisión.</div>}
-      {k.firmaEstado === "devuelta" && !devueltaRevision && <div className="alert warn">Devuelta por el Jefe DCO: {k.firmaDevueltaMotivo}. {k.estado === "aceptada" ? "Si hay que corregir valores, pida una nueva reapertura; si no, vuelva a enviarla a firma." : "Corrija en «Datos» y vuelva a enviarla a firma."}</div>}
+      {devueltaRevision && <div className="alert warn">Devuelta por el Jefe de Ventas: {conPunto(k.firmaDevueltaMotivo)} Corrija en «Datos» y vuelva a enviarla a revisión.</div>}
+      {k.firmaEstado === "devuelta" && !devueltaRevision && <div className="alert warn">Devuelta por el Jefe DCO: {conPunto(k.firmaDevueltaMotivo)} {k.estado === "aceptada" ? "Si hay que corregir valores, pida una nueva reapertura; si no, vuelva a enviarla a firma." : "Corrija en «Datos» y vuelva a enviarla a firma."}</div>}
       {!historica && c.faltantesFirma.length > 0 && k.firmaEstado !== "pendiente" && k.firmaEstado !== "firmada" && k.firmaEstado !== "revision" && (
         <div className="alert warn">
           Antes de enviar a firma:
@@ -322,7 +328,7 @@ function DocumentoYFirma({ c, onHecho, onError }: { c: Circuito; onHecho: (m: st
       {devolviendoRev && (
         <Panel titulo={`Devolver la cotización ${k.codigo} con observaciones`} onCerrar={() => setDevolviendoRev(false)} ancho={480}>
           <div className="field">
-            <label htmlFor="rev-obs">Observaciones para el ejecutivo <span className="req">*</span></label>
+            <label htmlFor="rev-obs">Observaciones para el analista de ventas <span className="req">*</span></label>
             <textarea id="rev-obs" rows={3} maxLength={1000} value={observaciones} onChange={(e) => setObservaciones(e.target.value)} />
           </div>
           <div className="toolbar" style={{ marginTop: 12 }}>
@@ -526,10 +532,13 @@ function Bitacora({ c }: { c: Circuito }) {
             <td>{e.usuarioNombre ?? "—"}</td>
             <td>{TEXTO_EVENTO[e.accion] ?? e.accion}{e.unidadCodigo ? ` · ${e.unidadCodigo}` : ""}{e.solicitudNumero ? ` (${e.solicitudNumero})` : ""}</td>
             <td>
-              {e.accion === "enviada_a_revision" && e.detalle?.revisores?.length ? `Revisa: ${e.detalle.revisores.join(", ")} · ` : ""}
-              {e.accion === "revision_aprobada" && e.detalle?.autoRevision ? "Revisó quien elaboró la cotización (también es revisor en la matriz) · " : ""}
-              {e.accion === "modificacion" && e.detalle?.version ? `Versión ${e.detalle.version} (antes ${e.detalle.firmaEstadoAnterior === "firmada" ? "firmada" : "en firma"}) · ` : ""}
-              {e.comentario ?? (e.detalle?.medio ? medios.texto(e.detalle.medio) : "")}
+              {/* COM-04: las partes se unen con « · » solo entre las que existen (sin punto colgando). */}
+              {[
+                e.accion === "enviada_a_revision" && e.detalle?.revisores?.length ? `Revisa: ${e.detalle.revisores.join(", ")}` : "",
+                e.accion === "revision_aprobada" && e.detalle?.autoRevision ? "Revisó quien elaboró la cotización (también es revisor en la matriz)" : "",
+                e.accion === "modificacion" && e.detalle?.version ? `Versión ${e.detalle.version} (antes ${e.detalle.firmaEstadoAnterior === "firmada" ? "firmada" : "en firma"})` : "",
+                e.comentario ?? (e.detalle?.medio ? medios.texto(e.detalle.medio) : ""),
+              ].filter(Boolean).join(" · ")}
               {e.detalle?.otId ? (
                 <>{e.detalle?.numero ? `${e.detalle.numero} · ` : ""}OT <Link href={`/ot/${e.detalle.otId}` as any} className="codigo" style={{ textDecoration: "underline" }}>{e.detalle.otCodigo}</Link></>
               ) : null}

@@ -125,6 +125,7 @@ describe("Antecedentes del informe (muestreo, recepción, análisis, temperatura
       temperatura: "3,8 °C",
       formulario: "FORM-PRUEBA-01",
       contacto: "221234567",
+      condiciones: "No aplica",
     });
   });
   it("sin datos imprime «No aplica» y la recepción cae en la fecha de la OT", () => {
@@ -150,5 +151,21 @@ describe("Antecedentes del informe (muestreo, recepción, análisis, temperatura
     ]);
     expect(datosRecepcionInforme({ fechaTomaMuestra: toma })).toEqual([{ etiqueta: "Fecha y hora de toma de muestra", valor: "07-09-2026 11:09" }]);
     expect(datosRecepcionInforme({})).toEqual([]);
+  });
+});
+
+describe("MET-01 · condiciones de la medición", () => {
+  const { condicionesMedicion, antecedentesInforme: ant } = require("./antecedentes-informe");
+  it("toma temperatura y humedad de los resultados", () => {
+    expect(condicionesMedicion([{ temperatura: "21.5", humedad: "50" }, { temperatura: 21.5, humedad: 50 }])).toBe("21,5 °C / 50 % HR");
+  });
+  it("si varían, el rango", () => {
+    expect(condicionesMedicion([{ temperatura: 20, humedad: 45 }, { temperatura: 22, humedad: 55.5 }])).toBe("20 – 22 °C / 45 – 55,5 % HR");
+  });
+  it("sin datos, «No aplica»; no usa la temperatura de recepción", () => {
+    expect(condicionesMedicion([{ temperatura: null, humedad: "" }])).toBe("No aplica");
+    const a = ant([{ temperaturaRecepcion: 4 } as any], [], {}, null, [{ temperatura: 21.5, humedad: 50 }]);
+    expect(a.temperatura).toBe("4 °C");
+    expect(a.condiciones).toBe("21,5 °C / 50 % HR");
   });
 });

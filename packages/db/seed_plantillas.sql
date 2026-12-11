@@ -98,7 +98,7 @@ FROM tenant t, (VALUES
   ('IVC01','I.V.C. MODELO A','IVC','individual','Plantillas_Informes/Formatos/IVC/'),
   ('IVC01','Certificado IVC','IVC','individual','Plantillas_Informes/Formatos/IVC/'),
   ('IVC2O','I.V.C. Original 2','IVC','individual','Plantillas_Informes/Formatos/IVC/'),
-  ('IVCOR','Informe de Verifcación de Calidad','IVC','individual','Plantillas_Informes/Formatos/IVC/'),
+  ('IVCOR','Informe de Verificación de Calidad','IVC','individual','Plantillas_Informes/Formatos/IVC/'),
   ('IVCTO','I.V.C. Tela Original','IVC','individual','Plantillas_Informes/Formatos/IVC/'),
   ('IVCTX','I.V.C. Original','IVC','individual','Plantillas_Informes/Formatos/IVC/'),
   ('IVCTX','I.V.C. MODELO T','IVC','individual','Plantillas_Informes/Formatos/IVC/'),

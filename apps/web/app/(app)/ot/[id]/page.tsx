@@ -324,7 +324,8 @@ export default function ExpedientePage() {
       {ot && <OrigenBpchOt otId={ot.id} origenTrabajo={ot.origenTrabajo} />}
 
       {/* Delegación Nº 11 (EP-11): las armas se trabajan en su expediente propio. */}
-      {ot?.unidad?.codigo === "D11" && puede("arma.ver") && (
+      {/* D11-S10: la OT de una evidencia del SAEC es de peritaje; D11-S09: munición sigue la ruta de internación. */}
+      {ot?.unidad?.codigo === "D11" && ot?.origenTrabajo !== "SAEC" && (!avance || avance.tipo === "armas") && puede("arma.ver") && (
         <div className="alert info" style={{ display: "flex", gap: 12, alignItems: "center", flexWrap: "wrap" }}>
           <span style={{ flex: 1 }}>OT de armas de la Delegación Nº 11: la recepción, el registro de cada arma, los ensayos, la acuñación, los certificados por arma y la entrega se hacen en su expediente.</span>
           <Link href={`/saec/ot/${ot.id}` as any} className="btn outline sm">Ir a Certificación de armas</Link>
@@ -440,6 +441,7 @@ export default function ExpedientePage() {
                 <div className="field readonly"><label>Origen</label><input value={ot?.origenTrabajo ? ORIGEN_LABEL[ot.origenTrabajo] ?? ot.origenTrabajo : "—"} readOnly /></div>
                 <div className="field readonly"><label>Cobro</label><input value={ot ? (ot.conCobro === false ? "Sin cobro" : "Con cobro") : "—"} readOnly /></div>
                 <div className="field readonly"><label>OPI</label><input value={ot?.opiNumero ? `${ot.opiNumero} · ${fechaDia(ot.opiFecha)}` : opiVigente ? "Pendiente" : "—"} readOnly /></div>
+                {ot?.ocNumero && <div className="field readonly"><label>Orden de compra (O/C)</label><input value={ot.ocNumero} readOnly /></div>}
                 {ot?.disposicionRef && <div className="field readonly"><label>Disposición del Director (por su intermedio, el Jefe del Departamento productivo)</label><input value={`${ot.disposicionRef}${ot.disposicionFecha ? ` · ${fechaDia(ot.disposicionFecha)}` : ""}`} readOnly /></div>}
                 {ot?.numeroLey && <div className="field readonly"><label>Resolución DGMN</label><input value={ot.numeroLey} readOnly /></div>}
                 <div className="field readonly"><label>Horas hombre</label><input value={num(ot?.horasHombre, 1)} readOnly /></div>

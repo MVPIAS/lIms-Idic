@@ -345,9 +345,31 @@ export async function heredarDeCotizacion(db: any, tenantId: string, otId: strin
     otId,
     cotizacionId,
   );
+  // COM-02 (recorrido v6): el documento con que el cliente aceptó (O/C, OPI, resolución…) queda
+  // como «Documento de respaldo» del encargo si aún no tiene uno. La disposición del Director
+  // tiene su propio campo en la OT.
+  await db.$executeRawUnsafe(
+    `UPDATE ot_encargo e
+        SET doc_respaldo_tipo = ${SQL_TIPO_RESPALDO},
+            doc_respaldo_numero = LEFT(NULLIF(btrim(c.aceptacion_numero), ''), 60),
+            doc_respaldo_fecha = COALESCE(e.doc_respaldo_fecha, c.aceptacion_fecha)
+       FROM cotizacion c
+      WHERE e.ot_id = $1::uuid AND c.id = $2::uuid
+        AND COALESCE(btrim(e.doc_respaldo_tipo), '') = '' AND COALESCE(btrim(e.doc_respaldo_numero), '') = ''
+        AND COALESCE(btrim(c.aceptacion_numero), '') <> ''
+        AND c.aceptacion_tipo IS DISTINCT FROM 'DISPOSICION_DIRECTOR'`,
+    otId,
+    cotizacionId,
+  );
   // Quinto envío IDIC (lote 3): la OT toma el proyecto de la cotización y el encargo su texto (IVC).
   await heredarProyectoOt(db, otId, cotizacionId);
 }
+
+/** Nombre corto del documento de aceptación (cotizacion.aceptacion_tipo) para el «Documento de respaldo». */
+const SQL_TIPO_RESPALDO = `CASE c.aceptacion_tipo
+  WHEN 'OC' THEN 'Orden de compra' WHEN 'OPI_RESOLUCION' THEN 'OPI' WHEN 'RESOLUCION' THEN 'Resolución'
+  WHEN 'OFICIO' THEN 'Oficio' WHEN 'CORREO' THEN 'Aprobación por correo' WHEN 'PAGO_ADELANTADO' THEN 'Comprobante de pago'
+  ELSE 'Documento de aceptación' END`;
 
 @ApiTags("ot")
 @ApiBearerAuth()

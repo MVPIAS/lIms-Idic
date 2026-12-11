@@ -219,6 +219,9 @@ function limiteTexto(r: Fila): string {
   // Coma decimal y sin ceros de relleno: «≤ 50» y no «≤ 50,000», que se lee como cincuenta mil.
   const fmt = (v: any) => (esNumero(v) ? valorNum(Number(String(v).replace(",", "."))) : String(v));
   const vacio = (v: any) => v == null || String(v).trim() === "";
+  // D11-S12: un ensayo de atributo no muestra límites numéricos, y «0 – 0» es un rango sin dato.
+  if (r.tipoDato === "atributo") return "—";
+  if (esNumero(r.limiteInf) && esNumero(r.limiteSup) && Number(String(r.limiteInf).replace(",", ".")) === 0 && Number(String(r.limiteSup).replace(",", ".")) === 0) return "—";
   if (!vacio(r.limiteInf) && !vacio(r.limiteSup)) return `${fmt(r.limiteInf)} – ${fmt(r.limiteSup)}`;
   if (!vacio(r.limiteInf)) return `≥ ${fmt(r.limiteInf)}`;
   if (!vacio(r.limiteSup)) return `≤ ${fmt(r.limiteSup)}`;

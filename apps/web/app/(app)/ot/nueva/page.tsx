@@ -176,13 +176,13 @@ export default function NuevaOtPage() {
   async function registrar() {
     setOkMsg(""); setErrMsg(""); setErrIssues([]);
     // a. Validaciones locales.
-    if (modo === "existente" && !otExistenteId) { setErrMsg("Selecciona la OT comercial a completar."); return; }
-    if (!cliente?.id && !interlab) { setErrMsg("Selecciona un cliente real de la lista."); return; }
-    if (modo === "nueva" && origen === "DISPOSICION" && !disposicionRef.trim()) { setErrMsg("Indica la referencia de la disposición del Director."); return; }
-    if (interlab && (!labSolicitante || !labEjecutor)) { setErrMsg("Indica el laboratorio solicitante y el ejecutor."); return; }
+    if (modo === "existente" && !otExistenteId) { setErrMsg("Seleccione la OT comercial a completar."); return; }
+    if (!cliente?.id && !interlab) { setErrMsg("Seleccione un cliente real de la lista."); return; }
+    if (modo === "nueva" && origen === "DISPOSICION" && !disposicionRef.trim()) { setErrMsg("Indique la referencia de la disposición del Director."); return; }
+    if (interlab && (!labSolicitante || !labEjecutor)) { setErrMsg("Indique el laboratorio solicitante y el ejecutor."); return; }
     if (interlab && labSolicitante === labEjecutor) { setErrMsg("El laboratorio solicitante y el ejecutor deben ser distintos."); return; }
     if (institucional && (!oficioNumero.trim() || !oficioFecha)) { setErrMsg("OT institucional: indique el Nº y la fecha del oficio."); return; }
-    if (!fechaIngreso || Number.isNaN(new Date(fechaIngreso).getTime())) { setErrMsg("Indica una fecha de ingreso válida."); return; }
+    if (!fechaIngreso || Number.isNaN(new Date(fechaIngreso).getTime())) { setErrMsg("Indique una fecha de ingreso válida."); return; }
     // B-009: la OT puede registrarse sin elementos (calibración, OT interna, E.T. con plan de componentes):
     // sus muestras se registran después en la recepción del laboratorio.
     if (lineas.length === 0 && modo === "existente") { setErrMsg("Agregue al menos un elemento o los métodos para registrar sus muestras."); return; }

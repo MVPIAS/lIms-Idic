@@ -55,6 +55,12 @@ export interface ContextoCal {
   motivoPaso?: string | null;
   /** F055: separación de funciones en una reemisión (quien la elaboró no aprueba su revisión). */
   autoRevision?: string | null;
+  /**
+   * MET-02: el usuario es responsable del paso «Elabora» de la matriz de firmas en
+   * la unidad de la calibración (el metrólogo): puede elaborar la reemisión, que
+   * firma después el jefe. Así un laboratorio sin subrogante (LNF) no se bloquea.
+   */
+  elaboraPaso?: boolean;
 }
 
 /** Normaliza estados antiguos («calculada» = borrador guardado). */
@@ -69,7 +75,7 @@ export function motivoRechazo(accion: AccionCal, c: ContextoCal): string | null 
   if (e === "reemplazada") return "El certificado fue reemplazado por otro y no admite cambios";
   if (accion === "REEMITIR") {
     if (e !== "emitida") return "Solo se reemite un certificado emitido";
-    if (!c.puedeEmitir || !c.puedeCrear) return "No tiene permiso para reemitir certificados de calibración";
+    if (!c.puedeCrear || !(c.puedeEmitir || c.elaboraPaso)) return "No tiene permiso para reemitir certificados de calibración";
     if (c.reemisionEnCurso) return "Ya hay una reemisión en curso de este certificado";
     return null;
   }
@@ -210,7 +216,7 @@ export function motivoAutoRevision(c: { esReemision: boolean; usuarioId: string 
 export function motivoReemisionSinRevisor(pasos: PasoFirmaCal[] | null, usuarioId: string): string | null {
   const paso = (pasos ?? []).find((p) => p.accion !== "ELABORA" && p.obligatorio && p.responsables.length > 0 && p.responsables.every((r) => r.usuarioId === usuarioId));
   return paso
-    ? `No se puede enviar: usted elabora esta reemisión y es la única persona que puede firmar «${paso.descripcion ?? paso.rol.nombre}». Asigne un subrogante${paso.unidad?.codigo ? ` de ${paso.unidad.codigo}` : ""} en Administración › Unidades y vuelva a enviarla.`
+    ? `No se puede enviar: usted elabora esta reemisión y es la única persona que puede firmar «${paso.descripcion ?? paso.rol.nombre}». Pida que la elabore el metrólogo del laboratorio (paso «Elabora» de la matriz de firmas) o asigne un subrogante${paso.unidad?.codigo ? ` de ${paso.unidad.codigo}` : ""} en Administración › Unidades.`
     : null;
 }
 

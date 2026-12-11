@@ -13,6 +13,7 @@ import { fecha, fechaHora } from "@/lib/format";
 import { abrirDocumento } from "@/lib/bpchProcesos";
 import { PILL_ETAPA, type Accion, type ExpedienteD11 } from "@/lib/d11";
 import { estadoDocumento } from "@/lib/documentos";
+import { hoyChile } from "@/lib/fecha-chile";
 import PanelFea from "@/components/documentos/PanelFea";
 
 const VEREDICTO: Record<string, string> = { cumple: "green", no_cumple: "red", pendiente: "gray" };
@@ -166,6 +167,16 @@ export function Certificados({ d, accion }: { d: ExpedienteD11; accion: Accion }
   }
   const [fea, setFea] = useState<string | null>(null);
   const ver = (id: string) => abrirDocumento(`/informes/${id}/html`).catch((e) => toast.error(e.message));
+  // D11-S03: certificado oficial de un arma ya entregada (p. ej. la versión con IBIS) sin entrega registrada.
+  const [entrega, setEntrega] = useState<{ id: string; numero: string; receptorNombre: string; fecha: string } | null>(null);
+  async function registrarEntrega() {
+    if (!entrega) return;
+    setOcupado(true);
+    const r = await accion("POST", `/d11/certificados/${entrega.id}/entregar`, { receptorNombre: entrega.receptorNombre.trim(), fecha: entrega.fecha },
+      `Entrega del certificado ${entrega.numero} registrada.`);
+    if (r) setEntrega(null);
+    setOcupado(false);
+  }
 
   return (
     <>
@@ -317,6 +328,12 @@ export function Certificados({ d, accion }: { d: ExpedienteD11; accion: Accion }
                         <button type="button" className="btn outline sm" aria-expanded={fea === c.id} onClick={() => setFea((x) => (x === c.id ? null : c.id))}>
                           Firma FEA
                         </button>
+                      )}{" "}
+                      {(c.estado === "oficial" || c.estado === "emitido") && !c.entregadoAt && a.entregada && d.puedo.entregarCertificados && (
+                        <button type="button" className="btn outline sm" aria-expanded={entrega?.id === c.id}
+                          onClick={() => setEntrega((x) => (x?.id === c.id ? null : { id: c.id, numero: c.numero, receptorNombre: "", fecha: hoyChile() }))}>
+                          Registrar entrega
+                        </button>
                       )}
                     </td>
                   </tr>
@@ -324,6 +341,26 @@ export function Certificados({ d, accion }: { d: ExpedienteD11; accion: Accion }
               })}
             </tbody>
           </table>
+          {entrega && (
+            <div className="card" style={{ marginTop: 10 }}>
+              <h3 style={{ marginTop: 0 }}>Entrega del certificado {entrega.numero} al importador</h3>
+              <p className="subtitle" style={{ margin: "0 0 8px" }}>El arma ya se entregó; aquí se registra la entrega de esta versión del certificado.</p>
+              <div className="form-grid">
+                <div className="field">
+                  <label htmlFor="ent-cert-receptor">Recibe <span className="req">*</span></label>
+                  <input id="ent-cert-receptor" value={entrega.receptorNombre} maxLength={200} onChange={(e) => setEntrega({ ...entrega, receptorNombre: e.target.value })} />
+                </div>
+                <div className="field">
+                  <label htmlFor="ent-cert-fecha">Fecha de entrega <span className="req">*</span></label>
+                  <input id="ent-cert-fecha" type="date" max={hoyChile()} value={entrega.fecha} onChange={(e) => setEntrega({ ...entrega, fecha: e.target.value })} />
+                </div>
+              </div>
+              <button type="button" className="btn primary sm" disabled={ocupado || entrega.receptorNombre.trim().length < 2 || !entrega.fecha} onClick={registrarEntrega}>
+                Registrar la entrega
+              </button>{" "}
+              <button type="button" className="btn outline sm" onClick={() => setEntrega(null)}>Cancelar</button>
+            </div>
+          )}
           {/* Firma electrónica avanzada del Estado sobre el PDF del certificado (frente F4). */}
           {fea && conCert.some((a) => a.certificado?.id === fea) && (
             <PanelFea origen="informe" documentoId={fea} />

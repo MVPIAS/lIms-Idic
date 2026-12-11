@@ -1,4 +1,4 @@
-import { erroresCierre, erroresSalida, mismoCalibre, saldo } from "./municion";
+import { errorCalibreFuego, erroresCierre, erroresSalida, mismoCalibre, saldo } from "./municion";
 
 describe("EP-11 11.40 · munición de prueba", () => {
   it("el saldo suma entradas y devoluciones y resta entregas, usos y bajas", () => {
@@ -31,5 +31,17 @@ describe("EP-11 11.40 · munición de prueba", () => {
   it("compara calibres sin espacios ni mayúsculas", () => {
     expect(mismoCalibre("9 x 19 mm", "9X19MM")).toBe(true);
     expect(mismoCalibre(".40 S&W", "9x19")).toBe(false);
+  });
+});
+
+describe("D11-S02 · prueba de fuego con munición del calibre del arma", () => {
+  it("acepta el mismo calibre aunque cambien los espacios", () => {
+    expect(errorCalibreFuego({ lote: "L-PRUEBA-1", calibre: "9×19 mm" }, "9 × 19 mm")).toBeNull();
+  });
+  it("rechaza otro calibre", () => {
+    expect(errorCalibreFuego({ lote: "L-PRUEBA-2", calibre: ".38 Special" }, "9 × 19 mm")).toMatch(/calibre del arma/);
+  });
+  it("sin calibre en el arma no se puede comprobar", () => {
+    expect(errorCalibreFuego({ lote: "L-PRUEBA-2", calibre: ".38 Special" }, null)).toBeNull();
   });
 });

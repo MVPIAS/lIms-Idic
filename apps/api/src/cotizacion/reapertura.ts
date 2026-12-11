@@ -114,3 +114,32 @@ export function fotoCotizacion(cot: any): Record<string, unknown> {
 export function facturaTomaValorFinal(estado: string | null | undefined): boolean {
   return estado === "pendiente";
 }
+
+/**
+ * COM-14 (recorrido v6) · Diferencia entre el valor final de la reapertura y lo
+ * ya facturado (facturas emitidas, parciales o pagadas, menos sus notas de
+ * crédito), con IVA. Como el LIMS no emite notas de débito:
+ *  · diferencia a favor del IDIC → factura complementaria «Pendiente de
+ *    facturar» ligada a la OT, que Facturación emite con su folio;
+ *  · diferencia a favor del cliente → nota de crédito sobre la factura emitida
+ *    (Facturación › Notas de crédito);
+ *  · menos de medio peso (o centavo) → nada que corregir.
+ */
+export function diferenciaReapertura(
+  totalFinal: number,
+  emitidas: { total: number; notasCredito: number }[],
+  moneda: string | null | undefined,
+): { facturado: number; diferencia: number; accion: "complementaria" | "nota_credito" | "ninguna" } {
+  const dec = String(moneda ?? "CLP").toUpperCase() === "CLP" ? 0 : 2;
+  const r = (v: number) => Math.round(v * 10 ** dec) / 10 ** dec;
+  const facturado = r(emitidas.reduce((a, f) => a + Number(f.total || 0) - Number(f.notasCredito || 0), 0));
+  const diferencia = r(Number(totalFinal || 0) - facturado);
+  const umbral = dec === 0 ? 0.5 : 0.005;
+  return { facturado, diferencia, accion: diferencia >= umbral ? "complementaria" : diferencia <= -umbral ? "nota_credito" : "ninguna" };
+}
+
+/** Neto de la línea de la factura complementaria a partir de la diferencia con IVA. */
+export function netoDeDiferencia(diferencia: number, ivaPct: number, moneda: string | null | undefined): number {
+  const dec = String(moneda ?? "CLP").toUpperCase() === "CLP" ? 0 : 2;
+  return Math.round((diferencia / (1 + Number(ivaPct || 0) / 100)) * 10 ** dec) / 10 ** dec;
+}

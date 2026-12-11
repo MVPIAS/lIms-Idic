@@ -69,7 +69,7 @@ function FacturasContenido() {
   const [ficha, setFicha] = useState<any | null>(null);
   const [exenta, setExenta] = useState(false);
   const [lote, setLote] = useState<{ desde: string; hasta: string; estado: string } | null>(null);
-  const [nueva, setNueva] = useState({ numero: "", clienteId: "", descripcion: "", cantidad: "1", precioUnitario: "", ivaPct: "19" });
+  const [nueva, setNueva] = useState({ numero: "", clienteId: "", descripcion: "", cantidad: "1", precioUnitario: "", ivaPct: "19", fechaEmision: "" });
 
   const cargar = useCallback(async () => {
     setCargando(true);
@@ -237,7 +237,7 @@ function FacturasContenido() {
   }
 
   function abrirManual() {
-    setNueva({ numero: "", clienteId: "", descripcion: "", cantidad: "1", precioUnitario: "", ivaPct: "19" });
+    setNueva({ numero: "", clienteId: "", descripcion: "", cantidad: "1", precioUnitario: "", ivaPct: "19", fechaEmision: hoy() });
     setManual(true);
   }
 
@@ -248,6 +248,7 @@ function FacturasContenido() {
         numero: nueva.numero.trim(),
         clienteId: nueva.clienteId,
         ivaPct: Number(nueva.ivaPct || 19),
+        ...(nueva.fechaEmision ? { fechaEmision: nueva.fechaEmision } : {}),
         lineas: [{ descripcion: nueva.descripcion.trim(), cantidad: Number(nueva.cantidad || 1), precioUnitario: Number(nueva.precioUnitario) }],
       });
       toast.ok(`Factura ${nueva.numero.trim()} emitida.`);
@@ -454,8 +455,8 @@ function FacturasContenido() {
           }>
           <p style={{ marginTop: 0 }}>Total {monto(pagar.total, pagar.moneda)} · pagado {monto(pagar.pagado ?? 0, pagar.moneda)} · <b>saldo {monto(pagar.saldo ?? 0, pagar.moneda)}</b></p>
           <div className="form-grid">
-            <div className="field"><label>Monto <span className="req">*</span></label><input type="number" min="0" step="any" value={pago.monto} onChange={(e) => setPago({ ...pago, monto: e.target.value })} /></div>
-            <div className="field"><label>Fecha del pago</label><input type="date" value={pago.fecha} onChange={(e) => setPago({ ...pago, fecha: e.target.value })} /></div>
+            <div className="field"><label htmlFor="pago-monto">Monto <span className="req">*</span></label><input id="pago-monto" type="number" min="0" step="any" value={pago.monto} onChange={(e) => setPago({ ...pago, monto: e.target.value })} /></div>
+            <div className="field"><label htmlFor="pago-fecha">Fecha del pago</label><input id="pago-fecha" type="date" value={pago.fecha} onChange={(e) => setPago({ ...pago, fecha: e.target.value })} /></div>
             <div className="field"><label htmlFor="pago-medio">Medio de pago <span className="req">*</span></label>
               <select id="pago-medio" value={pago.medio} onChange={(e) => setPago({ ...pago, medio: e.target.value })}>
                 <option value="">Elija…</option>
@@ -463,7 +464,7 @@ function FacturasContenido() {
               </select>
             </div>
             <div className="field"><label htmlFor="pago-bol">Nº boletín de ingreso</label><input id="pago-bol" value={pago.numeroBoletin} maxLength={40} onChange={(e) => setPago({ ...pago, numeroBoletin: e.target.value })} /></div>
-            <div className="field"><label>Referencia</label><input value={pago.referencia} maxLength={80} onChange={(e) => setPago({ ...pago, referencia: e.target.value })} /></div>
+            <div className="field"><label htmlFor="pago-referencia">Referencia</label><input id="pago-referencia" value={pago.referencia} maxLength={80} onChange={(e) => setPago({ ...pago, referencia: e.target.value })} /></div>
           </div>
         </Modal>
       )}
@@ -473,20 +474,25 @@ function FacturasContenido() {
           acciones={
             <>
               <button className="btn outline" onClick={() => setManual(false)}>Cancelar</button>
-              <button className="btn primary" disabled={ocupado || !nueva.numero.trim() || !nueva.clienteId || !nueva.descripcion.trim() || !(Number(nueva.precioUnitario) > 0)} onClick={crearManual}>Emitir</button>
+              <button className="btn primary" disabled={ocupado || !nueva.numero.trim() || !nueva.fechaEmision || !nueva.clienteId || !nueva.descripcion.trim() || !(Number(nueva.precioUnitario) > 0)} onClick={crearManual}>Emitir</button>
             </>
           }>
           <div className="form-grid">
-            <div className="field"><label>Folio <span className="req">*</span></label><input value={nueva.numero} maxLength={30} onChange={(e) => setNueva({ ...nueva, numero: e.target.value })} /></div>
+            <div className="field"><label htmlFor="fac-folio">Folio <span className="req">*</span></label><input id="fac-folio" value={nueva.numero} maxLength={30} onChange={(e) => setNueva({ ...nueva, numero: e.target.value })} /></div>
+            <div className="field">
+              <label htmlFor="fac-fecha">Fecha de emisión <span className="req">*</span></label>
+              <input id="fac-fecha" type="date" value={nueva.fechaEmision} max={hoy()} onChange={(e) => setNueva({ ...nueva, fechaEmision: e.target.value })} />
+              <small className="hint">La que figura en la factura. La mora se cuenta desde esta fecha.</small>
+            </div>
             <div className="field span-2">
               <label htmlFor="fac-cliente">Cliente <span className="req">*</span></label>
               <RefField recurso="clientes" inputId="fac-cliente" label="cliente" requerido value={nueva.clienteId}
                 etiqueta={(c) => [c.rut, c.razonSocial].filter(Boolean).join(" · ")} onChange={(v) => setNueva({ ...nueva, clienteId: v })} />
             </div>
-            <div className="field span-3"><label>Descripción del servicio <span className="req">*</span></label><input value={nueva.descripcion} onChange={(e) => setNueva({ ...nueva, descripcion: e.target.value })} /></div>
-            <div className="field"><label>Cantidad</label><input type="number" min="1" value={nueva.cantidad} onChange={(e) => setNueva({ ...nueva, cantidad: e.target.value })} /></div>
-            <div className="field"><label>Precio unitario (neto) <span className="req">*</span></label><input type="number" min="0" value={nueva.precioUnitario} onChange={(e) => setNueva({ ...nueva, precioUnitario: e.target.value })} /></div>
-            <div className="field"><label>IVA %</label><input type="number" min="0" max="100" value={nueva.ivaPct} onChange={(e) => setNueva({ ...nueva, ivaPct: e.target.value })} /></div>
+            <div className="field span-3"><label htmlFor="fac-desc">Descripción del servicio <span className="req">*</span></label><input id="fac-desc" value={nueva.descripcion} onChange={(e) => setNueva({ ...nueva, descripcion: e.target.value })} /></div>
+            <div className="field"><label htmlFor="fac-cantidad">Cantidad</label><input id="fac-cantidad" type="number" min="1" value={nueva.cantidad} onChange={(e) => setNueva({ ...nueva, cantidad: e.target.value })} /></div>
+            <div className="field"><label htmlFor="fac-precio">Precio unitario (neto) <span className="req">*</span></label><input id="fac-precio" type="number" min="0" value={nueva.precioUnitario} onChange={(e) => setNueva({ ...nueva, precioUnitario: e.target.value })} /></div>
+            <div className="field"><label htmlFor="fac-iva">IVA %</label><input id="fac-iva" type="number" min="0" max="100" value={nueva.ivaPct} onChange={(e) => setNueva({ ...nueva, ivaPct: e.target.value })} /></div>
           </div>
         </Modal>
       )}

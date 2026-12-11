@@ -91,7 +91,7 @@ function Detalle() {
         titulo={<>Internación <span className="codigo">{d.numero}</span></>}
         subtitulo={<>Resolución DGMN <b>{d.resolucionNumero}</b> del {fecha(d.resolucionFecha)} · {d.cliente.razonSocial} ({d.cliente.rut}) · inspecciona <b>{d.unidad.codigo}</b></>}
         migas={[{ label: "BPCH" }, { label: "Internaciones", href: "/bpch/internaciones" }, { label: d.numero }]}
-        acciones={<span className={`pill ${est.c}`}>{est.l}</span>}
+        acciones={<span className={`pill ${est.c}`}>{conArmas && (d.avance ?? d.estado) === "ot_generada" ? "OT generada · armas por registrar en la D11" : est.l}</span>}
       />
       <div className="expgrid">
         <Fases fases={d.fases} />
@@ -134,7 +134,8 @@ function Detalle() {
 
 /** Internación de armas: la inspecciona la Delegación Nº 11 o trae listado de armas (mismo criterio que la API). */
 function esDeArmas(d: any): boolean {
-  return d?.unidad?.codigo === "D11" || (d?.armas?.length ?? 0) > 0;
+  // D11-S09: lo decide el producto (la API dice «deArmas»), no la unidad que inspecciona. POR CONFIRMAR con el IDIC.
+  return typeof d?.deArmas === "boolean" ? d.deArmas : (d?.armas?.length ?? 0) > 0;
 }
 
 type Accion = (metodo: "POST" | "PATCH", ruta: string, cuerpo: unknown, okTexto: string) => Promise<boolean>;
@@ -198,7 +199,7 @@ function Registro({ d, config, puede, accion, onCambio }: { d: any; config: Conf
                 ))}
               </tbody>
             </table>
-            {d.otId && d.unidad.codigo === "D11" && puede("arma.ver") && (
+            {d.otId && esDeArmas(d) && puede("arma.ver") && (
               <div className="alert info" style={{ marginTop: 8 }}>
                 La Delegación Nº 11 recibe, registra y certifica cada arma en{" "}
                 <Link href={`/saec/ot/${d.otId}` as any}>BPCH · SAEC › Certificación de armas</Link>.

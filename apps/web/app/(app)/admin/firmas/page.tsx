@@ -286,7 +286,7 @@ function EditorCadena({ reglas, tipo, unidadId, roles, onCambio, soloLectura = f
     } catch (e) { toast.error(e); } finally { setOcupado(false); }
   }
   async function guardar(r: ReglaFirma | null, f: PasoForm) {
-    if (!f.rolId) { toast.error("Elige el rol que realiza el paso."); return false; }
+    if (!f.rolId) { toast.error("Elija el rol que realiza el paso."); return false; }
     const motivo = await pedirMotivo(r ? `Cambiar el paso ${r.orden}` : "Agregar un paso");
     if (!motivo) return false;
     setOcupado(true);
@@ -458,7 +458,7 @@ function Excepcion({ unidad, unidadId, reglas, tipo, roles, onCambio }: {
         <span className="codigo">{unidad?.codigo ?? unidadId}</span>
         <span className="text-[12.5px] truncate flex-1">{unidad?.nombre}</span>
         <span className="hidden sm:inline text-[11.5px] text-[var(--muted)] truncate max-w-[45%]">
-          {reglas.map((r) => `${ACCION_FIRMA[r.accion]?.label} ${r.rol?.codigo}`).join(" → ")}
+          {reglas.map((r) => `${ACCION_FIRMA[r.accion]?.label} ${r.rol?.nombre ?? r.rol?.codigo}`).join(" → ")}
         </span>
         <button className="btn outline sm" style={{ color: "var(--red)" }} onClick={(e) => { e.stopPropagation(); eliminar(); }}>Eliminar</button>
       </div>
@@ -485,8 +485,8 @@ function NuevaExcepcion({ tipo, unidades, ocupadas, general, roles, onCambio }: 
   const usarCopia = copiar && puedeCopiar;
 
   async function crear(primerPaso?: PasoForm): Promise<boolean> {
-    if (!unidadId) { toast.error("Elige la unidad."); return false; }
-    if (!usarCopia && !primerPaso?.rolId) { toast.error("Elige el rol del primer paso."); return false; }
+    if (!unidadId) { toast.error("Elija la unidad."); return false; }
+    if (!usarCopia && !primerPaso?.rolId) { toast.error("Elija el rol del primer paso."); return false; }
     const motivo = await pedirMotivo("Crear la excepción de la unidad");
     if (!motivo) return false;
     setOcupado(true);
@@ -564,13 +564,13 @@ function Probar({ tipo, unidades, errorUnidades, version }: { tipo: TipoDocument
   return (
     <div className="card" style={{ borderTop: "4px solid var(--accent)" }}>
       <h2>🧪 Probar</h2>
-      <p className="text-[12px] text-[var(--muted)] mb-3">Elige un laboratorio, sucursal u otra unidad y mira quién firmaría un «{doc.label}» emitido allí.</p>
+      <p className="text-[12px] text-[var(--muted)] mb-3">Elija un laboratorio, sucursal u otra unidad y vea quién firmaría un «{doc.label}» emitido allí.</p>
       {errorUnidades ? <EstadoError error={errorUnidades} recurso="la estructura (/unidades)" /> : (
         <SelectorUnidad unidades={unidades} value={unidadId} onChange={setUnidadId} placeholder="— elegir unidad emisora —" ariaLabel="Unidad emisora" />
       )}
       <div className="mt-3">
         {!unidadId ? (
-          <EstadoVacio icono="🔎" titulo="Elige una unidad" texto="Ejemplo: LME, LCC, SANTOF o D11." />
+          <EstadoVacio icono="🔎" titulo="Elija una unidad" texto="Ejemplo: LME, LCC, SANTOF o D11." />
         ) : cargando ? <SkeletonLineas n={4} /> : error ? <EstadoError error={error} recurso="el resolvedor de firmas" /> : pasos && pasos.length === 0 ? (
           <div className="alert warn">No hay ninguna cadena definida para «{doc.label}». Agrega pasos a la regla general.</div>
         ) : pasos && (

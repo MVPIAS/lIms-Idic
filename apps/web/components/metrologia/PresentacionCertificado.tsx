@@ -30,7 +30,7 @@ type Datos = {
   hojas: number; avisos: string[];
 };
 
-export default function PresentacionCertificado({ id, magnitud, onGuardado }: { id: string; magnitud: string; onGuardado: () => void }) {
+export default function PresentacionCertificado({ id, magnitud, lnf = false, onGuardado }: { id: string; magnitud: string; lnf?: boolean; onGuardado: () => void }) {
   const [d, setD] = useState<Datos | null>(null);
   const [error, setError] = useState("");
   const [f, setF] = useState<any>(null);
@@ -102,7 +102,9 @@ export default function PresentacionCertificado({ id, magnitud, onGuardado }: { 
 
   const resumen = (
     <ul style={{ margin: "0 0 8px", paddingLeft: 18, fontSize: 12.5 }}>
-      <li>{d.hojas} hojas · «Página X de {d.hojas}» en cada una. Hoja 1: firmas del Jefe de Departamento y del Jefe de Laboratorio y leyenda legal; hojas 2 a {d.hojas}: firmas del Jefe de Laboratorio y del metrólogo. Observaciones y «Fin del certificado» en la última.</li>
+      <li>{d.hojas} hojas · «Página X de {d.hojas}» en cada una. {lnf
+        ? <>Hoja 1: firmas del Jefe del LNF y del metrólogo y leyenda legal; hojas 2 a {d.hojas}: las mismas firmas.</>
+        : <>Hoja 1: firmas del Jefe del Departamento y del Jefe del Laboratorio de Metrología y leyenda legal; hojas 2 a {d.hojas}: firmas del Jefe del Laboratorio de Metrología y del metrólogo.</>} Observaciones y «Fin del certificado» en la última.</li>
       <li>Línea de acreditación: «{lineaHoy}»{d.acreditado ? (d.logoConfigurado ? ", con el logo de acreditación." : ". El logo no está cargado: se imprime solo «Acreditación " + d.acreditacionProceso + "» (Metrología › Configuración).") : ", sin logo."}</li>
       {d.reemision ? <li>{textoReemision(d.reemision, d.reemisionModalidad).presentacion}</li>
         : d.presentacion.reemplaza && <li>Reemplaza al certificado N° {d.presentacion.reemplaza}.</li>}

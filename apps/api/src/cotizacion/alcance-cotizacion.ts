@@ -112,3 +112,54 @@ export async function exigirCotizacionPorCosteo(
     );
   }
 }
+
+/**
+ * VD-01 · LECTURA de cotizaciones (lista y ficha). El Departamento Comercial
+ * emite todas las cotizaciones, pero eso no las pone en el alcance de un
+ * laboratorio: quien tiene el DCO en su alcance (personal comercial) o alcance
+ * global las ve todas; un jefe o analista de laboratorio, solo las que
+ * incluyen trabajo de sus unidades (OT, centro de costo, costeo pedido o
+ * ensayos de sus líneas). Devuelve null = sin restricción, o las unidades a
+ * las que se limita.
+ */
+export function restriccionLectura(visibles: string[] | null, dcoId: string | null): string[] | null {
+  if (visibles === null) return null;
+  if (dcoId && visibles.includes(dcoId)) return null;
+  return visibles;
+}
+
+/** ¿Se puede leer la cotización con esa restricción? (sin contar el DCO como unidad de la cotización) */
+export function cotizacionLegible(restriccion: string[] | null, unidadesCotizacion: string[]): boolean {
+  return restriccion === null || unidadesCotizacion.some((u) => restriccion.includes(u));
+}
+
+/** Ids de las cotizaciones del tenant con trabajo de alguna de las unidades ($2). */
+export const SQL_COTIZACIONES_DE_UNIDADES = `
+  SELECT c.id FROM cotizacion c
+   WHERE ($1::uuid IS NULL OR c.tenant_id = $1::uuid) AND (
+         EXISTS (SELECT 1 FROM orden_trabajo o WHERE (o.id = c.ot_id OR o.cotizacion_id = c.id) AND o.unidad_principal = ANY($2::uuid[]))
+      OR EXISTS (SELECT 1 FROM centro_costo cc WHERE cc.id = c.centro_costo_id AND cc.unidad_id = ANY($2::uuid[]))
+      OR EXISTS (SELECT 1 FROM solicitud_costeo s WHERE s.cotizacion_id = c.id AND s.deleted_at IS NULL AND s.unidad_id = ANY($2::uuid[]))
+      OR EXISTS (SELECT 1 FROM linea_cotizacion l
+                   JOIN cat_ensayo e ON e.id = l.cat_ensayo_id
+                   JOIN cat_familia f ON f.id = e.familia_id
+                   JOIN unidad un ON un.tenant_id = f.tenant_id
+                                 AND f.codsucdel = ANY(string_to_array(regexp_replace(COALESCE(un.codsucdel, ''), '[\\s,;]', '/', 'g'), '/'))
+                  WHERE l.cotizacion_id = c.id AND un.id = ANY($2::uuid[])))`;
+
+/** Lectura de la ficha: 403 si la cotización no tiene trabajo de las unidades del usuario (VD-01). */
+export async function exigirLecturaCotizacion(
+  prisma: any,
+  alcance: { filtroUnidades(req: any, permiso?: string | null): Promise<string[] | null>; arbol(t?: string): Promise<{ porCodigo: Map<string, { id: string }> }> },
+  req: any,
+  id: string,
+): Promise<void> {
+  const tenantId: string | undefined = req?.user?.tenantId;
+  const restriccion = restriccionLectura(await alcance.filtroUnidades(req, "cotizacion.ver"), (await alcance.arbol(tenantId)).porCodigo.get("DCO")?.id ?? null);
+  if (restriccion === null) return;
+  const cot = await prisma.cotizacion.findFirst({ where: { id, ...(tenantId ? { tenantId } : {}) }, select: { id: true, codigo: true } });
+  if (!cot) throw new NotFoundException("Cotización no encontrada");
+  const filas: { id: string }[] = await prisma.$queryRawUnsafe(SQL_UNIDADES_COTIZACION, id);
+  if (!cotizacionLegible(restriccion, filas.map((f) => f.id)))
+    throw new ForbiddenException(`Fuera de su alcance: la cotización ${cot.codigo ?? ""} no incluye ensayos de su laboratorio.`.replace(/\s+/g, " "));
+}

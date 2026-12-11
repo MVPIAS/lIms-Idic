@@ -1,4 +1,5 @@
 import { exigirSinReanalisis } from "../calidad/reanalisis";
+import { puedeExcepcionBateria } from "../bpch/comun/bateria";
 import { exigirQcParaEjecutar } from "../qc/qc-ejecucion";
 import { SinAlcanceDeEscritura } from "../rbac/alcance-catalogo.guard";
 import { errorMotivoVeredicto } from "./veredicto-decidido";
@@ -1296,7 +1297,7 @@ export class ResultadoController extends BaseCrudController {
       id,
     );
     if (b?.enBateria) {
-      const permitido = (req?.user?.roles ?? []).includes("SUPERADMIN") || (req?.user?.permisos ?? []).includes("bpch.bateria.excepcion");
+      const permitido = await puedeExcepcionBateria(this.alcance, req, b.unidad);
       const error = errorQuitarDeBateria({ esBpch: await otEsBpch(this.prisma, b.unidad), enBateria: true, permitido, ensayo: b.ensayo });
       if (error) throw new ForbiddenException(error);
     }

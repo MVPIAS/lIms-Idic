@@ -127,7 +127,7 @@ describe("Ruta de la cotización (barra de 6 etapas y siguiente paso)", () => {
     expect(r.etapas.map((e) => e.clave)).toEqual(["elaboracion", "costeo", "vb", "firma", "envio", "aceptacion"]);
     expect(r.etapas.map((e) => e.estado)).toEqual(["hecho", "no_aplica", "no_aplica", "pendiente", "pendiente", "pendiente"]);
     expect(r.etapaActual).toBe("firma");
-    expect(r.siguiente?.leToca?.rol).toBe("Ejecutivo de Ventas");
+    expect(r.siguiente?.leToca?.rol).toBe("Analista de Ventas");
     expect(r.siguiente?.accion?.permisos).toEqual(["cotizacion.crear"]);
   });
 
@@ -158,7 +158,7 @@ describe("Ruta de la cotización (barra de 6 etapas y siguiente paso)", () => {
   it("un laboratorio que no realiza el servicio bloquea el V°B° y avisa", () => {
     const r = calcularRutaCotizacion({ ...base, solicitudes: [sol("rechazado")] }, cfg);
     expect(r.etapas.find((e) => e.clave === "vb")?.estado).toBe("bloqueado");
-    expect(r.siguiente?.leToca?.rol).toBe("Ejecutivo de Ventas");
+    expect(r.siguiente?.leToca?.rol).toBe("Analista de Ventas");
     expect(r.avisos.join(" ")).toMatch(/no realiza el servicio/);
   });
 
@@ -214,7 +214,7 @@ describe("Ruta de la cotización (barra de 6 etapas y siguiente paso)", () => {
     const d = calcularRutaCotizacion({ ...base, estado: "aceptada", firmaEstado: "devuelta", ot: { codigo: "OT-2026-0001" } }, cfg);
     expect(d.etapaActual).toBe("firma");
     expect(d.siguiente?.texto).toMatch(/nueva versión/);
-    expect(d.siguiente?.leToca?.rol).toBe("Ejecutivo de Ventas");
+    expect(d.siguiente?.leToca?.rol).toBe("Analista de Ventas");
   });
 });
 

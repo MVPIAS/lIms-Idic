@@ -611,9 +611,9 @@ INSERT INTO _orig VALUES ('PG09-0601', $c$
 <h2>1. Identificación</h2>
 <table class="meta">
   <tr><th>a) Solicitante</th><td colspan="3">{{cliente.razonSocial}}</td></tr>
-  <tr><th>b) O/T o Resolución</th><td colspan="3">{{ot.codigo}} &middot; {{ot.numeroLey}}</td></tr>
+  <tr><th>b) O/T o Resolución</th><td colspan="3">{{ot.codigo}}{{#si ot.numeroLey}} &middot; {{ot.numeroLey}}{{/si}}</td></tr>
   <tr><th>c) Datos del producto</th><td colspan="3">{{bpch.elemento_generico}} &middot; {{bpch.elemento_especifico}} &middot; lote {{bpch.lote}}</td></tr>
-  <tr><th>d) Alcance</th><td colspan="3">{{ot.descripcionTrabajo}}</td></tr>
+  <tr><th>d) Alcance</th><td colspan="3">{{#si ot.descripcionTrabajo}}{{ot.descripcionTrabajo}}{{/si}}{{#no ot.descripcionTrabajo}}No aplica.{{/no}}</td></tr>
   <tr><th>e) Esquema aplicado</th><td colspan="3">{{bpch.esquema}}</td></tr>
   <tr><th>f) Documentos normativos</th><td colspan="3">{{bpch.documento}}</td></tr>
   <tr><th>g) Planta</th><td colspan="3">{{bpch.lugar_inspeccion}}</td></tr>
@@ -622,7 +622,8 @@ INSERT INTO _orig VALUES ('PG09-0601', $c$
 </table>
 
 <h2>2. Resolución</h2>
-<p>{{ot.numeroLey}}</p>
+{{#si ot.numeroLey}}<p>{{ot.numeroLey}}</p>{{/si}}
+{{#no ot.numeroLey}}<p>No aplica: OT directa, sin resolución de la DGMN.</p>{{/no}}
 
 <h2>3. Antecedentes de la decisión</h2>
 <h3>a) Resultados de ensayos y evaluaciones</h3>
@@ -791,7 +792,7 @@ INSERT INTO _orig VALUES ('LEM-0302', $c$
 
 <h2>III. Condiciones de ensayo</h2>
 <table class="meta">
-  <tr><th>Fecha de ensayo</th><td>{{antecedentes.analisis}}</td><th>Temperatura / HR media</th><td>{{antecedentes.temperatura}}</td></tr>
+  <tr><th>Fecha de ensayo</th><td>{{antecedentes.analisis}}</td><th>Temperatura / HR media</th><td>{{antecedentes.condiciones}}</td></tr>
 </table>
 {{tabla_metodos}}
 
@@ -844,7 +845,7 @@ INSERT INTO _orig VALUES ('LEM-0305', $c$
 
 <h2>Condición de la medición</h2>
 <table class="meta">
-  <tr><th>Fecha de la medición</th><td>{{antecedentes.analisis}}</td><th>Temperatura / HR</th><td>{{antecedentes.temperatura}}</td></tr>
+  <tr><th>Fecha de la medición</th><td>{{antecedentes.analisis}}</td><th>Temperatura / HR</th><td>{{antecedentes.condiciones}}</td></tr>
 </table>
 {{tabla_metodos}}
 

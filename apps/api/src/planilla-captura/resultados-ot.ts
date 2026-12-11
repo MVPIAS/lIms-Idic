@@ -13,7 +13,7 @@ import { sinCondicion } from "../laboratorio/especificacion";
 import { numeroDe, type ColumnaPlanilla, type DefinicionPlanilla, type FilaPlanilla, type ValidarFila, type ValorCelda } from "./planilla-captura";
 
 export const TIPO_RESULTADOS_OT = "resultados-ot";
-export const VERSION_RESULTADOS_OT = 1;
+export const VERSION_RESULTADOS_OT = 2; // 2: columnas X′ de los métodos con duplicado (QA-01)
 const MAX_CAMPOS = 10;
 
 const ESTADO_TEXTO: Record<string, string> = {
@@ -68,6 +68,8 @@ export interface ResultadoDeOt {
   condicionesAmbientales?: string | null;
   qcBloqueo?: { mensaje: string } | null;
   puedo?: { capturar: boolean } | null;
+  /** QA-01: el método exige duplicado (X y X′) en sus reglas de captura. */
+  duplicado?: boolean;
 }
 export interface EquipoPlanilla {
   id: string;
@@ -82,6 +84,11 @@ const num = (v: unknown): number | null => {
   if (v == null || v === "") return null;
   const n = Number(v);
   return Number.isFinite(n) ? n : null;
+};
+/** QA-02: número con coma decimal (formato chileno) en lo que solo se muestra: «15.0» → «15,0». */
+export const coma = (v: unknown) => {
+  const t = txt(v);
+  return /^[+-]?\d+\.\d+$/.test(t) ? t.replace(".", ",") : t;
 };
 const iso = (v: Date | string | null | undefined) => (v ? new Date(v).toISOString() : null);
 const nCamposDe = (r: ResultadoDeOt) => (r.formulaAplicable && r.nCampos ? Math.min(MAX_CAMPOS, r.nCampos) : 0);
@@ -130,6 +137,9 @@ export function definicionResultadosOt(
   especiales: Map<string, string | null> = new Map(),
 ): DefinicionPlanilla {
   const maxCampos = Math.max(0, ...datos.resultados.map(nCamposDe));
+  const dup = datos.resultados.filter((r) => r.duplicado && !esAtributo(r));
+  const hayDuplicado = dup.length > 0;
+  const maxCamposDuplicado = Math.max(0, ...dup.map(nCamposDe));
   const aptos = equipos.filter((e) => e.apto).map((e) => e.codigo);
   const columnas: ColumnaPlanilla[] = [
     { clave: "muestra", titulo: "Muestra", tipo: "texto", editable: false, ancho: 16 },
@@ -144,7 +154,7 @@ export function definicionResultadosOt(
     { clave: "estado", titulo: "Estado", tipo: "texto", editable: false, ancho: 12 },
     { clave: "actual", titulo: "Valor actual", tipo: "texto", editable: false, ancho: 12 },
     { clave: "veredictoActual", titulo: "Veredicto actual", tipo: "texto", editable: false, ancho: 12 },
-    ...(maxCampos ? [{ clave: "campos", titulo: "Campos de la fórmula", tipo: "texto" as const, editable: false, ancho: 30 }] : []),
+    ...(maxCampos || hayDuplicado ? [{ clave: "campos", titulo: "Campos de la fórmula", tipo: "texto" as const, editable: false, ancho: 30 }] : []),
     {
       clave: "valor", titulo: "Resultado", tipo: "valor", editable: true, ancho: 13, maxLargo: 120,
       ayuda: "Valor medido o Nº de fallas (coma o punto decimal). Admite texto como «< 10» o lo observado en un atributo.",
@@ -160,6 +170,17 @@ export function definicionResultadosOt(
     ...Array.from({ length: maxCampos }, (_x, i): ColumnaPlanilla => ({
       clave: `C${i + 1}`, titulo: `C${i + 1}`, tipo: "texto", editable: true, ancho: 10, maxLargo: 400,
       ayuda: `En vez del resultado: el campo C${i + 1} de la fórmula del método (ver «Campos de la fórmula»). Varias lecturas: sepárelas con «;».`,
+    })),
+    // QA-01: métodos con duplicado (X y X′): una columna por determinación.
+    ...(hayDuplicado
+      ? [{
+          clave: "valor2", titulo: "Resultado X′ (duplicado)", tipo: "valor" as const, editable: true, ancho: 13, maxLargo: 120,
+          ayuda: "Solo en métodos con duplicado: la segunda determinación (X′). Con «Resultado» (X) el LIMS calcula el promedio y comprueba la diferencia.",
+        }]
+      : []),
+    ...Array.from({ length: maxCamposDuplicado }, (_x, i): ColumnaPlanilla => ({
+      clave: `C${i + 1}x`, titulo: `C${i + 1} X′`, tipo: "texto", editable: true, ancho: 10, maxLargo: 400,
+      ayuda: `Solo en métodos con duplicado: el campo C${i + 1} de la segunda determinación (X′).`,
     })),
     ...(datos.resultados.some((r) => r.condicion2)
       ? [{ clave: "cond2", titulo: "2ª condición", tipo: "numero" as const, editable: true, ancho: 11, ayuda: "Valor de la segunda condición del requisito, si el ensayo la tiene." }]
@@ -185,7 +206,15 @@ export function definicionResultadosOt(
     const comunes = ["observacion", "fechaEnsayo", "equipo", "incertidumbre", "motivo", ...(r.condicionesAmbientales === "no_aplica" ? [] : ["temperatura", "humedad"])];
     const editables = atributo
       ? ["atributo", "valor", ...comunes]
-      : ["valor", "replicas", ...Array.from({ length: n }, (_x, i) => `C${i + 1}`), ...(r.condicion2 ? ["cond2"] : []), ...comunes];
+      : [
+          "valor",
+          ...(r.duplicado ? ["valor2"] : []),
+          "replicas",
+          ...Array.from({ length: n }, (_x, i) => `C${i + 1}`),
+          ...(r.duplicado ? Array.from({ length: n }, (_x, i) => `C${i + 1}x`) : []),
+          ...(r.condicion2 ? ["cond2"] : []),
+          ...comunes,
+        ];
     const reps = Array.isArray(r.replicas) ? (r.replicas as unknown[]).map(txt).filter(Boolean).join("; ") : "";
     return {
       id: r.id,
@@ -199,15 +228,16 @@ export function definicionResultadosOt(
         lab: txt(r.laboratorio),
         tipo: atributo ? "Atributo" : "Numérico",
         unidad: txt(r.unidad ?? r.catAnalito?.unidad),
-        min: txt(r.limiteInf),
-        nom: txt(r.nominal),
-        max: txt(r.limiteSup),
+        min: coma(r.limiteInf),
+        nom: coma(r.nominal),
+        max: coma(r.limiteSup),
         estado: ESTADO_TEXTO[r.estado ?? "pendiente"] ?? txt(r.estado),
-        actual: txt(r.valorTexto) || txt(r.valorNumerico),
+        actual: txt(r.valorTexto) || coma(r.valorNumerico),
         veredictoActual: VEREDICTO_TEXTO[r.veredicto ?? ""] ?? txt(r.veredicto),
-        campos: camposTexto(r),
+        campos: [camposTexto(r), r.duplicado && !atributo ? "Método con duplicado: escriba X y X′" : ""].filter(Boolean).join(" · "),
         // Valores actuales de lo editable (para comparar y para no borrar lo que no se escribe).
         valor: txt(r.valorTexto) || txt(r.valorNumerico),
+        valor2: "",
         atributo: atributo ? VEREDICTO_TEXTO[r.veredicto ?? ""] ?? "" : "",
         replicas: reps,
         ...lecturasActuales(r, n),
@@ -258,6 +288,7 @@ export interface MetaFila {
   observacionActual: string | null;
   temperaturaActual: number | null;
   humedadActual: number | null;
+  duplicado?: boolean;
 }
 
 export function metaDe(r: ResultadoDeOt): MetaFila {
@@ -273,7 +304,36 @@ export function metaDe(r: ResultadoDeOt): MetaFila {
     observacionActual: r.observacion ?? null,
     temperaturaActual: num(r.temperatura),
     humedadActual: num(r.humedad),
+    duplicado: !!r.duplicado,
   };
+}
+
+/**
+ * QA-01: junta las columnas del duplicado con las de X: «Resultado» + «Resultado X′»
+ * pasan a «Réplicas» («X; X′») y «Ck» + «Ck X′» a «Ck» con dos lecturas. Lo demás, igual.
+ */
+export function fusionarDuplicado(v: Record<string, ValorCelda>, n: number): Record<string, ValorCelda> {
+  const out: Record<string, ValorCelda> = { ...v };
+  if (out.valor2 !== undefined) {
+    out.replicas = out.valor !== undefined ? `${out.valor}; ${out.valor2}` : out.valor2;
+    delete out.valor;
+    delete out.valor2;
+  }
+  for (let c = 1; c <= Math.max(n, 10); c++) {
+    const k = `C${c}x`;
+    if (out[k] === undefined) continue;
+    out[`C${c}`] = out[`C${c}`] !== undefined ? `${out[`C${c}`]}; ${out[k]}` : out[k];
+    delete out[k];
+  }
+  return out;
+}
+
+/** Nº de determinaciones que se graban (réplicas o lecturas); 1 con «Resultado». */
+function determinaciones(v: Record<string, ValorCelda>, n: number): number {
+  if (v.replicas !== undefined) return String(v.replicas).split(";").map((x) => x.trim()).filter(Boolean).length;
+  const l = lecturasDe(v, n);
+  if (l.lecturas) return l.lecturas.length;
+  return v.valor !== undefined ? 1 : 0;
 }
 
 /** Lecturas C1..Cn de la fila: «1,2; 1,3» en cada campo = dos lecturas. */
@@ -297,9 +357,10 @@ export function lecturasDe(valores: Record<string, ValorCelda>, n: number): { le
 /** Validación de la fila antes de grabar (lo que la planilla puede saber sin grabar). */
 export function validadorResultados(meta: Map<string, MetaFila>, equipos: EquipoPlanilla[]): ValidarFila {
   const porCodigo = new Map(equipos.map((e) => [e.codigo.toLowerCase(), e]));
-  return (fila, v) => {
+  return (fila, v0) => {
     const m = meta.get(fila.id);
     if (!m) return [];
+    const v = fusionarDuplicado(v0, m.nCampos);
     const errores: string[] = [];
     const formas = columnasResultado(m.nCampos).filter((c) => v[c] !== undefined);
     const formaLectura = formas.some((c) => /^C\d+$/.test(c));
@@ -315,7 +376,16 @@ export function validadorResultados(meta: Map<string, MetaFila>, equipos: Equipo
       const l = lecturasDe(v, m.nCampos);
       if (l.error) errores.push(l.error);
     }
+    // VD-02: cada réplica debe ser un número (coma o punto decimal).
+    if (v.replicas !== undefined) {
+      const partes = String(v.replicas).split(";").map((x) => x.trim()).filter(Boolean);
+      const malas = partes.filter((x) => numeroDe(x) === null);
+      if (malas.length) errores.push(`«Réplicas»: ${malas.map((x) => `«${x}»`).join(", ")} no es un número. Escriba solo números separados por «;» (p. ej. «1,11; 1,12»).`);
+    }
     if (m.atributo && v.atributo === undefined && v.valor === undefined && formas.length) errores.push("Elija «Cumple» o «No cumple».");
+    // QA-01: la vista previa no dice «Se grabará» si el método pide duplicado y hay una sola determinación.
+    if (m.duplicado && !m.atributo && formas.length && nFormas <= 1 && determinaciones(v, m.nCampos) < 2)
+      errores.push("No se grabará: el método pide duplicado (X y X′). Escriba también la segunda determinación en las columnas «X′» (o las dos lecturas separadas por «;»), o captúrelo en pantalla.");
     const obs = v.observacion !== undefined ? String(v.observacion) : m.observacionActual ?? "";
     if (m.atributo && v.atributo === "No cumple" && !obs.trim()) errores.push("«No cumple» exige la observación: qué no cumple y por qué.");
     if (exigeMotivoCorreccion(m.estado, m.teniaValor) && String(v.motivo ?? "").trim().length < 5)
@@ -347,6 +417,7 @@ export function entradaDeFila(
   equipos: EquipoPlanilla[],
   opciones: { archivo: string; confirmarAvisos?: boolean },
 ): Record<string, unknown> {
+  v = fusionarDuplicado(v, meta.nCampos);
   const e: Record<string, unknown> = {};
   if (v.atributo !== undefined) e.atributo = v.atributo === "Cumple" ? "cumple" : "no_cumple";
   if (v.valor !== undefined) e.valor = typeof v.valor === "string" && numeroDe(v.valor) !== null ? (numeroDe(v.valor) as number) : v.valor;

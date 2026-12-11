@@ -1,4 +1,5 @@
 import { Prisma } from "@prisma/client";
+import { puedeExcepcionBateria } from "../bpch/comun/bateria";
 import { emitirEvento } from "../common/eventos";
 import { nombreItemInspeccion } from "../especificacion-tecnica/reglas-et";
 import {
@@ -2212,7 +2213,7 @@ export class RegistroMuestrasService {
     // R4: en las OT del BPCH la batería de ensayos del elemento (cat_panel) es fija; quitar uno es una excepción controlada.
     const excepcionesBateria: { muestra: string; faltan: string[]; motivo: string }[] = [];
     if (validarBateria && (await otEsBpch(db, ot.unidadPrincipal))) {
-      const permitido = (req?.user?.roles ?? []).includes("SUPERADMIN") || (req?.user?.permisos ?? []).includes("bpch.bateria.excepcion");
+      const permitido = await puedeExcepcionBateria(this.alcance, req, ot.unidadPrincipal);
       for (const [i, m] of body.muestras.entries()) {
         const elemento = m.catElementoId ?? ot.catElementoId ?? null;
         if (!elemento || !m.metodoIds.length) continue;

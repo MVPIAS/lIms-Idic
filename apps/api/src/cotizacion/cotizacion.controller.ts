@@ -19,7 +19,7 @@ import { TIPOS_ACEPTACION } from "../ot/reglas-ot";
 import { PERMISO_ACEPTAR, PERMISO_ANULAR } from "./permisos-cotizacion";
 import { PERMISO_REABRIR } from "./reapertura";
 import { CircuitoCotizacionService } from "./circuito.service";
-import { exigirCotizacionEnAlcance, exigirCotizacionPorCosteo, leeSoloPorCosteo } from "./alcance-cotizacion";
+import { exigirCotizacionEnAlcance, exigirCotizacionPorCosteo, exigirLecturaCotizacion, leeSoloPorCosteo, restriccionLectura } from "./alcance-cotizacion";
 import { AlcanceService } from "../rbac/alcance.service";
 import { PrismaService } from "../common/prisma.service";
 import { leerConfigCircuito } from "./circuito-config";
@@ -360,8 +360,13 @@ export class CotizacionController {
    */
   @Get()
   @RequierePermiso("cotizacion.ver")
-  listar(@Query() query: Record<string, string>, @Req() req: any) {
-    return this.svc.listar(req?.user?.tenantId, query ?? {});
+  async listar(@Query() query: Record<string, string>, @Req() req: any) {
+    // VD-01: un laboratorio ve solo las cotizaciones con trabajo de sus unidades; Comercial, todas.
+    const restriccion = restriccionLectura(
+      await this.alcance.filtroUnidades(req, "cotizacion.ver"),
+      (await this.alcance.arbol(req?.user?.tenantId)).porCodigo.get("DCO")?.id ?? null,
+    );
+    return this.svc.listar(req?.user?.tenantId, query ?? {}, restriccion);
   }
 
   @Get(":id")
@@ -370,6 +375,7 @@ export class CotizacionController {
   @RequiereAlgunPermiso("cotizacion.ver", "cotizacion.costear")
   async detalle(@Param("id", ParseUUIDPipe) id: string, @Req() req: any) {
     if (leeSoloPorCosteo(req?.user)) await exigirCotizacionPorCosteo(this.prisma, this.alcance, req, id);
+    else await exigirLecturaCotizacion(this.prisma, this.alcance, req, id); // VD-01
     return this.svc.detalle(id, req?.user?.tenantId);
   }
 

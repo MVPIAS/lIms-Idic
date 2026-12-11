@@ -1133,10 +1133,11 @@ export class EvidenciaController extends SaecBase {
           LIMIT 1`,
         tenantId, id),
       this.prisma.$queryRawUnsafe<any[]>(
-        `SELECT accion, usuario_nombre, ip_origen, created_at, detalle
-           FROM saec_auditoria
-          WHERE tenant_id = $1::uuid AND entidad = 'evidencia' AND entidad_id = $2::uuid
-          ORDER BY created_at DESC LIMIT 100`,
+        // D11-S08: el nombre de la persona (lo guardado es el usuario de la cuenta).
+        `SELECT a.accion, COALESCE(u.nombre_completo, a.usuario_nombre) AS usuario_nombre, a.ip_origen, a.created_at, a.detalle
+           FROM saec_auditoria a LEFT JOIN usuario u ON u.id = a.usuario_id
+          WHERE a.tenant_id = $1::uuid AND a.entidad = 'evidencia' AND a.entidad_id = $2::uuid
+          ORDER BY a.created_at DESC LIMIT 100`,
         tenantId, id),
     ]);
     const adjuntos = await listarAdjuntos(this.prisma as any, tenantId, "peritaje", peritajes.map((p: any) => p.id));

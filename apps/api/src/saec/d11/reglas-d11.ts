@@ -729,6 +729,32 @@ export function erroresDevolucion(a: Pick<ArmaParaEspera, "entregada" | "certifi
 export const MENSAJE_CERTIFICADO_ARMA_SOLO_D11 =
   "El certificado por arma se emite desde BPCH · SAEC › Certificación de armas de la OT (Delegación Nº 11), que comprueba la clasificación, los ensayos, la acuñación y la vigencia de cada arma.";
 
+/** Tipos de documento que certifican el producto inspeccionado: en una OT con armas, solo desde la D11. */
+const TIPOS_QUE_CERTIFICAN = ["CERTIFICADO_ARMA", "INFORME_INSPECCION", "CERTIFICADO_CONFORMIDAD"];
+
+/**
+ * D11-S01 (recorrido v6): en una OT con armas registradas por la D11, «Emitir
+ * informe» no emite ningún documento que certifique un arma (certificado de
+ * control, de conformidad, por arma ni plantillas de certificado como ASTEC):
+ * eso se hace en Certificación de armas. Sí deja el informe de incumplimiento
+ * de armas y los informes que no certifican. Devuelve el motivo o null.
+ */
+export function certificaArmaFueraDeD11(p: {
+  otTieneArmas: boolean;
+  tipoDocumento: string | null | undefined;
+  tipoPlantilla?: string | null;
+  repid?: string | null;
+}): string | null {
+  if (!p.otTieneArmas) return null;
+  const tipo = String(p.tipoDocumento ?? "").toUpperCase();
+  if (tipo === "INFORME_INCUMPLIMIENTO_ARMA") return null;
+  const repid = String(p.repid ?? "").toUpperCase();
+  const certifica = TIPOS_QUE_CERTIFICAN.includes(tipo) || ["CERTARMA", "ASTEC"].includes(repid) || String(p.tipoPlantilla ?? "").toUpperCase() === "CERTIFICADO";
+  return certifica
+    ? "Esta OT tiene armas de la Delegación Nº 11: sus certificados se emiten en BPCH · SAEC › Certificación de armas, que comprueba la clasificación, los ensayos, la acuñación y la vigencia de cada arma. Desde «Emitir informe» solo se emite el informe de incumplimiento de armas."
+    : null;
+}
+
 /**
  * Informe de incumplimiento de armas (IDIC-PG09 Anexo 06-03): cubre solo armas
  * registradas por la D11 que son prohibidas o que no cumplen. Vacío = se puede.

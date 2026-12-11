@@ -49,11 +49,13 @@ export default function Sidebar({ onCerrar }: { onCerrar?: () => void } = {}) {
 
   const nav = useMemo(() => {
     const needle = normalizar(q.trim());
+    // COM-13: una misma pantalla aparece una sola vez (la primera sección visible que la tiene).
+    const vistos = new Set<string>();
     return NAV.map((s) => ({
       ...s,
       items: s.items.filter(visible).filter((i) =>
         !needle || normalizar(`${i.label} ${s.title} ${i.claves ?? ""}`).includes(needle),
-      ),
+      ).filter((i) => (vistos.has(i.href) ? false : (vistos.add(i.href), true))),
     })).filter((s) => s.items.length > 0);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [q, listo, puede, alcance]);

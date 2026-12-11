@@ -269,7 +269,7 @@ function Estructura() {
           {/* ── Panel ── */}
           <div className="lg:sticky lg:top-0">
             {!form ? (
-              <div className="card"><EstadoVacio icono="👈" titulo="Elige una unidad del árbol"
+              <div className="card"><EstadoVacio icono="👈" titulo="Elija una unidad del árbol"
                 texto="Verás sus datos, sus jefes (titular y subrogante) y podrás agregarle unidades hijas." /></div>
             ) : (
               <>

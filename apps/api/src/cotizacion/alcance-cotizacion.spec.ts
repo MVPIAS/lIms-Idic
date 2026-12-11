@@ -43,3 +43,19 @@ describe("lectura de la cotización por costeo (COM-09)", () => {
     await expect(exigirCotizacionPorCosteo(nada, alcance, req, "c1")).rejects.toBeInstanceOf(NotFoundException);
   });
 });
+
+describe("VD-01 · lectura de cotizaciones por alcance", () => {
+  const { restriccionLectura, cotizacionLegible } = require("./alcance-cotizacion");
+  const DCO = "dco", LCC = "lcc", LRB = "lrb";
+  it("personal comercial (DCO en su alcance) y alcance global: sin restricción", () => {
+    expect(restriccionLectura([DCO, "svt"], DCO)).toBeNull();
+    expect(restriccionLectura(null, DCO)).toBeNull();
+  });
+  it("jefe de laboratorio: solo las cotizaciones con ensayos de su unidad (el DCO no cuenta)", () => {
+    const r = restriccionLectura([LCC], DCO);
+    expect(r).toEqual([LCC]);
+    expect(cotizacionLegible(r, [LCC, DCO])).toBe(true);
+    expect(cotizacionLegible(r, [LRB])).toBe(false);
+    expect(cotizacionLegible(r, [])).toBe(false);
+  });
+});

@@ -31,6 +31,7 @@ import BuscadorOt, { type OtCorta } from "@/components/BuscadorOt";
  */
 const FILTRO_BUSCADOR_OT = { derivadas: 1 };
 import { usePermisos } from "@/lib/permisos";
+import { TIPOS_DOCUMENTO as TIPOS_MATRIZ } from "@/lib/admin";
 import { CAMPOS_PORTADA, MODALIDAD, textoModalidad, type Modalidad, type Portada, type Propuesta } from "@/lib/informes";
 import FotosInforme, { type EnsayoOt } from "@/components/informes/FotosInforme";
 import EstructuraInforme from "@/components/informes/EstructuraInforme";
@@ -64,8 +65,19 @@ const TIPOS_DOCUMENTO: { valor: string; texto: string }[] = [
   { valor: "CERTIFICADO_CONFORMIDAD", texto: "Certificado de conformidad" },
   { valor: "INFORME_INCUMPLIMIENTO", texto: "Informe de incumplimiento" },
   { valor: "CERTIFICADO_RESISTENCIA_BALISTICA", texto: "Certificado de Resistencia Balística (CRB)" },
-  { valor: "INFORME_RECHAZO", texto: "Informe de Ensayo de Rechazo (LRB)" },
+  { valor: "INFORME_RECHAZO", texto: "Informe de rechazo (LRB: ensayo de rechazo · BPCH: rechazo del proceso de certificación)" },
 ];
+
+/**
+ * Nombre del tipo de documento en «Condiciones de emisión». BPCHB-03: el tipo
+ * INFORME_RECHAZO lo comparten el LRB (ensayo de rechazo) y el BPCH (rechazo del
+ * proceso de certificación, plantilla BPCH-RECH): se nombra según la plantilla.
+ */
+function nombreTipoDocumento(tipo: string | null | undefined, repid?: string | null): string {
+  if (tipo === "INFORME_RECHAZO")
+    return String(repid ?? "").toUpperCase().startsWith("BPCH") ? "Informe de rechazo del proceso de certificación" : "Informe de Ensayo de Rechazo (LRB)";
+  return TIPOS_DOCUMENTO.find((t) => t.valor === tipo)?.texto ?? TIPOS_MATRIZ.find((t) => t.value === tipo)?.label ?? String(tipo ?? "");
+}
 
 const lista = <T,>(r: any): T[] => (Array.isArray(r) ? r : (r?.data ?? []));
 
@@ -149,7 +161,24 @@ function InformesContenido() {
   }, [cargarDocs]);
 
   const tipos = useMemo(() => [...new Set(plantillas.map((p) => p.tipo))].sort(), [plantillas]);
-  const plantillasVisibles = useMemo(() => plantillas.filter((p) => !filtroTipo || p.tipo === filtroTipo), [plantillas, filtroTipo]);
+  // BPCHB-02: con una OT del BPCH, la API dice qué plantillas le aplican (la propuesta primero); «Ver todas» las muestra todas.
+  const [aplicables, setAplicables] = useState<string[] | null>(null);
+  const [verTodas, setVerTodas] = useState(false);
+  const plantillasVisibles = useMemo(() => {
+    const base = plantillas.filter((p) => !filtroTipo || p.tipo === filtroTipo);
+    if (!aplicables || verTodas) return base;
+    const orden = new Map(aplicables.map((id, i) => [id, i]));
+    return base.filter((p) => orden.has(p.id)).sort((a, b) => orden.get(a.id)! - orden.get(b.id)!);
+  }, [plantillas, filtroTipo, aplicables, verTodas]);
+  useEffect(() => {
+    setAplicables(null);
+    setVerTodas(false);
+    if (!otId) return;
+    api
+      .getRaw<{ aplicables?: string[] | null }>(`informes/ot/${otId}/plantilla-sugerida`)
+      .then((r) => setAplicables(r?.aplicables ?? null))
+      .catch(() => setAplicables(null));
+  }, [otId]);
 
   useEffect(() => {
     if (plantillaId && !plantillasVisibles.some((p) => p.id === plantillaId)) setPlantillaId("");
@@ -333,6 +362,12 @@ function InformesContenido() {
                 <option key={p.id} value={p.id}>{p.repid} · {p.nombre} ({p.tipo}{p.version ? ` · ${p.version}` : ""})</option>
               ))}
             </select>
+            {aplicables && (
+              <label style={{ display: "flex", gap: 6, alignItems: "center", fontSize: 12, marginTop: 4, fontWeight: 400 }}>
+                <input type="checkbox" checked={verTodas} onChange={(e) => setVerTodas(e.target.checked)} />
+                Ver todas las plantillas (por defecto solo las del BPCH vigentes para esta OT)
+              </label>
+            )}
           </div>
           <div className="field">
             <label>Tipo de documento (matriz de firmas)</label>
@@ -355,7 +390,7 @@ function InformesContenido() {
           </h2>
           {cond && (
             <p style={{ margin: "0 0 8px", fontSize: 12.5 }}>
-              Tipo de documento: <b>{TIPOS_DOCUMENTO.find((t) => t.valor === cond.tipoDocumento)?.texto ?? cond.tipoDocumento}</b>
+              Tipo de documento: <b>{nombreTipoDocumento(cond.tipoDocumento, plantillas.find((p) => p.id === plantillaId)?.repid)}</b>
               <span style={{ color: "var(--muted)" }}>
                 {cond.tipoDocumentoOrigen === "unidad"
                   ? ` · propio de ${cond.tipoDocumentoUnidad ?? "la unidad de la OT"}`

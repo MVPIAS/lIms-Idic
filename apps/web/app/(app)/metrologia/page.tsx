@@ -166,8 +166,8 @@ export default function MetrologiaCalibracionesPage() {
         titulo="Metrología · Calibraciones"
         subtitulo={<>Calibraciones de la Sección Metrología (LMT, área eléctrica y Laboratorio Nacional de Fuerza). Cada una nace del instrumento
           recibido de una OT («Instrumentos por calibrar»). El metrólogo habilitado
-          para la magnitud firma y envía; el jefe del laboratorio (o su subrogante) revisa y firma; el jefe del departamento firma y emite el
-          Certificado de Calibración, que recibe su número por magnitud y queda sellado con su código de verificación. Cualquiera de ellos puede
+          para la magnitud firma y envía; el Jefe del Laboratorio de Metrología (o su subrogante) la revisa; el Jefe del Departamento firma y emite el
+          Certificado de Calibración (en el LNF lo firma y emite el Jefe del LNF), que recibe su número por magnitud y queda sellado con su código de verificación. Cualquiera de ellos puede
           devolverla con observaciones.</>}
         acciones={
           <div style={{ display: "flex", gap: 8 }}>

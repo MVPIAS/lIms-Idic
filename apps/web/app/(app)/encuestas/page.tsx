@@ -254,7 +254,7 @@ function FormularioEncuesta({ encuestaId, onCerrar, onHecho }: { encuestaId: str
   const textoDe = (codigo: string) => (soloLectura ? (e.respuestas ?? []).find((r: any) => r.codigo === codigo)?.respuesta ?? "" : textos[codigo] ?? "");
   const conNota = preguntas.some((p) => !esTexto(p));
   const tipoActual = tipoSel || e.tipo || "";
-  const cabeceraServicio = tipoActual === "FORM03" || !!(e.opi || e.proyecto || e.descripcionServicio);
+  const cabeceraServicio = tipoActual === "FORM03" || !!(e.opi || e.oc || e.proyecto || e.descripcionServicio);
   const valorDe = (codigo: string) => (soloLectura ? (e.respuestas ?? []).find((r: any) => r.codigo === codigo)?.valor ?? null : valores[codigo] ?? null);
 
   async function guardar() {
@@ -295,7 +295,7 @@ function FormularioEncuesta({ encuestaId, onCerrar, onHecho }: { encuestaId: str
       {cabeceraServicio && (
         <div className="form-grid cols-2" style={{ marginBottom: 8 }} aria-label="Datos del servicio (uso exclusivo IDIC)">
           <div className="field readonly"><label>N° Orden de Trabajo · Laboratorio</label><div>{e.otCodigo ?? e.referencia ?? "—"} · {e.unidadNombre ?? e.unidadCodigo ?? "—"}</div></div>
-          <div className="field readonly"><label>OPI</label><div>{e.opi ?? "—"}</div></div>
+          <div className="field readonly"><label>OPI u orden de compra</label><div>{e.opi ? `OPI ${e.opi}` : e.oc ? `O/C ${e.oc}` : "—"}</div></div>
           <div className="field readonly"><label>Proyecto</label><div>{e.proyecto ?? "—"}</div></div>
           <div className="field readonly"><label>Descripción del servicio</label><div style={{ whiteSpace: "pre-wrap" }}>{e.descripcionServicio ?? "—"}</div></div>
         </div>

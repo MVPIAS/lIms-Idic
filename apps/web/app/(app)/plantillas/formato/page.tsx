@@ -10,7 +10,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { PageHeader, EmptyState } from "@/components/ui/PageHeader";
 import RequierePermiso from "@/components/RequierePermiso";
-import { api } from "@/lib/api";
+import { listarTodo, sinTildes } from "@/lib/listar-todo";
 import FormatoPlantilla from "@/components/informes/FormatoPlantilla";
 
 type Plantilla = { id: string; repid: string; nombre: string; tipo: string; version: string | null; activo?: boolean };
@@ -30,16 +30,15 @@ function Contenido() {
   const [filtro, setFiltro] = useState("");
 
   useEffect(() => {
-    api
-      .list<Plantilla>("plantillas", { limit: 100 })
-      .then((r) => setPlantillas(r.data))
+    listarTodo<Plantilla>("plantillas")
+      .then((r) => setPlantillas(r))
       .catch((e) => { setError(e.message); setPlantillas([]); });
   }, []);
 
   const visibles = useMemo(() => {
-    const t = filtro.trim().toLowerCase();
+    const t = sinTildes(filtro.trim());
     // La plantilla de cotización (4.6.8) no tiene formato de informe: se edita en «Versiones de plantillas».
-    return (plantillas ?? []).filter((p) => p.tipo !== "COTIZACION" && p.tipo !== "DOCUMENTO_SISTEMA" && (!t || `${p.repid} ${p.nombre} ${p.tipo}`.toLowerCase().includes(t)));
+    return (plantillas ?? []).filter((p) => p.tipo !== "COTIZACION" && p.tipo !== "DOCUMENTO_SISTEMA" && (!t || sinTildes(`${p.repid} ${p.nombre} ${p.tipo}`).includes(t)));
   }, [plantillas, filtro]);
   const elegida = plantillas?.find((p) => p.id === sel) ?? null;
 

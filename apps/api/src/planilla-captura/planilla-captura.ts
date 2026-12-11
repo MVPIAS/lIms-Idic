@@ -397,7 +397,9 @@ function iguales(a: unknown, b: unknown): boolean {
   return sinTildes(ta) === sinTildes(tb);
 }
 const verValor = (c: ColumnaPlanilla, v: unknown) =>
-  v == null || v === "" ? "—" : c.tipo === "fecha" ? fechaHoraChile(v) : typeof v === "number" ? String(v).replace(".", ",") : String(v);
+  v == null || v === "" ? "—" : c.tipo === "fecha" ? fechaHoraChile(v) : typeof v === "number" ? String(v).replace(".", ",")
+    // QA-02: lo escrito con punto decimal se muestra como se interpreta, con coma («20.032» → «20,032»; «1,2; 1.3» → «1,2; 1,3»).
+    : /^[\d\s.,;+-]+$/.test(String(v)) ? String(v).replace(/(\d)\.(\d)/g, "$1,$2") : String(v);
 
 /**
  * Validación propia del tipo de planilla (obligatorios que dependen de la fila,
@@ -410,7 +412,10 @@ export function analizarPlanilla(def: DefinicionPlanilla, leida: PlanillaLeida, 
   if (ctl.tipo !== def.tipo) throw new PlanillaError(`Esta planilla es de otro tipo («${ctl.tipo || "desconocido"}»): descargue la planilla desde esta pantalla.`);
   if (ctl.contexto !== def.contextoId)
     throw new PlanillaError(
-      `La planilla es de ${ctl.contexto_texto || "otro registro"}, no de ${def.contextoTexto}. Suba la planilla descargada desde ${def.contextoTexto}.`,
+      // MET-04: con el mismo texto (p. ej. descargada antes de guardar el borrador) no se repite: se dice qué hacer.
+      ctl.contexto_texto && ctl.contexto_texto === def.contextoTexto
+        ? `La planilla se descargó de otro registro (por ejemplo, antes de guardar el borrador o desde otra calibración): no corresponde a este. Descárguela de nuevo desde esta pantalla, cópiele los valores y súbala.`
+        : `La planilla es de ${ctl.contexto_texto || "otro registro"}, no de ${def.contextoTexto}. Suba la planilla descargada desde ${def.contextoTexto}.`,
     );
   if (Number(ctl.version) !== def.version) throw new PlanillaError("La planilla es de una versión anterior del LIMS: descargue una planilla nueva.");
   const firma = firmaPlanilla(
