@@ -17,6 +17,8 @@ import {
   adminApi, fraseCadena, nombreConArticulo, type AccionFirma, type NivelUnidad, type PasoResuelto, type PasoSinFirmante, type ReglaFirma,
   type Delegacion, type Rol, type TipoDocumento, type TipoUnidad, type Unidad,
 } from "@/lib/admin";
+import PlanillaAdminExcel from "@/components/admin/PlanillaAdminExcel";
+import { usePermisos } from "@/lib/permisos";
 import {
   AdminGuard, CabeceraAdmin, Campo, EstadoError, EstadoVacio, IconoUnidad, Skeleton, SkeletonLineas,
   useCarga, useConfirm, useToast,
@@ -96,13 +98,26 @@ function Firmas() {
 
   const recargar = () => reglas.recargar(true);
   const doc = TIPO_DOCUMENTO[tipo];
+  // La planilla de firmantes da roles a personas: solo Administración (matriz y usuarios).
+  const permisos = usePermisos();
+  const puedePlanilla = !delegada && permisos.puede("admin.firmas") && permisos.puede("admin.usuarios");
+  const [verPlanilla, setVerPlanilla] = useState(false);
 
   return (
     <div>
       <CabeceraAdmin icono="✍" titulo="Matriz de firmas"
         subtitulo={delegada
           ? "Como jefe de departamento puede crear y editar las excepciones de las unidades de su departamento. La regla general la define Administración: aquí se muestra como referencia. Cada cambio pide motivo y deja una versión."
-          : "Define, para cada tipo de documento, quién lo revisa, aprueba, firma y oficializa, y en qué orden. El sistema busca a las personas según la estructura y los jefes de cada unidad. Cada cambio pide motivo y deja una versión; los documentos ya emitidos conservan sus pasos."} />
+          : "Define, para cada tipo de documento, quién lo revisa, aprueba, firma y oficializa, y en qué orden. El sistema busca a las personas según la estructura y los jefes de cada unidad. Cada cambio pide motivo y deja una versión; los documentos ya emitidos conservan sus pasos."}
+        acciones={puedePlanilla
+          ? <button className="btn outline sm" onClick={() => setVerPlanilla((v) => !v)} aria-expanded={verPlanilla}>📊 Planilla Excel de firmantes</button>
+          : undefined} />
+
+      {verPlanilla && puedePlanilla && (
+        <PlanillaAdminExcel tipo="firmantes" titulo="📊 Planilla Excel de firmantes"
+          onAplicado={recargar}
+          explicacion={<>Una fila por paso de firma de la matriz vigente, con quién firma hoy. Escriba el usuario titular y, si lo hay, el subrogante de cada paso: reciben el rol del paso en la unidad donde se firma (y la jefatura de la unidad si el rol es de jefatura). También puede cambiar el rol que pide un paso; eso deja una versión nueva de la matriz. Antes de aplicar verá qué recibe cada persona y qué pasos seguirán sin firmante.</>} />
+      )}
 
       <AvisoSinFirmante recarga={reglas.data} onTipo={(t) => setTipo(t)} />
 
