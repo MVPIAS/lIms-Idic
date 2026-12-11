@@ -28757,7 +28757,7 @@ COPY stg_ana (metodo_codigo, codigo, nombre, unidad, formula, rmin, rnom, rmax) 
 10210,Velocidad de detonación (12),Velocidad de detonación (12),m/s,,,,
 10211,Velocidad de detonación (13),Velocidad de detonación (13),m/s,,,,
 10212,Velocidad de detonación (04),Velocidad de detonación (04),m/s,,,,
-10213,Velocidad de detonacíon (05),Velocidad de detonación (05),m/s,,,,
+10213,Velocidad de detonacíon (05),Velocidad de detonacíon (05),m/s,,,,
 10214,Velocidad de detonación (06),Velocidad de detonación (06),m/s,,,,
 10215,Velocidad de detonación (07),Velocidad de detonación (07),m/s,,,,
 10216,Velocidad de detonación (08),Velocidad de detonación (08),m/s,,,,
@@ -28923,7 +28923,7 @@ COPY stg_ana (metodo_codigo, codigo, nombre, unidad, formula, rmin, rnom, rmax) 
 10359,Sensibilidad booster 450 grs.,Sensibilidad booster 450 grs.,Obs.,,0,0,0
 10360,Velocidad de detonación,Velocidad de detonación,m/s,,,,
 10360,Sensibilidad booster 450 grs.,Sensibilidad booster 450 grs.,Obs.,,0,0,0
-10361,Velocidad de detonacíon,Velocidad de detonación,m/s,,,,
+10361,Velocidad de detonacíon,Velocidad de detonacíon,m/s,,,,
 10361,Sensibilidad booster 450 grs.,Sensibilidad booster 450 grs.,Obs.,,0,0,0
 10362,Densidad,Densidad,g/cc,,,,
 10363,Velocidad de detonación,Velocidad de detonación,m/s,,,,
